@@ -166,7 +166,8 @@ class ProviderManager {
   async processTextWithSkillStream(text, activeSkill, sessionHistory = [], programmingLanguage = null, onDelta = null, timing = {}) {
     const request = this._buildTextRequest(text, activeSkill, sessionHistory, programmingLanguage);
     const context = this.getCandidateContext();
-    const prompt = `${request.prompt}\n\n${require('./prompt-builder').buildInterviewInstructions(context)}`;
+    const prompt = [request.prompt, require('./prompt-builder').buildInterviewInstructions({ ...context, existingInstructions: request.prompt })]
+      .filter(Boolean).join('\n\n');
     return this._run({ ...request, prompt, text }, {
       requestId: timing.requestId,
       activeSkill,
@@ -183,7 +184,8 @@ class ProviderManager {
   async processImageWithSkillStream(imageBuffer, mimeType, activeSkill, sessionHistory = [], programmingLanguage = null, onDelta = null, timing = {}) {
     const context = this.getCandidateContext();
     const skillPrompt = require('../../prompt-loader').promptLoader.getSkillPrompt(activeSkill, programmingLanguage) || '';
-    const instructions = `${skillPrompt}\n\n${require('./prompt-builder').buildInterviewInstructions(context)}`;
+    const instructions = [skillPrompt, require('./prompt-builder').buildInterviewInstructions({ ...context, existingInstructions: skillPrompt })]
+      .filter(Boolean).join('\n\n');
     const dataUrl = `data:${mimeType || 'image/png'};base64,${Buffer.from(imageBuffer).toString('base64')}`;
     const history = (sessionHistory || []).filter(turn => turn?.content).map(turn => ({ role: turn.role, content: turn.content }));
     const text = 'Analyze the interview question or technical content in the attached image. Answer directly and accurately.';
@@ -196,7 +198,7 @@ class ProviderManager {
       onDelta,
       onFirstToken: timing.onFirstToken,
       onReset: timing.onReset,
-      geminiOperation: onProviderDelta => this.gemini.processImageWithSkillStream(imageBuffer, mimeType, activeSkill, sessionHistory, programmingLanguage, onProviderDelta)
+      geminiOperation: onProviderDelta => this.gemini.processImageWithSkillStream(imageBuffer, mimeType, activeSkill, sessionHistory, programmingLanguage, onProviderDelta, instructions)
     });
   }
 }

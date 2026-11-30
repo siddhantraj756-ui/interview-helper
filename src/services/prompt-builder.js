@@ -1,5 +1,11 @@
-function buildInterviewInstructions({ candidateContext = '', resume = '', jobDescription = '' } = {}) {
-  const candidate = [candidateContext, resume].map(value => String(value || '').trim()).filter(Boolean).join('\n\n');
+function buildInterviewInstructions({ candidateContext = '', resume = '', jobDescription = '', existingInstructions = '' } = {}) {
+  // Skill prompts may already include PERSONAL_DETAILS. Avoid sending the same
+  // candidate facts twice while retaining context when no skill prompt exists.
+  const existing = String(existingInstructions || '');
+  const candidate = [candidateContext, resume]
+    .map(value => String(value || '').trim())
+    .filter(value => value && !existing.includes(value))
+    .join('\n\n');
   return [
     'You are a practical software engineer helping prepare clear, technically accurate interview answers.',
     'Answer the question directly, avoid repeating it, skip canned introductions and unnecessary conclusions, and scale detail to the question.',

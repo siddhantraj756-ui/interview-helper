@@ -32,7 +32,8 @@ class MainWindowUI {
         
         // Define available skills for navigation
         this.availableSkills = [
-            'dsa'
+            'dsa',
+            'interview'
         ];
         
         this.init();
@@ -295,13 +296,18 @@ class MainWindowUI {
             }
         });
 
-        // Skill indicator click handler toggles DSA skill
+        // Skill indicator click handler switches between the two supported modes.
         this.skillIndicator.addEventListener('click', () => {
             if (!this.isInteractive) return;
-            const newSkill = 'dsa';
+            const newSkill = this.currentSkill === 'dsa' ? 'interview' : 'dsa';
             if (window.electronAPI && window.electronAPI.updateActiveSkill) {
                 window.electronAPI.updateActiveSkill(newSkill).then(() => {
                     this.handleSkillActivated(newSkill);
+                }).catch(error => {
+                    logger.error('Failed to toggle active skill', {
+                        component: 'MainWindowUI',
+                        error: error.message
+                    });
                 });
             } else {
                 this.handleSkillActivated(newSkill);
@@ -515,6 +521,7 @@ class MainWindowUI {
         const skill = data.skill || data.metadata?.skill || 'General';
         const skillNames = {
             'dsa': 'DSA',
+            'interview': 'Interview',
             'behavioral': 'Behavioral', 
             'sales': 'Sales',
             'presentation': 'Presentation',
@@ -863,6 +870,7 @@ class MainWindowUI {
     updateSkillIndicator() {
         const skillNames = {
             'dsa': 'DSA',
+            'interview': 'Interview',
             'behavioral': 'Behavioral', 
             'sales': 'Sales',
             'presentation': 'Presentation',
@@ -897,9 +905,9 @@ class MainWindowUI {
             const oldText = skillSpan.textContent;
             skillSpan.textContent = skillName;
                         
-            const tooltip = this.isInteractive ? 
-                `${skillName} - Use ⌘↑/↓ to navigate skills` : 
-                `${skillName} - Enable interactive mode (Alt+A) to navigate`;
+            const tooltip = this.isInteractive ?
+                `${skillName} - Click to switch DSA / Interview; Ctrl/Cmd+Shift+M also switches` :
+                `${skillName} - Ctrl/Cmd+Shift+M switches DSA / Interview; Alt+A enables interaction`;
             this.skillIndicator.title = tooltip;
             
             // Add visual feedback for skill change
@@ -976,6 +984,7 @@ class MainWindowUI {
     showSkillChangeNotification(skill, direction) {
         const skillNames = {
             'dsa': 'DSA',
+            'interview': 'Interview',
             'behavioral': 'Behavioral', 
             'sales': 'Sales',
             'presentation': 'Presentation',

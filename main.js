@@ -616,6 +616,7 @@ class ApplicationController {
       "CommandOrControl+Shift+V": () => windowManager.toggleVisibility(),
       "CommandOrControl+Shift+I": () => windowManager.toggleInteraction(),
       "CommandOrControl+Shift+C": () => windowManager.switchToWindow("chat"),
+      "CommandOrControl+Shift+M": () => this.navigateSkill(1),
       "CommandOrControl+Shift+\\": () => this.clearSessionMemory(),
       "CommandOrControl+,": () => windowManager.showSettings(),
       "Alt+A": () => windowManager.toggleInteraction(),
@@ -1280,9 +1281,7 @@ class ApplicationController {
     });
 
     ipcMain.handle("update-active-skill", (event, skill) => {
-      this.activeSkill = skill;
-      windowManager.broadcastToAllWindows("skill-changed", { skill });
-      return { success: true };
+      return this.activateSkill(skill, "skill-changed");
     });
 
     ipcMain.handle("restart-app-for-stealth", () => {
@@ -1355,8 +1354,7 @@ class ApplicationController {
 
     // Handle update skill
     ipcMain.on("update-skill", (event, skill) => {
-      this.activeSkill = skill;
-      windowManager.broadcastToAllWindows("skill-updated", { skill });
+      this.activateSkill(skill, "skill-updated");
     });
 
     // Handle quit app (alternative method)
@@ -1466,6 +1464,7 @@ class ApplicationController {
   navigateSkill(direction) {
     const availableSkills = [
       "dsa",
+      "interview",
     ];
 
     const currentIndex = availableSkills.indexOf(this.activeSkill);
@@ -1486,10 +1485,7 @@ class ApplicationController {
     }
 
     const newSkill = availableSkills[newIndex];
-    this.activeSkill = newSkill;
-
-    // Update session manager with the new skill
-    sessionManager.setActiveSkill(newSkill);
+    this.activateSkill(newSkill, "skill-updated");
 
     logger.info("Skill navigated via global shortcut", {
       from: availableSkills[currentIndex],
@@ -1497,8 +1493,25 @@ class ApplicationController {
       direction: direction > 0 ? "down" : "up",
     });
 
-    // Broadcast the skill change to all windows
-    windowManager.broadcastToAllWindows("skill-updated", { skill: newSkill });
+  }
+
+  activateSkill(skill, eventName = "skill-updated") {
+    const supportedSkills = ["dsa", "interview"];
+    if (!supportedSkills.includes(skill)) {
+      logger.warn("Unsupported skill requested", { skill, supportedSkills });
+      return { success: false, error: `Unsupported skill: ${skill}` };
+    }
+
+    const previousSkill = this.activeSkill;
+    this.activeSkill = skill;
+    if (sessionManager.currentSkill !== skill) {
+      sessionManager.setActiveSkill(skill);
+    }
+    if (previousSkill !== skill) {
+      windowManager.broadcastToAllWindows(eventName, { skill });
+      logger.info("Active skill changed", { from: previousSkill, to: skill });
+    }
+    return { success: true, skill };
   }
 
   async triggerScreenshotOCR() {
@@ -1959,10 +1972,7 @@ class ApplicationController {
         });
       }
       if (settings.activeSkill) {
-        this.activeSkill = settings.activeSkill;
-        windowManager.broadcastToAllWindows("skill-updated", {
-          skill: settings.activeSkill,
-        });
+        this.activateSkill(settings.activeSkill, "skill-updated");
       }
       if (settings.appIcon) {
         this.appIcon = settings.appIcon;

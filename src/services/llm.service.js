@@ -128,7 +128,7 @@ class LLMService {
    * @param {string|null} programmingLanguage - optional language context for skills that need it
    * @returns {Promise<{response: string, metadata: object}>}
    */
-  async processImageWithSkill(imageBuffer, mimeType, activeSkill, sessionMemory = [], programmingLanguage = null) {
+  async processImageWithSkill(imageBuffer, mimeType, activeSkill, sessionMemory = [], programmingLanguage = null, promptOverride = null) {
     if (!this.isInitialized) {
       throw new Error('LLM service not initialized. Check Gemini API key configuration.');
     }
@@ -162,8 +162,9 @@ class LLMService {
 
       this.applyGenerationDefaults(request);
 
-      if (skillPrompt && skillPrompt.trim().length > 0) {
-        request.systemInstruction = { parts: [{ text: skillPrompt }] };
+      const systemInstruction = promptOverride || skillPrompt;
+      if (systemInstruction && systemInstruction.trim().length > 0) {
+        request.systemInstruction = { parts: [{ text: systemInstruction }] };
       }
 
       // Execute with retries/timeout - try alternative method first for network reliability
@@ -234,7 +235,7 @@ class LLMService {
     }
   }
 
-  async processImageWithSkillStream(imageBuffer, mimeType, activeSkill, sessionMemory = [], programmingLanguage = null, onDelta = null) {
+  async processImageWithSkillStream(imageBuffer, mimeType, activeSkill, sessionMemory = [], programmingLanguage = null, onDelta = null, promptOverride = null) {
     if (!this.isInitialized) {
       throw new Error('LLM service not initialized. Check Gemini API key configuration.');
     }
@@ -263,8 +264,9 @@ class LLMService {
         ]
       };
       this.applyGenerationDefaults(geminiRequest);
-      if (skillPrompt && skillPrompt.trim().length > 0) {
-        geminiRequest.systemInstruction = { parts: [{ text: skillPrompt }] };
+      const systemInstruction = promptOverride || skillPrompt;
+      if (systemInstruction && systemInstruction.trim().length > 0) {
+        geminiRequest.systemInstruction = { parts: [{ text: systemInstruction }] };
       }
 
       const fullText = await this.executeStreamingRequest(geminiRequest, (delta) => {
@@ -304,7 +306,7 @@ class LLMService {
         error: error.message,
         requestId: this.requestCount
       });
-      return this.processImageWithSkill(imageBuffer, mimeType, activeSkill, sessionMemory, programmingLanguage);
+      return this.processImageWithSkill(imageBuffer, mimeType, activeSkill, sessionMemory, programmingLanguage, promptOverride);
     }
   }
 
