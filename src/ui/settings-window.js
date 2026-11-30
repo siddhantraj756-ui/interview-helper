@@ -113,8 +113,7 @@ document.addEventListener('DOMContentLoaded', () => {
         setConfiguredStatus('openaiStatus', !!settings.openaiConfigured);
         setConfiguredStatus('geminiPaidStatus', !!settings.geminiPaidConfigured);
         setConfiguredStatus('geminiFreeStatus', !!settings.geminiFreeConfigured);
-        const providerStatus = document.getElementById('providerSummary');
-        if (providerStatus) providerStatus.textContent = `Preferred provider: ${settings.providerStatus?.preferredProvider || 'Not configured'}. Fallback order: OpenAI → Paid Gemini → Free Gemini.`;
+        updateProviderSummary(settings.providerStatus);
 
         // Handle icon selection
         const selectedIcon = settings.selectedIcon || settings.appIcon;
@@ -178,14 +177,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function setConfiguredStatus(id, configured, detail = '') {
         const element = document.getElementById(id);
-        if (element) element.textContent = detail || (configured ? 'Configured' : 'Not configured');
+        if (element) element.textContent = detail || (configured ? 'Configured — ready to try' : 'Not configured — unavailable');
+    }
+
+    function updateProviderSummary(status) {
+        const summary = document.getElementById('providerSummary');
+        if (!summary) return;
+
+        const configured = Object.values(status?.configured || {}).some(Boolean);
+        if (!configured) {
+            summary.textContent = 'AI answers are unavailable until you configure an OpenAI or Gemini API key.';
+            return;
+        }
+
+        const provider = status?.preferredProvider || 'AI provider';
+        summary.textContent = `${provider} key configured — ready to try. The app checks provider access when you request an answer.`;
     }
 
     const providerInputs = { openai: openaiKeyInput, geminiPaid: geminiPaidKeyInput, geminiFree: geminiFreeKeyInput };
     const providerStatusIds = { openai: 'openaiStatus', geminiPaid: 'geminiPaidStatus', geminiFree: 'geminiFreeStatus' };
     for (const [provider, input] of Object.entries(providerInputs)) {
         if (!input) continue;
-        const title = provider === 'openai' ? 'OpenAI' : provider === 'geminiPaid' ? 'Paid Gemini' : 'Free Gemini';
         document.getElementById(`save${provider === 'openai' ? 'OpenAI' : provider === 'geminiPaid' ? 'GeminiPaid' : 'GeminiFree'}`)
             ?.addEventListener('click', async () => {
                 if (!input.value.trim()) { setConfiguredStatus(providerStatusIds[provider], false, 'Enter a key to save or update.'); return; }
@@ -193,10 +205,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     await window.electronAPI.saveProviderCredentials({ [provider]: input.value });
                     input.value = '';
                     const statuses = await window.electronAPI.getSettings();
-                    setConfiguredStatus(providerStatusIds[provider], !!statuses[`${provider}Configured`], `${title} key saved securely`);
-                    if (provider === 'openai') setConfiguredStatus('openaiStatus', true, `${title} key saved securely`);
-                    const summary = document.getElementById('providerSummary');
-                    if (summary) summary.textContent = `Preferred provider: ${statuses.providerStatus?.preferredProvider || title}. Fallback order: OpenAI → Paid Gemini → Free Gemini.`;
+                    setConfiguredStatus(providerStatusIds[provider], !!statuses[`${provider}Configured`]);
+                    updateProviderSummary(statuses.providerStatus);
                 } catch (error) { setConfiguredStatus(providerStatusIds[provider], false, error.message || 'Could not save key securely.'); }
             });
         document.getElementById(`remove${provider === 'openai' ? 'OpenAI' : provider === 'geminiPaid' ? 'GeminiPaid' : 'GeminiFree'}`)
@@ -205,22 +215,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     await window.electronAPI.saveProviderCredentials({ [provider]: null });
                     const statuses = await window.electronAPI.getSettings();
                     setConfiguredStatus(providerStatusIds[provider], !!statuses[`${provider}Configured`]);
-                    const summary = document.getElementById('providerSummary');
-                    if (summary) summary.textContent = `Preferred provider: ${statuses.providerStatus?.preferredProvider || 'Not configured'}. Fallback order: OpenAI → Paid Gemini → Free Gemini.`;
+                    updateProviderSummary(statuses.providerStatus);
                 } catch (error) { setConfiguredStatus(providerStatusIds[provider], true, error.message || 'Could not remove key.'); }
             });
-        const testId = provider === 'openai' ? 'testOpenAI' : provider === 'geminiPaid' ? 'testGeminiPaid' : 'testGeminiFree';
-        document.getElementById(testId)?.addEventListener('click', async () => {
-            setConfiguredStatus(providerStatusIds[provider], true, 'Testing connection…');
-            try {
-                const result = provider === 'openai'
-                    ? await window.electronAPI.testOpenAIConnection()
-                    : await window.electronAPI.testGeminiKey(provider === 'geminiFree' ? 'free' : 'paid');
-                setConfiguredStatus(providerStatusIds[provider], result.success, result.success
-                    ? `Connected · ${result.model || title}`
-                    : `${result.errorType || 'Error'} · ${result.error || 'Connection failed'}`);
-            } catch (error) { setConfiguredStatus(providerStatusIds[provider], false, error.message || 'Connection test failed.'); }
-        });
     }
     document.querySelectorAll('.key-toggle').forEach(button => button.addEventListener('click', () => {
         const input = document.getElementById(button.dataset.target);

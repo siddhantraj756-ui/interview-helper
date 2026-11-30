@@ -98,26 +98,6 @@ class OpenAIProvider {
     };
   }
 
-  async testConnection(apiKey) {
-    if (!apiKey) return { success: false, error: 'OpenAI API key is not configured.' };
-    try {
-      const response = await this.fetch('https://api.openai.com/v1/responses', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: this.model, input: 'Reply with OK.', max_output_tokens: 8, store: false }),
-        signal: AbortSignal.timeout(this.timeoutMs)
-      });
-      if (!response.ok) {
-        let body = {};
-        try { body = await response.json(); } catch (_) { /* Ignore non-JSON errors. */ }
-        const error = makeHttpError(response.status, body, response.headers);
-        return { success: false, error: friendlyError(error), errorType: classifyError(error) };
-      }
-      return { success: true, provider: 'OpenAI', model: this.model };
-    } catch (error) {
-      return { success: false, error: friendlyError(error), errorType: classifyError(error) };
-    }
-  }
 }
 
 function classifyError(error) {

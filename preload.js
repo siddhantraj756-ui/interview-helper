@@ -45,10 +45,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Gemini LLM configuration
   setGeminiApiKey: (apiKey) => ipcRenderer.invoke('set-gemini-api-key', apiKey),
   getGeminiStatus: () => ipcRenderer.invoke('get-gemini-status'),
-  testGeminiConnection: () => ipcRenderer.invoke('test-gemini-connection'),
   saveProviderCredentials: (entries) => ipcRenderer.invoke('save-provider-credentials', entries),
-  testOpenAIConnection: () => ipcRenderer.invoke('test-openai-connection'),
-  testGeminiKey: (tier) => ipcRenderer.invoke('test-gemini-key', tier),
   
   // Settings
   showSettings: () => ipcRenderer.invoke('show-settings'),

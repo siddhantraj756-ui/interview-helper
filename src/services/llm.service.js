@@ -1217,27 +1217,6 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
     });
   }
 
-  async performPreflightCheck() {
-    // Quick connectivity check
-    try {
-      const startTime = Date.now();
-      await this.testNetworkConnection({ 
-        host: 'generativelanguage.googleapis.com', 
-        port: 443, 
-        name: 'Gemini API Endpoint' 
-      });
-      const latency = Date.now() - startTime;
-      
-      logger.debug('Preflight check passed', { latency });
-    } catch (error) {
-      logger.warn('Preflight check failed', { 
-        error: error.message,
-        suggestion: 'Network connectivity issue detected before API call'
-      });
-      // Don't throw here - let the actual API call fail with more detail
-    }
-  }
-
   getUserAgent() {
     try {
       // Try to get user agent from Electron if available
@@ -1307,54 +1286,6 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
     };
   }
 
-  async checkNetworkConnectivity() {
-    const connectivityTests = [
-      { host: 'google.com', port: 443, name: 'Google (HTTPS)' },
-      { host: 'generativelanguage.googleapis.com', port: 443, name: 'Gemini API Endpoint' }
-    ];
-
-    const results = await Promise.allSettled(
-      connectivityTests.map(test => this.testNetworkConnection(test))
-    );
-
-    const connectivity = {
-      timestamp: new Date().toISOString(),
-      tests: results.map((result, index) => ({
-        ...connectivityTests[index],
-        success: result.status === 'fulfilled' && result.value,
-        error: result.status === 'rejected' ? result.reason.message : null
-      }))
-    };
-
-    logger.info('Network connectivity check completed', connectivity);
-    return connectivity;
-  }
-
-  async testNetworkConnection({ host, port, name }) {
-    return new Promise((resolve, reject) => {
-      const net = require('net');
-      const socket = new net.Socket();
-      
-      const timeout = setTimeout(() => {
-        socket.destroy();
-        reject(new Error(`Connection timeout to ${host}:${port}`));
-      }, 5000);
-
-      socket.on('connect', () => {
-        clearTimeout(timeout);
-        socket.destroy();
-        resolve(true);
-      });
-
-      socket.on('error', (error) => {
-        clearTimeout(timeout);
-        reject(new Error(`Connection failed to ${host}:${port}: ${error.message}`));
-      });
-
-      socket.connect(port, host);
-    });
-  }
-
   generateFallbackResponse(text, activeSkill) {
     logger.info('Generating fallback response', { activeSkill });
 
@@ -1394,126 +1325,6 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
         isTranscriptionResponse: true
       }
     };
-  }
-
-  async testConnection() {
-    if (!this.isInitialized) {
-      return { success: false, error: 'Service not initialized' };
-    }
-
-    try {
-      // First check network connectivity
-      const networkCheck = await this.checkNetworkConnectivity();
-      const hasNetworkIssues = networkCheck.tests.some(test => !test.success);
-      
-      if (hasNetworkIssues) {
-        logger.warn('Network connectivity issues detected', networkCheck);
-      }
-
-      const generationConfig = this.getGenerationConfig({ temperature: 0, maxOutputTokens: 64 });
-      const fallbackModels = config.get('llm.gemini.fallbackModels') || [];
-      const modelsToTry = [this.model, ...fallbackModels];
-
-      let lastError = null;
-      let result = null;
-      let usedModel = null;
-
-      for (const modelName of modelsToTry) {
-        try {
-          const startTime = Date.now();
-          result = await this.client.models.generateContent({
-            model: modelName,
-            contents: 'Test connection. Please respond with "OK".',
-            config: generationConfig
-          });
-          usedModel = modelName;
-          const latency = Date.now() - startTime;
-          const { text } = this.extractTextFromCandidates(result);
-
-          logger.info('Connection test successful', {
-            response: text,
-            latency,
-            model: usedModel,
-            networkCheck: hasNetworkIssues ? 'issues_detected' : 'healthy'
-          });
-
-          return {
-            success: true,
-            response: text,
-            latency,
-            model: usedModel,
-            networkConnectivity: networkCheck
-          };
-        } catch (error) {
-          lastError = error;
-          logger.warn(`Connection test failed for model ${modelName}`, {
-            error: error.message,
-            model: modelName
-          });
-
-          const isModelUnavailable = error.message.includes('503') ||
-            error.message.includes('UNAVAILABLE') ||
-            error.message.includes('high demand') ||
-            error.message.includes('quota') ||
-            error.message.includes('rate limit');
-
-          if (!isModelUnavailable && modelName === this.model) {
-            // Primary model failed for a non-availability reason; don't hide it
-            break;
-          }
-        }
-      }
-
-      throw lastError || new Error('Connection test failed on all models');
-    } catch (error) {
-      const errorAnalysis = this.analyzeError(error);
-      logger.error('Connection test failed', {
-        error: error.message,
-        errorAnalysis
-      });
-
-      // Map raw SDK errors to user-friendly messages. The wizard only
-      // surfaces `error`, so any raw SDK error string would land in the
-      // UI verbatim.
-      const friendlyError = this._friendlyTestError(error, errorAnalysis);
-
-      return {
-        success: false,
-        error: friendlyError,
-        errorType: errorAnalysis?.type || 'UNKNOWN',
-        errorAnalysis,
-        networkConnectivity: await this.checkNetworkConnectivity().catch(() => null)
-      };
-    }
-  }
-
-  /**
-   * Translate raw SDK / network errors into something a user can act on.
-   */
-  _friendlyTestError(error, analysis) {
-    const type = analysis?.type;
-    const raw = (error?.message || '').toLowerCase();
-
-    if (type === 'NETWORK_ERROR' || raw.includes('fetch failed') || raw.includes('enotfound')) {
-      return 'Cannot reach Google servers. Check your internet connection, firewall, or VPN settings.';
-    }
-    if (type === 'AUTH_ERROR' || raw.includes('api key') || raw.includes('401') || raw.includes('403')) {
-      return 'Invalid API key or insufficient permissions. Double-check the key at aistudio.google.com/apikey.';
-    }
-    if (type === 'RATE_LIMIT_ERROR' || raw.includes('429') || raw.includes('quota')) {
-      return 'Rate limit or quota exceeded. Wait a moment or check your Google Cloud billing.';
-    }
-    if (type === 'TIMEOUT_ERROR') {
-      return 'Request timed out. The Google API may be slow or unreachable right now.';
-    }
-    if (type === 'MODEL_ERROR' || raw.includes('model') || raw.includes('404')) {
-      return 'The configured Gemini model is unavailable. Try a different model in Settings.';
-    }
-    if (raw.includes('503') || raw.includes('unavailable') || raw.includes('high demand')) {
-      return 'Gemini is experiencing high demand. Please wait a moment and try again.';
-    }
-    // Fall back to a stripped-down raw message (no SDK prefix noise)
-    return (error?.message || 'Connection failed').replace(/^\[(GoogleGenerativeAI|GoogleGenAI) Error\]:\s*/i, '');
   }
 
   updateApiKey(newApiKey) {

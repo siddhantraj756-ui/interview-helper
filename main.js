@@ -1057,11 +1057,16 @@ class ApplicationController {
 
     ipcMain.handle("set-gemini-api-key", (event, apiKey) => {
       llmService.updateApiKey(apiKey);
-      return llmService.getStats();
+      return { success: llmService.isInitialized, ...llmService.getStats() };
     });
 
     ipcMain.handle("get-gemini-status", () => {
-      return llmService.getStats();
+      const status = providerManager.getStatus();
+      return {
+        ...llmService.getStats(),
+        hasApiKey: status.configured.geminiPaid || status.configured.geminiFree,
+        model: llmService.model || config.get('llm.gemini.model')
+      };
     });
 
     // Window binding IPC handlers
@@ -1090,9 +1095,6 @@ class ApplicationController {
       return windowManager.getWindowBindingStatus();
     });
 
-    ipcMain.handle("test-gemini-connection", async () => {
-      return providerManager.testGemini('paid');
-    });
     ipcMain.handle("save-provider-credentials", (_event, entries) => {
       const safeEntries = {};
       for (const name of ['openai', 'geminiPaid', 'geminiFree']) {
@@ -1112,31 +1114,6 @@ class ApplicationController {
       if (Object.keys(removedEnv).length) this.persistEnvUpdates(removedEnv);
       return { success: true, saved, status: providerManager.getStatus() };
     });
-    ipcMain.handle("test-openai-connection", () => providerManager.testOpenAI());
-    ipcMain.handle("test-gemini-key", (_event, tier = 'paid') => {
-      return providerManager.testGemini(tier);
-    });
-
-    ipcMain.handle("run-gemini-diagnostics", async () => {
-      try {
-        const connectivity = await llmService.checkNetworkConnectivity();
-        const apiTest = await llmService.testConnection();
-        
-        return {
-          success: true,
-          connectivity,
-          apiTest,
-          timestamp: new Date().toISOString()
-        };
-      } catch (error) {
-        return {
-          success: false,
-          error: error.message,
-          timestamp: new Date().toISOString()
-        };
-      }
-    });
-
     // Settings handlers
     ipcMain.handle("show-settings", () => {
       windowManager.showSettings();
@@ -2046,10 +2023,8 @@ class ApplicationController {
       const persistedKeys = this.persistEnvUpdates(envUpdates);
 
       // If the Gemini key was just saved, reinitialize the LLM service
-      // so the new client picks up the key. Without this, the test-
-      // connection button in the onboarding wizard fails with
-      // "Service not initialized" because the client was first created
-      // at app startup, before any key was set.
+      // so the new client picks up the key. It may have been created
+      // before a key was set.
       if (settings.geminiKey !== undefined && envUpdates.GEMINI_API_KEY !== undefined) {
         try {
           llmService.initializeClient();

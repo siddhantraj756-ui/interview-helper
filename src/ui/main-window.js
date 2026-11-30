@@ -1142,8 +1142,9 @@ class MainWindowUI {
                 </div>
                 
                 <div class="mb-4 p-3 rounded ${status.hasApiKey ? 'bg-green-900' : 'bg-red-900'}">
-                    <p><strong>Status:</strong> ${status.hasApiKey ? 'Configured' : 'Not Configured'}</p>
+                    <p><strong>Status:</strong> ${status.hasApiKey ? 'Key configured — ready to try' : 'Not configured — AI answers unavailable'}</p>
                     <p><strong>Model:</strong> ${status.model}</p>
+                    <p class="text-xs text-gray-400 mt-2">Provider access is checked when you request an answer.</p>
                 </div>
                 
                 <div class="mb-4">
@@ -1158,9 +1159,6 @@ class MainWindowUI {
                 <div class="flex space-x-2">
                     <button onclick="mainWindowUI.configureGemini()" class="flex-1 bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded">
                         Configure
-                    </button>
-                    <button onclick="mainWindowUI.testGeminiConnection()" class="flex-1 bg-green-600 hover:bg-green-700 px-4 py-2 rounded">
-                        Test Connection
                     </button>
                 </div>
                 
@@ -1198,28 +1196,6 @@ class MainWindowUI {
         } catch (error) {
             this.showNotification(`Error: ${error.message}`, 'error');
             logger.error('Gemini configuration error', {
-                component: 'MainWindowUI',
-                error: error.message
-            });
-        }
-    }
-
-    async testGeminiConnection() {
-        try {
-            const result = await window.electronAPI.testGeminiConnection();
-            if (result.success) {
-                this.showNotification('Gemini connection test successful!', 'success');
-                logger.info('Gemini connection test successful', { component: 'MainWindowUI' });
-            } else {
-                this.showNotification(`Connection test failed: ${result.error}`, 'error');
-                logger.error('Gemini connection test failed', {
-                    component: 'MainWindowUI',
-                    error: result.error
-                });
-            }
-        } catch (error) {
-            this.showNotification(`Error: ${error.message}`, 'error');
-            logger.error('Gemini connection test error', {
                 component: 'MainWindowUI',
                 error: error.message
             });

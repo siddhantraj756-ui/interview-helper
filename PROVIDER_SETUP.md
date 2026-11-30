@@ -6,7 +6,7 @@ OpenCluely attempts configured providers in this order:
 2. Paid Gemini
 3. Free Gemini
 
-Add or replace keys from **Settings → AI Providers**. Use the show/hide control only when needed. Use **Test connection** to send a short request; the provider may bill this request. The configured model is editable; the default is `gpt-6.2-sol`.
+Add or replace keys from **Settings → AI Providers**. Use the show/hide control only when needed. Settings confirms when a key is saved, but does not validate provider access; the app checks the key and connection when you request an answer. The configured model is editable; the default is `gpt-6.2-sol`.
 
 Gemini API keys do not contain a paid/free tier marker. The paid and free labels in Settings are names for the Gemini projects you choose. Give each field the key for the matching project. For backward compatibility, an existing `GEMINI_API_KEY` is treated as the paid Gemini fallback unless a separate paid key is saved.
 

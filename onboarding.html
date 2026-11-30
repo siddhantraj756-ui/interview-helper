@@ -748,7 +748,7 @@
                 <div class="field">
                     <label for="openaiKey">OpenAI API Key (optional)</label>
                     <div class="input-wrap"><i class="fas fa-key icon"></i><input type="password" id="openaiKey" class="input" placeholder="sk-…" autocomplete="off" spellcheck="false"><button class="toggle-vis" id="toggleOpenAIVis" type="button" title="Show / hide"><i class="fas fa-eye"></i></button></div>
-                    <div class="hint">Stored locally using secure operating system storage. Connection tests use a short API request.</div>
+                    <div class="hint">Stored locally using secure operating system storage. Provider access is checked when you request an answer.</div>
                 </div>
 
                 <div class="field">
@@ -772,7 +772,7 @@
                         <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
                             aistudio.google.com/apikey
                         </a>.
-                            Existing Gemini <code>.env</code> keys continue to work. A new key entered here is stored using secure operating system storage.
+                            Existing Gemini <code>.env</code> keys continue to work. A new key entered here is stored using secure operating system storage. Provider access is checked when you request an answer.
                     </div>
                     <div id="keyStatus" class="status-pill idle" style="display:none;">
                         <i class="fas fa-circle-info"></i>

@@ -22,16 +22,6 @@ class ProviderManager {
     return { configured: { openai, geminiPaid: paid, geminiFree: free }, preferredProvider: openai ? 'OpenAI' : paid ? 'Gemini (paid)' : free ? 'Gemini (free)' : 'Not configured', model: this.openai.model || DEFAULT_MODEL };
   }
 
-  async testOpenAI() {
-    return this.openai.testConnection(usableKey(this.credentials?.get('openai')) || usableKey(process.env.OPENAI_API_KEY));
-  }
-
-  async testGemini(tier = 'paid') {
-    const key = this._geminiKey(tier);
-    if (!key) return { success: false, error: `Gemini ${tier} API key is not configured.` };
-    return this._geminiWithKey(key, () => this.gemini.testConnection());
-  }
-
   _geminiKey(tier) {
     if (tier === 'paid') return usableKey(this.credentials?.get('geminiPaid')) || usableKey(process.env.GEMINI_PAID_API_KEY) || usableKey(process.env.GEMINI_API_KEY);
     return usableKey(this.credentials?.get('geminiFree')) || usableKey(process.env.GEMINI_FREE_API_KEY);

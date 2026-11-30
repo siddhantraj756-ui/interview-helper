@@ -38,13 +38,15 @@ test('OpenAI Responses streaming returns text, model, and first-token timing', a
   assert.equal(JSON.parse(request.body).store, false);
 });
 
-test('OpenAI connection test reports authentication and quota errors separately', async () => {
+test('OpenAI requests report authentication and quota errors separately', async () => {
   const unauthorized = new OpenAIProvider({ fetchImpl: async () => ({
     ok: false, status: 401, headers: new Headers(), json: async () => ({ error: { message: 'bad key' } })
   }) });
-  const auth = await unauthorized.testConnection('bad');
-  assert.equal(auth.errorType, 'AUTH_ERROR');
-  assert.match(auth.error, /rejected the API key/i);
+  await assert.rejects(unauthorized.generate({ apiKey: 'bad', text: 'Question' }), error => {
+    assert.equal(error.status, 401);
+    assert.equal(classifyError(error), 'AUTH_ERROR');
+    return true;
+  });
   assert.equal(classifyError({ status: 429, code: 'insufficient_quota', message: 'quota exceeded' }), 'QUOTA_ERROR');
   assert.equal(classifyError({ status: 429, code: 'rate_limit_exceeded', message: 'slow down' }), 'RATE_LIMIT_ERROR');
 });

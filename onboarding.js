@@ -6,7 +6,7 @@
  * everything via the electronAPI bridge exposed by preload.js:
  *
  *   1. Welcome
- *   2. Gemini API key entry + live connection test
+ *   2. AI provider API key entry
  *   3. Speech provider choice (Whisper / Azure / Skip)
  *   4. Whisper detect + (optional) install — only shown when whisper
  *   5. Star-the-repo prompt + summary
@@ -184,10 +184,8 @@
     state.geminiKey = geminiInput.value.trim();
     if (!state.geminiKey) {
       keyStatus.style.display = 'none';
-    } else if (keyStatus.classList.contains('success')) {
-      // Keep success state — they had a valid key, may be editing
     } else {
-      setKeyStatus('idle', 'Key entered');
+      setKeyStatus('idle', 'Key entered; access is checked when you request an answer');
     }
   });
   openaiInput.addEventListener('input', () => { state.openaiKey = openaiInput.value.trim(); });
@@ -460,9 +458,15 @@
   // ── Wire up: Finish screen ────────────────────────────────────────
   function populateSummary() {
     const rows = [];
+    const aiConfigured = state.geminiKey || state.geminiConfigured || state.openaiKey || state.openaiConfigured;
+    rows.push({
+      label: '<i class="fas fa-wand-magic-sparkles"></i> AI answers',
+      value: aiConfigured ? 'Provider key configured — ready to try' : 'Unavailable — add an OpenAI or Gemini key',
+      cls: aiConfigured ? 'ok' : 'skip',
+    });
     rows.push({
       label: '<i class="fas fa-key"></i> Gemini API',
-      value: (state.geminiKey || state.geminiConfigured) ? 'Configured' : 'Missing',
+      value: (state.geminiKey || state.geminiConfigured) ? 'Configured' : 'Not configured',
       cls: (state.geminiKey || state.geminiConfigured) ? 'ok' : 'skip',
     });
     rows.push({
@@ -538,7 +542,11 @@
         const keys = {};
         if (state.geminiKey) keys.geminiPaid = state.geminiKey;
         if (state.openaiKey) keys.openai = state.openaiKey;
-        if (Object.keys(keys).length) await window.electronAPI.saveProviderCredentials(keys);
+        if (Object.keys(keys).length) {
+          await window.electronAPI.saveProviderCredentials(keys);
+          if (keys.geminiPaid) state.geminiConfigured = true;
+          if (keys.openai) state.openaiConfigured = true;
+        }
         state.geminiKey = '';
         state.openaiKey = '';
         geminiInput.value = '';
@@ -686,10 +694,15 @@
         // but we can mark status as success if the env file already has one
         // and let the user advance without retyping it.
         state.geminiConfigured = true;
-        setKeyStatus('success', 'Already configured — click Continue');
+        setKeyStatus('success', 'Key configured; access is checked when you request an answer');
         geminiInput.placeholder = '•••••••••••••••• (already set)';
       }
-      if (s && s.openaiConfigured) state.openaiConfigured = true;
+      if (s && s.openaiConfigured) {
+        state.openaiConfigured = true;
+        if (!state.geminiConfigured) {
+          setKeyStatus('success', 'OpenAI key configured; access is checked when you request an answer');
+        }
+      }
     }).catch(() => {});
   }
 })();

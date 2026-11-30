@@ -471,9 +471,9 @@
                     <div class="settings-item">
                         <div style="width:100%">
                             <div class="settings-item-label">OpenAI API key</div>
-                            <div class="settings-item-description">Primary provider. Keys are stored using the operating system's secure storage. Connection tests use a short API request.</div>
+                            <div class="settings-item-description">Primary provider. Keys are stored using the operating system's secure storage. Provider access is checked when you request an answer.</div>
                             <div class="provider-key-row"><input type="password" class="input-field" id="openaiKey" placeholder="Enter a key to add or replace" autocomplete="off"><button class="btn secondary key-toggle" data-target="openaiKey" type="button">Show</button></div>
-                            <div class="provider-actions"><span id="openaiStatus" class="settings-item-description">Not configured</span><button id="saveOpenAI" class="btn primary" type="button">Save key</button><button id="testOpenAI" class="btn secondary" type="button">Test connection</button><button id="removeOpenAI" class="btn secondary" type="button">Remove</button></div>
+                            <div class="provider-actions"><span id="openaiStatus" class="settings-item-description">Not configured</span><button id="saveOpenAI" class="btn primary" type="button">Save key</button><button id="removeOpenAI" class="btn secondary" type="button">Remove</button></div>
                             <div class="settings-item-label" style="margin-top:14px">OpenAI model</div>
                             <input type="text" class="input-field" id="openaiModel" placeholder="gpt-6.2-sol">
                         </div>
@@ -483,7 +483,7 @@
                             <div class="settings-item-label">Paid Gemini API key</div>
                             <div class="settings-item-description">Fallback after OpenAI. Select a key tied to the Gemini project you consider paid.</div>
                             <div class="provider-key-row"><input type="password" class="input-field" id="geminiPaidKey" placeholder="Enter a key to add or replace" autocomplete="off"><button class="btn secondary key-toggle" data-target="geminiPaidKey" type="button">Show</button></div>
-                            <div class="provider-actions"><span id="geminiPaidStatus" class="settings-item-description">Not configured</span><button id="saveGeminiPaid" class="btn primary" type="button">Save key</button><button id="testGeminiPaid" class="btn secondary" type="button">Test connection</button><button id="removeGeminiPaid" class="btn secondary" type="button">Remove</button></div>
+                            <div class="provider-actions"><span id="geminiPaidStatus" class="settings-item-description">Not configured</span><button id="saveGeminiPaid" class="btn primary" type="button">Save key</button><button id="removeGeminiPaid" class="btn secondary" type="button">Remove</button></div>
                         </div>
                     </div>
                     <div class="settings-item">
@@ -491,10 +491,10 @@
                             <div class="settings-item-label">Free Gemini API key</div>
                             <div class="settings-item-description">Last fallback. Gemini keys do not reveal billing status, so choose and label the project yourself.</div>
                             <div class="provider-key-row"><input type="password" class="input-field" id="geminiFreeKey" placeholder="Enter a key to add or replace" autocomplete="off"><button class="btn secondary key-toggle" data-target="geminiFreeKey" type="button">Show</button></div>
-                            <div class="provider-actions"><span id="geminiFreeStatus" class="settings-item-description">Not configured</span><button id="saveGeminiFree" class="btn primary" type="button">Save key</button><button id="testGeminiFree" class="btn secondary" type="button">Test connection</button><button id="removeGeminiFree" class="btn secondary" type="button">Remove</button></div>
+                            <div class="provider-actions"><span id="geminiFreeStatus" class="settings-item-description">Not configured</span><button id="saveGeminiFree" class="btn primary" type="button">Save key</button><button id="removeGeminiFree" class="btn secondary" type="button">Remove</button></div>
                         </div>
                     </div>
-                    <div id="providerSummary" class="settings-note">Provider priority: OpenAI → Paid Gemini → Free Gemini.</div>
+                    <div id="providerSummary" class="settings-note">AI status will appear here. Provider access is checked when you request an answer.</div>
                 </div>
             </div>
             
