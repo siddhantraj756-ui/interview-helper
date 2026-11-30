@@ -42,6 +42,22 @@ class LLMService {
     }
   }
 
+  connectLiveTranscription(callbacks = {}) {
+    if (!this.isInitialized || !this.client) {
+      throw new Error('Gemini API key is not configured');
+    }
+
+    return this.client.live.connect({
+      model: 'gemini-3.5-transcribe-live',
+      config: {
+        httpOptions: { apiVersion: 'v1beta' },
+        responseModalities: ['TEXT'],
+        inputAudioTranscription: { languageCodes: [] }
+      },
+      callbacks
+    });
+  }
+
   getGenerationConfig(overrides = {}) {
     const defaults = config.get('llm.gemini.generation') || {};
     const fallback = {
@@ -311,6 +327,73 @@ class LLMService {
   formatImageInstruction(activeSkill, programmingLanguage) {
     const langNote = programmingLanguage ? ` Use only ${programmingLanguage.toUpperCase()} for any code.` : '';
     return `Analyze this image for a ${activeSkill.toUpperCase()} question. Extract the problem concisely and provide the best possible solution with explanation and final code.${langNote}`;
+  }
+
+  async transcribeAudio(audioBuffer, mimeType = 'audio/wav') {
+    if (!this.isInitialized) {
+      throw new Error('LLM service not initialized. Check Gemini API key configuration.');
+    }
+    if (!Buffer.isBuffer(audioBuffer) || audioBuffer.length < 44) {
+      throw new Error('Invalid audio buffer provided for Gemini transcription');
+    }
+
+    const request = {
+      contents: [{
+        role: 'user',
+        parts: [
+          { text: 'Transcribe the spoken words in this audio accurately. Return only the transcript, with no commentary. If there is no intelligible speech, return an empty response.' },
+          { inlineData: { data: audioBuffer.toString('base64'), mimeType } }
+        ]
+      }]
+    };
+    this.applyGenerationDefaults(request, { temperature: 0, maxOutputTokens: 2048 });
+    const startedAt = Date.now();
+    this.requestCount++;
+    try {
+      const preferAlternative = !!config.get('llm.gemini.enableFallbackMethod');
+      let transcript;
+      try {
+        transcript = preferAlternative
+          ? await this.executeAlternativeRequest(request)
+          : await this.executeRequest(request);
+      } catch (error) {
+        const analysis = error.errorAnalysis || this.analyzeError(error);
+        if (['AUTH_ERROR', 'RATE_LIMIT_ERROR'].includes(analysis.type)) {
+          throw error;
+        }
+
+        const secondaryLabel = preferAlternative ? 'primary SDK method' : 'alternative HTTPS method';
+        logger.warn(`Gemini audio ${preferAlternative ? 'alternative' : 'primary'} method failed, trying ${secondaryLabel}`, {
+          error: error.message,
+          requestId: this.requestCount
+        });
+        const secondaryRequest = preferAlternative
+          ? this.executeRequest.bind(this)
+          : this.executeAlternativeRequest.bind(this);
+
+        try {
+          transcript = await secondaryRequest(request);
+        } catch (secondaryError) {
+          logger.error('Both Gemini request methods failed for audio transcription', {
+            firstError: error.message,
+            secondError: secondaryError.message,
+            requestId: this.requestCount
+          });
+          throw secondaryError;
+        }
+      }
+
+      logger.logPerformance('Gemini audio transcription', startedAt, {
+        audioBytes: audioBuffer.length,
+        transcriptLength: transcript.length,
+        requestId: this.requestCount
+      });
+      return transcript.trim();
+    } catch (error) {
+      this.errorCount++;
+      logger.error('Gemini audio transcription failed', { error: error.message, requestId: this.requestCount });
+      throw error;
+    }
   }
 
   async processTextWithSkill(text, activeSkill, sessionMemory = [], programmingLanguage = null) {

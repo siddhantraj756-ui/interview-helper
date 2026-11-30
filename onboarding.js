@@ -46,7 +46,7 @@
     geminiConfigured: false, // a key already exists in .env from a prior run
     openaiKey: '',
     openaiConfigured: false,
-    speechProvider: null, // 'whisper' | 'azure' | 'skip'
+    speechProvider: null, // 'gemini' | 'whisper' | 'azure' | 'skip'
     azureKey: '',
     azureRegion: '',
     whisperCmd: null,
@@ -480,6 +480,12 @@
       rows.push({
         label: '<i class="fas fa-cloud"></i> Speech',
         value: 'Azure',
+        cls: 'ok',
+      });
+    } else if (state.speechProvider === 'gemini') {
+      rows.push({
+        label: '<i class="fas fa-microphone"></i> Speech',
+        value: 'Gemini audio transcription',
         cls: 'ok',
       });
     } else {

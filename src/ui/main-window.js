@@ -746,7 +746,9 @@ class MainWindowUI {
             }
 
             const source = audioContext.createMediaStreamSource(new MediaStream(audioTracks));
-            const bufferSize = 4096;
+            // Keep streamed transcription chunks close to Google's ~100 ms
+            // guidance; 2048 frames at 16 kHz is about 128 ms.
+            const bufferSize = 2048;
             const scriptNode = audioContext.createScriptProcessor(bufferSize, 1, 1);
             this._scriptNode = scriptNode;
 

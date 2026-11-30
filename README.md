@@ -126,11 +126,11 @@ WHISPER_MANUAL_MAX_MS=90000
 WHISPER_GPU_IDLE_MS=60000
 ```
 
-Speech is optional. If no provider is configured, the microphone button hides itself across the app.
+Speech is optional. Choose Gemini to send captured system audio to Gemini for transcription using the configured Gemini API key, Azure Speech for cloud transcription, or Whisper for local transcription. Gemini and Azure require internet access; Whisper requires a local install. If no provider is configured, the microphone button hides itself across the app. The current system-audio capture path works on Windows.
 
 ## Optional voice setup
 
-You can use local Whisper for offline transcription or Azure Speech for a cloud option.
+You can use Gemini or Azure Speech for cloud transcription, or local Whisper for offline transcription. Gemini uses the same Gemini API key configured for chat and requires internet access. Captured audio is sent to Google in short utterances after pauses.
 
 For local Whisper, `./setup.sh` handles the full setup. It creates `.venv-whisper`, installs `openai-whisper`, points `.env` at the virtual environment, creates `.whisper-models`, and runs a quick speech test. The app reads its own PCM WAV recordings directly; ffmpeg is only needed when transcribing other audio formats through the CLI fallback.
 

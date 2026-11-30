@@ -1981,7 +1981,7 @@ class ApplicationController {
       // Writing to .env ensures they survive app restarts and are picked
       // up the next time the app boots.
       const envUpdates = {};
-      if (settings.speechProvider === "azure" || settings.speechProvider === "whisper") {
+      if (["azure", "whisper", "gemini"].includes(settings.speechProvider)) {
         envUpdates.SPEECH_PROVIDER = settings.speechProvider;
       }
       if (settings.azureKey !== undefined) {
@@ -2043,6 +2043,10 @@ class ApplicationController {
       if (settings.geminiKey !== undefined && envUpdates.GEMINI_API_KEY !== undefined) {
         try {
           llmService.initializeClient();
+          if (speechService.provider === "gemini") {
+            speechService.initializeClient();
+            this.speechAvailable = speechService.isAvailable();
+          }
           logger.info("LLM service reinitialized after Gemini key update");
         } catch (e) {
           logger.warn("Failed to reinitialize LLM service after Gemini key update", {

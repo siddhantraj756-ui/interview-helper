@@ -361,11 +361,12 @@
                     <div class="settings-item">
                         <div>
                             <div class="settings-item-label">Speech Provider</div>
-                            <div class="settings-item-description">Choose Azure Speech or a local OpenAI Whisper CLI</div>
+                            <div class="settings-item-description">Choose Gemini, Azure Speech, or local Whisper for transcription</div>
                         </div>
                         <select class="input-field" id="speechProvider">
                             <option value="azure">Azure Speech</option>
                             <option value="whisper">Local Whisper</option>
+                            <option value="gemini">Gemini (uses your Gemini API key)</option>
                         </select>
                     </div>
 
@@ -458,6 +459,9 @@
 
                     <div id="azureFieldsNote" class="settings-note">
                         Azure credentials apply immediately and are also written back to <code>.env</code> so they persist across restarts.
+                    </div>
+                    <div id="geminiSpeechNote" class="settings-note" style="display:none">
+                        Captured system audio is sent to Gemini using your configured Gemini API key and processed in short utterances after pauses. This capture path currently works on Windows and requires internet access.
                     </div>
                 </div>
             </div>

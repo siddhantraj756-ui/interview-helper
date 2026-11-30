@@ -410,6 +410,14 @@ class SpeechService extends EventEmitter {
     this.whisperWorker = new WhisperWorkerService();
     this.isProcessingAudio = false;
     this.manualStopRequested = false;
+    this.geminiTranscriptionQueue = Promise.resolve();
+    this.geminiLiveSession = null;
+    this.geminiLiveConnectPromise = null;
+    this.geminiLiveMode = false;
+    this.geminiLiveClosing = false;
+    this.geminiLiveFinalWaiter = null;
+    this.geminiSegmentStartedAt = 0;
+    this.geminiFirstInterimLogged = false;
     this.azureInterimStartedAt = 0;
     this.transcriptionStartedEmitted = false;
     this.performanceRequestId = null;
@@ -431,6 +439,17 @@ class SpeechService extends EventEmitter {
 
     if (provider === 'azure') {
       this._initializeAzureClient();
+      return;
+    }
+
+    if (provider === 'gemini') {
+      try {
+        const llmService = require('./llm.service');
+        this.available = !!llmService.isInitialized;
+        this.emit('status', this.available ? 'Gemini audio transcription ready' : 'Gemini API key is not configured');
+      } catch (error) {
+        logger.warn('Gemini audio transcription unavailable', { error: error.message });
+      }
       return;
     }
 
@@ -558,6 +577,11 @@ class SpeechService extends EventEmitter {
 
       if (this.provider === 'whisper') {
         this._startWhisperRecording();
+        return;
+      }
+
+      if (this.provider === 'gemini') {
+        this._startGeminiRecording();
         return;
       }
 
@@ -710,6 +734,181 @@ class SpeechService extends EventEmitter {
 
   }
 
+  _startGeminiBufferedRecording() {
+    this._cleanup();
+    this.isRecording = true;
+    this.segmentBuffers = [];
+    this.segmentBytes = 0;
+    this.geminiTranscriptionQueue = Promise.resolve();
+    this._resetVadState();
+    this.useRendererCapture = true;
+    this.emit('status', 'Waiting for system audio loopback…');
+    this.emit('capture-requested');
+  }
+
+  _startGeminiRecording() {
+    this._cleanup();
+    this.isRecording = true;
+    this.useRendererCapture = true;
+    this.geminiLiveClosing = false;
+    this.geminiLiveMode = false;
+    this.segmentBuffers = [];
+    this.segmentBytes = 0;
+    this.geminiTranscriptionQueue = Promise.resolve();
+    this.emit('status', 'Connecting to Gemini live transcription…');
+
+    const llmService = require('./llm.service');
+    this.geminiLiveConnectPromise = llmService.connectLiveTranscription({
+      onmessage: (message) => this._handleGeminiLiveMessage(message),
+      onerror: (event) => logger.warn('Gemini live transcription socket error', {
+        error: event && (event.message || (event.error && event.error.message))
+      }),
+      onclose: (event) => {
+        if (this.geminiLiveClosing || !this.isRecording) return;
+        logger.error('Gemini live transcription connection closed unexpectedly', {
+          code: event && event.code,
+          reason: event && event.reason
+        });
+        this.emit('error', 'Gemini live transcription disconnected. Please start recording again.');
+        this.stopRecording();
+      }
+    }).then((session) => {
+      if (!this.isRecording) {
+        session.close();
+        return null;
+      }
+      this.geminiLiveSession = session;
+      this.geminiLiveMode = true;
+      this._resetVadState();
+      this.emit('status', 'Waiting for system audio loopback…');
+      this.emit('capture-requested');
+      logger.info('Gemini live transcription connected', {
+        requestId: this.performanceRequestId,
+        model: 'gemini-3.5-transcribe-live'
+      });
+      return session;
+    }).catch((error) => {
+      if (!this.isRecording) return null;
+      logger.warn('Gemini Live unavailable; falling back to buffered transcription', {
+        requestId: this.performanceRequestId,
+        error: error.message
+      });
+      this.geminiLiveMode = false;
+      this.geminiLiveConnectPromise = null;
+      this._startGeminiBufferedRecording();
+      return null;
+    });
+  }
+
+  _handleGeminiLiveMessage(message) {
+    const content = message && message.serverContent;
+    if (!content) return;
+
+    const interimText = content.interimInputTranscription && content.interimInputTranscription.text;
+    if (interimText && interimText.trim()) {
+      if (!this.geminiFirstInterimLogged && this.geminiSegmentStartedAt) {
+        this.geminiFirstInterimLogged = true;
+        logger.info('Gemini Live first interim transcript received', {
+          requestId: this.performanceRequestId,
+          latencyMs: Date.now() - this.geminiSegmentStartedAt
+        });
+      }
+      this.emit('interim-transcription', interimText.trim(), {
+        requestId: this.performanceRequestId,
+        provider: 'gemini-live'
+      });
+    }
+
+    const finalText = content.inputTranscription && content.inputTranscription.text;
+    if (finalText && finalText.trim()) {
+      const processingTimeMs = this.geminiSegmentStartedAt
+        ? Date.now() - this.geminiSegmentStartedAt
+        : null;
+      this.geminiSegmentStartedAt = 0;
+      this.geminiFirstInterimLogged = false;
+      this.emit('transcription', finalText.trim(), {
+        processingTimeMs,
+        timingKind: 'transcription-processing',
+        requestId: this.performanceRequestId,
+        provider: 'gemini-live'
+      });
+      if (this.geminiLiveFinalWaiter) {
+        this.geminiLiveFinalWaiter();
+        this.geminiLiveFinalWaiter = null;
+      }
+    }
+  }
+
+  _sendGeminiLiveAudio(buffer) {
+    if (!this.geminiLiveSession) return false;
+    try {
+      if (!this.geminiSegmentStartedAt) {
+        this.geminiSegmentStartedAt = Date.now();
+        this.geminiFirstInterimLogged = false;
+      }
+      this.geminiLiveSession.sendRealtimeInput({
+        audio: { data: buffer.toString('base64'), mimeType: 'audio/pcm;rate=16000' }
+      });
+      this._emitTranscriptionStarted();
+      return true;
+    } catch (error) {
+      logger.error('Failed to stream PCM to Gemini Live', {
+        requestId: this.performanceRequestId,
+        error: error.message
+      });
+      this.emit('error', `Gemini live transcription failed: ${error.message}`);
+      this.stopRecording();
+      return false;
+    }
+  }
+
+  async _finalizeGeminiStop() {
+    try {
+      const session = this.geminiLiveSession || await this.geminiLiveConnectPromise;
+      if (session && this.geminiLiveMode) {
+        const waitForFinal = this.geminiSegmentStartedAt
+          ? new Promise((resolve) => {
+              let timer;
+              const finish = () => {
+                if (timer) clearTimeout(timer);
+                resolve();
+              };
+              this.geminiLiveFinalWaiter = finish;
+              timer = setTimeout(() => {
+                if (this.geminiLiveFinalWaiter === finish) this.geminiLiveFinalWaiter = null;
+                resolve();
+              }, 2500);
+            })
+          : Promise.resolve();
+        session.sendRealtimeInput({ audioStreamEnd: true });
+        await waitForFinal;
+      } else {
+        this._resetVadState();
+        this._queueGeminiSegment();
+        await this.geminiTranscriptionQueue;
+      }
+    } catch (error) {
+      logger.error('Gemini transcription finalization failed', {
+        requestId: this.performanceRequestId,
+        error: error.message
+      });
+      this.emit('error', `Gemini transcription failed: ${error.message}`);
+    } finally {
+      this.geminiLiveClosing = true;
+      if (this.geminiLiveSession) {
+        try { this.geminiLiveSession.close(); } catch (_) { /* Ignore close races. */ }
+      }
+      this.geminiLiveSession = null;
+      this.geminiLiveMode = false;
+      this.geminiLiveConnectPromise = null;
+      this.geminiSegmentStartedAt = 0;
+      this.geminiFirstInterimLogged = false;
+      this.geminiLiveFinalWaiter = null;
+      this.isProcessingAudio = false;
+      this.emit('status', 'Recording stopped');
+    }
+  }
+
   /**
    * Reset the voice-activity-detection state machine. VAD replaces the old
    * fixed-interval segmentation: instead of cutting audio every N seconds
@@ -777,6 +976,12 @@ class SpeechService extends EventEmitter {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     if (this.provider === 'whisper') {
       this._ingestWhisperAudio(buffer);
+    } else if (this.provider === 'gemini') {
+      if (this.geminiLiveMode) {
+        this._sendGeminiLiveAudio(buffer);
+      } else {
+        this._ingestGeminiAudio(buffer);
+      }
     } else if (this.provider === 'azure' && this.pushStream) {
       try {
         this._emitTranscriptionStarted();
@@ -806,6 +1011,15 @@ class SpeechService extends EventEmitter {
    * audio stream remains active; later audio continues into a fresh segment.
    */
   async flushCurrentAudioForSubmit() {
+    if (this.provider === 'gemini') {
+      await this.geminiTranscriptionQueue;
+      if (this.isRecording && this.segmentBytes > 0) {
+        this._resetVadState();
+        this._queueGeminiSegment();
+      }
+      await this.geminiTranscriptionQueue;
+      return;
+    }
     if (this.provider !== 'whisper') return;
 
     // Let an utterance flush already underway finish before snapshotting the
@@ -956,9 +1170,111 @@ class SpeechService extends EventEmitter {
     this.vadSilenceMs = 0;
     this.vadPreRoll = [];
     this.vadPreRollMs = 0;
+    if (this.provider === 'gemini') {
+      this._queueGeminiSegment();
+      return;
+    }
     this._flushWhisperSegment({ final: false }).catch((error) => {
-      logger.error('Whisper segment transcription failed', { requestId: this.performanceRequestId, error: error.message });
+      logger.error('Whisper segment transcription failed', {
+        requestId: this.performanceRequestId,
+        error: error.message
+      });
     });
+  }
+
+  _ingestGeminiAudio(buffer) {
+    if (!buffer || !buffer.length) {
+      return;
+    }
+
+    const chunkMs = this._chunkDurationMs(buffer);
+    const energy = this._chunkRmsEnergy(buffer);
+    const floor = this._getVadEnergyFloor();
+    if (!this.vadNoiseInit) {
+      this.vadNoiseFloor = Math.min(energy, floor);
+      this.vadNoiseInit = true;
+    }
+    const enterThreshold = Math.max(floor, this.vadNoiseFloor * 2.5);
+    const exitThreshold = Math.max(floor * 0.7, this.vadNoiseFloor * 1.6);
+    const isVoiced = this.vadSpeaking ? energy >= exitThreshold : energy >= enterThreshold;
+    this.vadLastChunkAt = Date.now();
+
+    if (!this.vadSpeaking && !isVoiced) {
+      this.vadNoiseFloor = this.vadNoiseFloor * 0.95 + energy * 0.05;
+      this.vadPreRoll.push(buffer);
+      this.vadPreRollMs += chunkMs;
+      while (this.vadPreRollMs > this._getPreRollMs() && this.vadPreRoll.length > 1) {
+        const dropped = this.vadPreRoll.shift();
+        this.vadPreRollMs -= this._chunkDurationMs(dropped);
+      }
+      return;
+    }
+
+    if (!this.vadSpeaking) {
+      this.vadSpeaking = true;
+      this.vadSpeechMs = 0;
+      this.vadSilenceMs = 0;
+      for (const preRollChunk of this.vadPreRoll) {
+        this.segmentBuffers.push(preRollChunk);
+        this.segmentBytes += preRollChunk.length;
+      }
+      this.vadPreRoll = [];
+      this.vadPreRollMs = 0;
+    }
+
+    this.segmentBuffers.push(buffer);
+    this.segmentBytes += buffer.length;
+    if (isVoiced) {
+      this.vadSpeechMs += chunkMs;
+      this.vadSilenceMs = 0;
+    } else {
+      this.vadSilenceMs += chunkMs;
+    }
+
+    const pausedLongEnough = this.vadSilenceMs >= this._getSilenceHangoverMs();
+    const haveRealSpeech = this.vadSpeechMs >= this._getMinUtteranceMs();
+    const tooLong = this.vadSpeechMs >= this._getMaxUtteranceMs();
+    if ((pausedLongEnough && haveRealSpeech) || tooLong) {
+      this._endUtteranceFlush();
+    } else if (pausedLongEnough && !haveRealSpeech) {
+      this.segmentBuffers = [];
+      this.segmentBytes = 0;
+      this.vadSpeaking = false;
+      this.vadSpeechMs = 0;
+      this.vadSilenceMs = 0;
+    }
+  }
+
+  _queueGeminiSegment() {
+    if (!this.segmentBytes) {
+      return;
+    }
+
+    const pcm = Buffer.concat(this.segmentBuffers, this.segmentBytes);
+    this.segmentBuffers = [];
+    this.segmentBytes = 0;
+    this.geminiTranscriptionQueue = this.geminiTranscriptionQueue
+      .then(async () => {
+        const processingStartedAt = Date.now();
+        this._emitTranscriptionStarted();
+        const llmService = require('./llm.service');
+        const transcript = await llmService.transcribeAudio(this._createWavBuffer(pcm), 'audio/wav');
+        const clean = transcript ? transcript.trim() : '';
+        if (clean) {
+          this.emit('transcription', clean, {
+            processingTimeMs: Date.now() - processingStartedAt,
+            timingKind: 'transcription-processing',
+            requestId: this.performanceRequestId
+          });
+        }
+      })
+      .catch((error) => {
+        logger.error('Gemini audio transcription failed', {
+          requestId: this.performanceRequestId,
+          error: error.message
+        });
+        this.emit('error', `Gemini audio transcription failed: ${error.message}`);
+      });
   }
 
   _chunkDurationMs(buffer) {
@@ -999,6 +1315,24 @@ class SpeechService extends EventEmitter {
           finalize();
         }
       }).finally(() => { this._stopPromise = null; });
+      return this._stopPromise;
+    }
+
+    if (this.provider === 'gemini') {
+      this.emit('recording-stopped');
+      this.emit('status', 'Transcribing audio with Gemini…');
+      this.isProcessingAudio = true;
+      if (this.geminiLiveMode || this.geminiLiveConnectPromise) {
+        this._stopPromise = this._finalizeGeminiStop().finally(() => { this._stopPromise = null; });
+      } else {
+        this._resetVadState();
+        this._queueGeminiSegment();
+        this._stopPromise = this.geminiTranscriptionQueue.finally(() => {
+          this.isProcessingAudio = false;
+          this._stopPromise = null;
+          this.emit('status', 'Recording stopped');
+        });
+      }
       return this._stopPromise;
     }
 
@@ -1111,6 +1445,17 @@ class SpeechService extends EventEmitter {
       this.pushStream = null;
     }
 
+    this.geminiLiveClosing = true;
+    if (this.geminiLiveSession) {
+      try { this.geminiLiveSession.close(); } catch (_) { /* Ignore close races. */ }
+      this.geminiLiveSession = null;
+    }
+    this.geminiLiveMode = false;
+    this.geminiLiveConnectPromise = null;
+    this.geminiSegmentStartedAt = 0;
+    this.geminiFirstInterimLogged = false;
+    this.geminiLiveFinalWaiter = null;
+
     this.segmentBuffers = [];
     this.segmentBytes = 0;
     this.transcriptionInFlight = false;
@@ -1205,7 +1550,13 @@ class SpeechService extends EventEmitter {
       provider: this.provider,
       isRecording: this.isRecording,
       isProcessingAudio: this.isProcessingAudio,
-      isInitialized: this.provider === 'azure' ? !!this.speechConfig : !!this.whisperCommand,
+      isInitialized: this.provider === 'azure'
+        ? !!this.speechConfig
+        : this.provider === 'whisper'
+          ? !!this.whisperCommand
+          : this.provider === 'gemini'
+            ? !!this.available
+            : false,
       sessionDuration: this.sessionStartTime ? Date.now() - this.sessionStartTime : 0,
       retryCount: this.retryCount,
       effectiveSettings: {
@@ -1235,6 +1586,10 @@ class SpeechService extends EventEmitter {
 
     if (this.provider === 'whisper') {
       return !!this.whisperCommand && !!this.available;
+    }
+
+    if (this.provider === 'gemini') {
+      return !!this.available;
     }
 
     return false;
@@ -1272,7 +1627,7 @@ class SpeechService extends EventEmitter {
   _getConfiguredProvider() {
     const provider = String(this._getSetting('speechProvider') || process.env.SPEECH_PROVIDER || '').trim().toLowerCase();
 
-    if (provider === 'azure' || provider === 'whisper') {
+    if (provider === 'azure' || provider === 'whisper' || provider === 'gemini') {
       return provider;
     }
 

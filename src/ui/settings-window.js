@@ -238,6 +238,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const azureGroup = document.getElementById('azureFields');
         const whisperGroup = document.getElementById('whisperFields');
         const azureNote = document.getElementById('azureFieldsNote');
+        const geminiNote = document.getElementById('geminiSpeechNote');
 
         if (azureGroup) {
             azureGroup.style.display = provider === 'azure' ? '' : 'none';
@@ -247,6 +248,9 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (azureNote) {
             azureNote.style.display = provider === 'azure' ? '' : 'none';
+        }
+        if (geminiNote) {
+            geminiNote.style.display = provider === 'gemini' ? '' : 'none';
         }
 
         // Also toggle disabled attribute for any leftover direct field refs

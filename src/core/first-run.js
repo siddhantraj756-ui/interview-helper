@@ -149,7 +149,7 @@ class FirstRunManager {
       '',
       'GEMINI_API_KEY=your_gemini_api_key_here',
       '',
-      '# Speech provider: "whisper" (local) or "azure" (cloud).',
+      '# Speech provider: "gemini", "whisper" (local), or "azure" (cloud).',
       '# WHISPER_COMMAND is auto-set to the project-local venv when you',
       '# install Whisper through the onboarding wizard, so no PATH change',
       '# or restart is needed.',

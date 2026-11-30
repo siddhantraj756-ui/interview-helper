@@ -501,6 +501,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
       <select id="s-speech">
         <option value="whisper">Local Whisper</option>
         <option value="azure">Azure Speech</option>
+        <option value="gemini">Gemini (uses Gemini API key)</option>
       </select>
     </div>
     <div class="setting-group" id="azure-fields">
