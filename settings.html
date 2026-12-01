@@ -403,14 +403,14 @@
                                 <div class="settings-item-label">Whisper Model</div>
                                 <div class="settings-item-description">Local model name used by the Whisper CLI</div>
                             </div>
-                            <input type="text" class="input-field" id="whisperModel" placeholder="small">
+                            <input type="text" class="input-field" id="whisperModel" placeholder="tiny">
                         </div>
                         <div class="settings-item">
                             <div>
                                 <div class="settings-item-label">Whisper Language</div>
-                                <div class="settings-item-description">Language code or auto-detection for local transcription</div>
+                                <div class="settings-item-description">Use a fixed language code such as en for faster transcription, or auto for detection</div>
                             </div>
-                            <input type="text" class="input-field" id="whisperLanguage" placeholder="auto">
+                            <input type="text" class="input-field" id="whisperLanguage" placeholder="en">
                         </div>
                         <div class="settings-item">
                             <div>
@@ -449,7 +449,7 @@
                                 <div class="settings-item-label">Whisper Segment Length</div>
                                 <div class="settings-item-description">Chunk size in milliseconds for local transcription</div>
                             </div>
-                            <input type="number" class="input-field" id="whisperSegmentMs" placeholder="4000" min="2000" step="500">
+                            <input type="number" class="input-field" id="whisperSegmentMs" placeholder="2000" min="1000" step="500">
                         </div>
                         <div class="settings-note">
                             Local Whisper runs on this machine and needs a Whisper CLI installed. These settings apply immediately for the current app session and are also written back to <code>.env</code> so they persist across restarts.

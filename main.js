@@ -133,14 +133,6 @@ class ApplicationController {
     this._speechTranscriptSequence = 0;
     this._pendingSpeechTranscripts = [];
 
-    // Utterance coalescing: VAD emits a transcript per natural pause, but a
-    // single spoken question can still arrive as a few fragments (mid-thought
-    // pauses). We buffer fragments and debounce so one question yields one LLM
-    // call instead of several slow, half-answered ones.
-    this._utteranceBuffer = "";
-    this._utteranceTimer = null;
-    this._utteranceDispatchInFlight = false;
-    this._utteranceCoalesceMs = 800;
 
     // First-run onboarding: detects missing .env / API key and triggers
     // a settings-window prompt on first launch so users don't have to
@@ -693,9 +685,9 @@ class ApplicationController {
       this.handleTranscriptionFragment(text);
     });
 
-    speechService.on("interim-transcription", (text) => {
+    speechService.on("interim-transcription", (text, details = {}) => {
       BrowserWindow.getAllWindows().forEach((window) => {
-        window.webContents.send("interim-transcription", { text });
+        window.webContents.send("interim-transcription", { text, ...details });
       });
     });
 
@@ -1237,7 +1229,7 @@ class ApplicationController {
       try {
         const installer = this.getWhisperInstaller();
         const sender = event.sender;
-        const result = await installer.downloadModel(modelName || 'small', {
+        const result = await installer.downloadModel(modelName || 'tiny', {
           onProgress: (line) => {
             try { sender.send("install-progress", line); } catch (_) { /* ignore */ }
           },
@@ -1917,13 +1909,13 @@ class ApplicationController {
       azureKey: process.env.AZURE_SPEECH_KEY || "",
       azureRegion: process.env.AZURE_SPEECH_REGION || "",
       whisperCommand: process.env.WHISPER_COMMAND || "",
-      whisperModel: process.env.WHISPER_MODEL || "small",
-      whisperLanguage: process.env.WHISPER_LANGUAGE || "auto",
+      whisperModel: process.env.WHISPER_MODEL || "tiny",
+      whisperLanguage: process.env.WHISPER_LANGUAGE || "en",
       whisperDevice: process.env.WHISPER_DEVICE || "auto",
       whisperCaptureMode: process.env.WHISPER_CAPTURE_MODE ||
         (process.env.WHISPER_MANUAL_CAPTURE === "true" ? "manual" : "vad"),
       whisperResponseTarget: process.env.WHISPER_RESPONSE_TARGET || "both",
-      whisperSegmentMs: process.env.WHISPER_SEGMENT_MS || "4000",
+      whisperSegmentMs: process.env.WHISPER_SEGMENT_MS || "2000",
       geminiKey: "",
       openaiModel: providerManager.openai.model,
       providerStatus: providerManager.getStatus(),
@@ -2045,7 +2037,16 @@ class ApplicationController {
       const providerChanged = settings.speechProvider && speechService.provider !== settings.speechProvider;
       const whisperCommandChanged = settings.whisperCommand !== undefined &&
         prevWhisperCommand !== String(settings.whisperCommand || '');
-      if (providerChanged || whisperCommandChanged) {
+      const whisperSettingChanged = [
+        "whisperCommand",
+        "whisperModel",
+        "whisperLanguage",
+        "whisperCaptureMode",
+        "whisperDevice",
+        "whisperSegmentMs",
+        "whisperResponseTarget"
+      ].some((key) => settings[key] !== undefined);
+      if (providerChanged || whisperCommandChanged || whisperSettingChanged) {
         try {
           speechService.initializeClient();
           this.speechAvailable = speechService.isAvailable

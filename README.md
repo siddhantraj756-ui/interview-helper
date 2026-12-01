@@ -116,14 +116,14 @@ AZURE_SPEECH_REGION=your_region
 # Local Whisper option
 WHISPER_COMMAND=whisper
 WHISPER_MODEL_DIR=.whisper-models
-WHISPER_MODEL=small
-WHISPER_LANGUAGE=auto
+WHISPER_MODEL=tiny
+WHISPER_LANGUAGE=en
 WHISPER_DEVICE=auto
 WHISPER_PYTHON=
 WHISPER_CAPTURE_MODE=vad
 WHISPER_RESPONSE_TARGET=both
 WHISPER_MANUAL_MAX_MS=90000
-WHISPER_GPU_IDLE_MS=60000
+WHISPER_GPU_IDLE_MS=300000
 ```
 
 Speech is optional. If no provider is configured, the microphone button hides itself across the app.

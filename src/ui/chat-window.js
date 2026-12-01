@@ -86,7 +86,9 @@ class ChatWindowUI {
             // Listen for interim transcription (real-time)
             if (window.electronAPI.onInterimTranscription) {
                 window.electronAPI.onInterimTranscription((event, data) => {
-                    if (data && data.text) {
+                    if (data && (data.final || !data.text)) {
+                        this.clearInterimText();
+                    } else if (data && data.text) {
                         this.showInterimText(data.text);
                     }
                 });
@@ -269,18 +271,12 @@ class ChatWindowUI {
 
     handleTranscription(text) {
         if (text && text.trim()) {
+            this.clearInterimText();
             // Hide listening animation first
             this.hideListeningAnimation();
             
-            // Show transcribed text with a slight delay for smooth transition
-            setTimeout(() => {
-                this.addMessage(text, 'transcription');
-                
-                // Show thinking indicator after transcription
-                setTimeout(() => {
-                    this.showThinkingIndicator();
-                }, 300);
-            }, 200);
+            this.addMessage(text, 'transcription');
+            this.showThinkingIndicator();
             
             logger.debug('Transcription received in chat', { textLength: text.length });
         } else {

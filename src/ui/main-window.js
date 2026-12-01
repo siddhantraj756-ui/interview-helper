@@ -753,7 +753,7 @@ class MainWindowUI {
             }
 
             const source = audioContext.createMediaStreamSource(new MediaStream(audioTracks));
-            const bufferSize = 4096;
+            const bufferSize = 1024;
             const scriptNode = audioContext.createScriptProcessor(bufferSize, 1, 1);
             this._scriptNode = scriptNode;
 

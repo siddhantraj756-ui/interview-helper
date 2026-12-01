@@ -1049,6 +1049,7 @@
 
       function handleTranscription(text) {
         if (text && typeof text === 'string' && text.trim().length > 0) {
+          showInterimText('');
           addMessage(text.trim(), 'transcription');
         } else {
           console.warn('Invalid or empty transcription text - ignoring:', text);
@@ -1198,7 +1199,9 @@
         });
 
         whysperAPI.onInterimTranscription((event, data) => {
-          if (data && data.text) {
+          if (data && (data.final || !data.text)) {
+            showInterimText('');
+          } else if (data && data.text) {
             showInterimText(data.text);
           }
         });

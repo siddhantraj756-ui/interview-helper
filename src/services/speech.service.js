@@ -403,8 +403,12 @@ class SpeechService extends EventEmitter {
     this.segmentBytes = 0;
     this.segmentTimer = null;
     this.transcriptionInFlight = false;
-    this.pendingFlush = false;
-    this.pendingFinal = false;
+    this.transcriptionQueue = Promise.resolve();
+    this.interimTranscriptionInFlight = false;
+    this.interimTranscriptionIntervalMs = 600;
+    this.interimLastScheduledSpeechMs = 0;
+    this.whisperUtteranceSequence = 0;
+    this.activeWhisperUtteranceId = 0;
     this.audioProgram = null;
     this.whisperCommand = null;
     this.whisperWorker = new WhisperWorkerService();
@@ -465,9 +469,9 @@ class SpeechService extends EventEmitter {
       const azureConfig = config.get('speech.azure') || {};
       this.speechConfig.speechRecognitionLanguage = azureConfig.language || 'en-US';
       this.speechConfig.outputFormat = sdk.OutputFormat.Detailed;
-      this.speechConfig.setProperty(sdk.PropertyId.SpeechServiceConnection_InitialSilenceTimeoutMs, '5000');
-      this.speechConfig.setProperty(sdk.PropertyId.SpeechServiceConnection_EndSilenceTimeoutMs, '2000');
-      this.speechConfig.setProperty(sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs, '2000');
+      this.speechConfig.setProperty(sdk.PropertyId.SpeechServiceConnection_InitialSilenceTimeoutMs, '2000');
+      this.speechConfig.setProperty(sdk.PropertyId.SpeechServiceConnection_EndSilenceTimeoutMs, '500');
+      this.speechConfig.setProperty(sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs, '500');
 
       if (azureConfig.enableDictation) {
         this.speechConfig.enableDictation();
@@ -678,8 +682,8 @@ class SpeechService extends EventEmitter {
     this.segmentBuffers = [];
     this.segmentBytes = 0;
     this.transcriptionInFlight = false;
-    this.pendingFlush = false;
-    this.pendingFinal = false;
+    this.interimTranscriptionInFlight = false;
+    this.interimLastScheduledSpeechMs = 0;
     this.manualStopRequested = false;
     this._resetVadState();
     this.emit('status', 'Waiting for system audio loopback…');
@@ -727,6 +731,8 @@ class SpeechService extends EventEmitter {
     this.vadPreRoll = [];            // ring of recent pre-speech chunks
     this.vadPreRollMs = 0;           // duration held in the pre-roll ring
     this.vadLastChunkAt = 0;         // timestamp of the last ingested chunk
+    this.interimLastScheduledSpeechMs = 0;
+    this.activeWhisperUtteranceId = 0;
   }
 
   /**
@@ -756,12 +762,12 @@ class SpeechService extends EventEmitter {
       // If we're mid-utterance and no audio has arrived recently, the mic may
       // have stalled — flush what we captured rather than holding it forever.
       const sinceLastChunk = this.vadLastChunkAt ? Date.now() - this.vadLastChunkAt : 0;
-      const stalled = this.vadSpeaking && sinceLastChunk > 1500;
+      const stalled = this.vadSpeaking && sinceLastChunk > 600;
       const tooLong = this.vadSpeaking && this.vadSpeechMs >= this._getMaxUtteranceMs();
       if (stalled || tooLong) {
         this._endUtteranceFlush();
       }
-    }, 500);
+    }, 250);
   }
 
   /**
@@ -808,22 +814,10 @@ class SpeechService extends EventEmitter {
   async flushCurrentAudioForSubmit() {
     if (this.provider !== 'whisper') return;
 
-    // Let an utterance flush already underway finish before snapshotting the
-    // segment buffers. Incoming audio remains enabled while this waits.
-    while (this.transcriptionInFlight || this.pendingFlush) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-
     if (this.isRecording && this.segmentBytes > 0) {
+      const utteranceId = this.activeWhisperUtteranceId;
       this._resetVadState();
-      await this._flushWhisperSegment({ final: false });
-    }
-
-    // _flushWhisperSegment can service a queued natural-pause flush after its
-    // current transcription. Wait for those finalized text events so Submit
-    // includes all audio buffered at its boundary.
-    while (this.transcriptionInFlight || this.pendingFlush) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await this._flushWhisperSegment({ final: true, utteranceId });
     }
   }
 
@@ -859,6 +853,15 @@ class SpeechService extends EventEmitter {
       this.segmentBuffers.push(buffer);
       this.segmentBytes += buffer.length;
       this.vadLastChunkAt = Date.now();
+      if (!this.vadSpeaking) {
+        this.vadSpeaking = true;
+        this.activeWhisperUtteranceId = ++this.whisperUtteranceSequence;
+        this.interimLastScheduledSpeechMs = 0;
+      }
+      if (this._chunkRmsEnergy(buffer) >= this._getVadEnergyFloor()) {
+        this.vadSpeechMs += this._chunkDurationMs(buffer);
+        this._maybeScheduleWhisperInterim();
+      }
       return;
     }
 
@@ -869,6 +872,11 @@ class SpeechService extends EventEmitter {
       this.vadSpeaking = true;
       this.vadSpeechMs += this._chunkDurationMs(buffer);
       this.vadLastChunkAt = Date.now();
+      if (!this.activeWhisperUtteranceId) {
+        this.activeWhisperUtteranceId = ++this.whisperUtteranceSequence;
+        this.interimLastScheduledSpeechMs = 0;
+      }
+      this._maybeScheduleWhisperInterim();
       return;
     }
 
@@ -896,6 +904,8 @@ class SpeechService extends EventEmitter {
       if (isVoiced) {
         // Speech onset: prepend the pre-roll so the first syllable survives.
         this.vadSpeaking = true;
+        this.activeWhisperUtteranceId = ++this.whisperUtteranceSequence;
+        this.interimLastScheduledSpeechMs = 0;
         this.vadSpeechMs = 0;
         this.vadSilenceMs = 0;
         for (const pre of this.vadPreRoll) {
@@ -946,18 +956,50 @@ class SpeechService extends EventEmitter {
       this.vadSpeaking = false;
       this.vadSpeechMs = 0;
       this.vadSilenceMs = 0;
+    } else if (isVoiced) {
+      this._maybeScheduleWhisperInterim();
     }
   }
 
   /** Flush the accumulated utterance and reset VAD for the next one. */
   _endUtteranceFlush() {
+    const utteranceId = this.activeWhisperUtteranceId;
     this.vadSpeaking = false;
     this.vadSpeechMs = 0;
     this.vadSilenceMs = 0;
+    this.interimLastScheduledSpeechMs = 0;
     this.vadPreRoll = [];
     this.vadPreRollMs = 0;
-    this._flushWhisperSegment({ final: false }).catch((error) => {
+    this._flushWhisperSegment({ final: true, utteranceId }).catch((error) => {
       logger.error('Whisper segment transcription failed', { requestId: this.performanceRequestId, error: error.message });
+    });
+  }
+
+  _maybeScheduleWhisperInterim() {
+    const canTranscribe = this.isRecording
+      && this.provider === 'whisper'
+      && this.vadSpeaking
+      && this.segmentBytes > 0;
+    if (!canTranscribe || this.interimTranscriptionInFlight) {
+      return;
+    }
+
+    const newSpeechMs = this.vadSpeechMs - this.interimLastScheduledSpeechMs;
+    if (newSpeechMs < this.interimTranscriptionIntervalMs) {
+      return;
+    }
+
+    const audioBuffer = Buffer.concat(this.segmentBuffers, this.segmentBytes);
+    this.interimLastScheduledSpeechMs = this.vadSpeechMs;
+    this.interimTranscriptionInFlight = true;
+    this._queueWhisperTranscription(audioBuffer, {
+      final: false,
+      utteranceId: this.activeWhisperUtteranceId
+    }).catch((error) => {
+      logger.warn('Whisper interim transcription failed', {
+        requestId: this.performanceRequestId,
+        error: error.message
+      });
     });
   }
 
@@ -1034,16 +1076,12 @@ class SpeechService extends EventEmitter {
       // A natural-pause transcription may still be running when Stop is
       // clicked. Wait for it before taking the final segment snapshot; otherwise
       // cleanup can clear its queued flush and leave the service busy/stuck.
-      while (this.transcriptionInFlight || this.pendingFlush) {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
       if (this.segmentBytes > 0) {
+        const utteranceId = this.activeWhisperUtteranceId;
         this._resetVadState();
-        await this._flushWhisperSegment({ final: true });
+        await this._flushWhisperSegment({ final: true, utteranceId });
       }
-      while (this.transcriptionInFlight || this.pendingFlush) {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
+      await this.transcriptionQueue;
     } catch (error) {
       logger.error('Final Whisper transcription failed', { error: error.message });
       this.emit('error', `Whisper transcription failed: ${error.message}`);
@@ -1114,8 +1152,7 @@ class SpeechService extends EventEmitter {
     this.segmentBuffers = [];
     this.segmentBytes = 0;
     this.transcriptionInFlight = false;
-    this.pendingFlush = false;
-    this.pendingFinal = false;
+    this.interimTranscriptionInFlight = false;
     this._resetVadState();
     this._audioDataLogged = false;
     this.useRendererCapture = false;
@@ -1287,7 +1324,7 @@ class SpeechService extends EventEmitter {
   }
 
   _getWhisperModel() {
-    return this._getSetting('whisperModel') || process.env.WHISPER_MODEL || config.get('speech.whisper.model') || 'small';
+    return this._getSetting('whisperModel') || process.env.WHISPER_MODEL || config.get('speech.whisper.model') || 'tiny';
   }
 
   _getWhisperModelDir() {
@@ -1316,13 +1353,13 @@ class SpeechService extends EventEmitter {
   }
 
   _getWhisperLanguage() {
-    return this._getSetting('whisperLanguage') || process.env.WHISPER_LANGUAGE || config.get('speech.whisper.language') || 'auto';
+    return this._getSetting('whisperLanguage') || process.env.WHISPER_LANGUAGE || config.get('speech.whisper.language') || 'en';
   }
 
   _getWhisperSegmentMs() {
-    const rawValue = this._getSetting('whisperSegmentMs') || process.env.WHISPER_SEGMENT_MS || config.get('speech.whisper.segmentMs') || 4000;
+    const rawValue = this._getSetting('whisperSegmentMs') || process.env.WHISPER_SEGMENT_MS || config.get('speech.whisper.segmentMs') || 2000;
     const parsed = Number(rawValue);
-    return Number.isFinite(parsed) ? Math.max(2000, parsed) : 4000;
+    return Number.isFinite(parsed) ? Math.max(1000, parsed) : 2000;
   }
 
   _vadNumber(settingKey, envKey, configPath, fallback, min) {
@@ -1342,15 +1379,15 @@ class SpeechService extends EventEmitter {
   }
 
   _getSilenceHangoverMs() {
-    return this._vadNumber('whisperSilenceHangoverMs', 'WHISPER_SILENCE_HANGOVER_MS', 'speech.whisper.silenceHangoverMs', 700, 200);
+    return this._vadNumber('whisperSilenceHangoverMs', 'WHISPER_SILENCE_HANGOVER_MS', 'speech.whisper.silenceHangoverMs', 300, 150);
   }
 
   _getMinUtteranceMs() {
-    return this._vadNumber('whisperMinUtteranceMs', 'WHISPER_MIN_UTTERANCE_MS', 'speech.whisper.minUtteranceMs', 350, 100);
+    return this._vadNumber('whisperMinUtteranceMs', 'WHISPER_MIN_UTTERANCE_MS', 'speech.whisper.minUtteranceMs', 200, 100);
   }
 
   _getMaxUtteranceMs() {
-    return this._vadNumber('whisperMaxUtteranceMs', 'WHISPER_MAX_UTTERANCE_MS', 'speech.whisper.maxUtteranceMs', 15000, 2000);
+    return this._vadNumber('whisperMaxUtteranceMs', 'WHISPER_MAX_UTTERANCE_MS', 'speech.whisper.maxUtteranceMs', 8000, 2000);
   }
 
   _getPreRollMs() {
@@ -1429,7 +1466,7 @@ class SpeechService extends EventEmitter {
   _configureWhisperWorker() {
     const pythonPath = this._getWhisperPythonPath();
     const scriptPath = this._getWhisperWorkerScriptPath();
-    const idleUnloadMs = Math.max(10000, Number(process.env.WHISPER_GPU_IDLE_MS || 60000));
+    const idleUnloadMs = Math.max(10000, Number(process.env.WHISPER_GPU_IDLE_MS || 300000));
     this.whisperWorker.configure({ pythonPath, scriptPath, idleUnloadMs });
 
     logger.info('Whisper worker configuration', {
@@ -1695,57 +1732,64 @@ class SpeechService extends EventEmitter {
     };
   }
 
-  async _flushWhisperSegment({ final }) {
-    if (this.transcriptionInFlight) {
-      // A flush was requested while a transcription is still running. Record
-      // that we owe a follow-up flush for ANY request (not just a final one),
-      // otherwise an utterance that ended mid-transcription stays stranded in
-      // the buffer until the next utterance ends or the session stops. Track
-      // final-ness separately so a queued stop still finalises correctly.
-      this.pendingFlush = true;
-      if (final) {
-        this.pendingFinal = true;
-      }
-      return;
-    }
-
+  _flushWhisperSegment({ final, utteranceId = this.activeWhisperUtteranceId }) {
     if (!this.segmentBytes) {
-      return;
+      return Promise.resolve();
     }
 
     const audioBuffer = Buffer.concat(this.segmentBuffers, this.segmentBytes);
     this.segmentBuffers = [];
     this.segmentBytes = 0;
 
-    this.transcriptionInFlight = true;
-    const processingStartedAt = Date.now();
-    this._emitTranscriptionStarted();
+    return this._queueWhisperTranscription(audioBuffer, { final, utteranceId });
+  }
 
-    try {
-      const transcript = await this._transcribeWhisperBuffer(audioBuffer);
-      const clean = transcript ? transcript.trim() : '';
-      if (clean && !this._isHallucinatedTranscript(clean)) {
-        this.emit('transcription', clean, {
-          processingTimeMs: Date.now() - processingStartedAt,
-          timingKind: 'transcription-processing',
-          requestId: this.performanceRequestId
-        });
-      } else if (clean) {
-        logger.debug('Dropped likely Whisper silence hallucination', {
-          requestId: this.performanceRequestId,
-          transcriptLength: clean.length
-        });
-      }
-    } finally {
-      this.transcriptionInFlight = false;
+  _queueWhisperTranscription(audioBuffer, { final, utteranceId }) {
+    const run = async () => {
+      this.transcriptionInFlight = true;
+      const processingStartedAt = Date.now();
 
-      if (this.pendingFlush) {
-        this.pendingFlush = false;
-        const runFinal = this.pendingFinal;
-        this.pendingFinal = false;
-        await this._flushWhisperSegment({ final: runFinal });
+      try {
+        if (!final && !this.isRecording) {
+          return;
+        }
+        this._emitTranscriptionStarted();
+        const transcript = await this._transcribeWhisperBuffer(audioBuffer);
+        const clean = transcript ? transcript.trim() : '';
+        if (clean && !this._isHallucinatedTranscript(clean)) {
+          const timing = {
+            processingTimeMs: Date.now() - processingStartedAt,
+            timingKind: 'transcription-processing',
+            requestId: this.performanceRequestId,
+            utteranceId
+          };
+          if (final) {
+            this.emit('transcription', clean, timing);
+          } else if (this.isRecording) {
+            this.emit('interim-transcription', clean, timing);
+          }
+        } else if (clean) {
+          logger.debug('Dropped likely Whisper silence hallucination', {
+            requestId: this.performanceRequestId,
+            transcriptLength: clean.length
+          });
+        }
+
+      } finally {
+        this.transcriptionInFlight = false;
+        if (final) {
+          this.emit('interim-transcription', '', { utteranceId, final: true });
+        }
+        if (!final) {
+          this.interimTranscriptionInFlight = false;
+          this._maybeScheduleWhisperInterim();
+        }
       }
-    }
+    };
+
+    const task = this.transcriptionQueue.then(run, run);
+    this.transcriptionQueue = task.catch(() => {});
+    return task;
   }
 
   /**
