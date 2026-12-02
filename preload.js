@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   startSpeechRecognition: (requestId) => ipcRenderer.invoke('start-speech-recognition', requestId),
   stopSpeechRecognition: (requestId) => ipcRenderer.invoke('stop-speech-recognition', requestId),
   flushSpeechForSubmit: (requestId) => ipcRenderer.invoke('flush-speech-for-submit', requestId),
+  discardPendingSpeechTranscripts: () => ipcRenderer.invoke('discard-pending-speech-transcripts'),
   sendAudioChunk: (buffer) => ipcRenderer.send('audio-chunk', { buffer }),
   reportAudioCaptureError: (message) => ipcRenderer.send('audio-capture-error', String(message || 'System audio capture failed')),
   reportSystemAudioCaptureReady: (details) => ipcRenderer.send('system-audio-capture-ready', details || {}),

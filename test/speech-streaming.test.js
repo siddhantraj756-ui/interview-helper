@@ -89,3 +89,22 @@ test('queued partials are suppressed after recording stops', async () => {
     ['interim', '']
   ]);
 });
+
+test('submit boundary waits for the stopped transcription to finish', async () => {
+  const service = createService();
+  service.isRecording = false;
+  service.segmentBytes = 0;
+  let finishStop;
+  service._stopPromise = new Promise(resolve => { finishStop = resolve; });
+
+  let finalized = false;
+  const flush = service.flushCurrentAudioForSubmit().then(() => {
+    finalized = true;
+  });
+  await Promise.resolve();
+  assert.equal(finalized, false);
+
+  finishStop();
+  await flush;
+  assert.equal(finalized, true);
+});

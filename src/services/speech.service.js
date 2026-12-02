@@ -812,6 +812,11 @@ class SpeechService extends EventEmitter {
    * audio stream remains active; later audio continues into a fresh segment.
    */
   async flushCurrentAudioForSubmit() {
+    if (this._stopPromise) {
+      await this._stopPromise;
+      return;
+    }
+
     if (this.provider !== 'whisper') return;
 
     if (this.isRecording && this.segmentBytes > 0) {

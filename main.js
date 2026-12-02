@@ -777,9 +777,9 @@ class ApplicationController {
           senderId: event.sender && event.sender.id,
           sourceWindow: this.getApplicationWindowType(event.sender)
         });
-        throw new Error("Only the chat Submit action can finalize captured speech.");
+        throw new Error("Only the chat window can finalize captured speech for submission.");
       }
-      logger.info("Finalizing buffered speech at explicit Submit boundary", {
+      logger.info("Finalizing buffered speech at chat submission boundary", {
         captureActive: speechService.getStatus().isRecording,
         provider: speechService.getStatus().provider
       });
@@ -790,6 +790,23 @@ class ApplicationController {
         transcripts: transcripts.map((entry) => entry.text),
         throughId: transcripts.length ? transcripts[transcripts.length - 1].id : 0
       };
+    });
+
+    ipcMain.handle("discard-pending-speech-transcripts", (event) => {
+      if (this.getApplicationWindowType(event.sender) !== "chat"
+        || !this.isTrustedAppContents(event.sender)) {
+        logger.warn("Rejected speech transcript discard from an unexpected renderer", {
+          senderId: event.sender && event.sender.id,
+          sourceWindow: this.getApplicationWindowType(event.sender)
+        });
+        throw new Error("Only the chat window can discard pending speech transcripts.");
+      }
+      const discardedCount = this._pendingSpeechTranscripts.length;
+      this._pendingSpeechTranscripts = [];
+      logger.info("Discarded pending speech transcripts before a new chat capture", {
+        discardedCount
+      });
+      return { success: true, discardedCount };
     });
 
     // Raw PCM audio captured by the renderer's Web Audio API (Windows Whisper path)
@@ -1010,7 +1027,7 @@ class ApplicationController {
         );
       }
       this.performanceTracker.transition(requestId, "submitting_to_llm");
-      logger.info("Explicit chat Submit received", { requestId, textLength: submittedText.length });
+      logger.info("Chat question submitted", { requestId, textLength: submittedText.length });
 
       // Typed messages need the full skill pipeline (with history context),
       // NOT the voice "intelligent filter" pipeline. Voice keeps its filter
@@ -1685,7 +1702,7 @@ class ApplicationController {
   }
 
   /**
-   * Buffer finalized speech for the explicit Submit action. Transcription
+   * Buffer finalized speech until the chat window submits it. Transcription
    * updates the UI, but it never starts an LLM request on its own.
    */
   handleTranscriptionFragment(text, timing = {}, requestId = this._activeAudioRequestId) {

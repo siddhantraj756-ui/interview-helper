@@ -738,11 +738,13 @@
       let isRecording = false;
       let isCaptureStarting = false;
       let isCaptureStopping = false;
+      let isCapturePreparing = false;
       let isInteractive = true;
       let listeningStartTime = null;
       let listeningTimer = null;
       let speechAvailable = false;
       let chatSubmissionPending = false;
+      let startListeningAfterSubmission = false;
       let lastSubmittedQuestion = '';
       let activeRequestId = null;
       let workflowState = 'idle';
@@ -1047,6 +1049,36 @@
         }
       }
 
+      async function startCapture() {
+        if (isCapturePreparing || isCaptureStarting || isRecording) return;
+        if (!whysperAPI.discardPendingSpeechTranscripts) {
+          addMessage('Speech transcript cleanup is unavailable.', 'error');
+          return;
+        }
+
+        isCapturePreparing = true;
+        try {
+          await whysperAPI.discardPendingSpeechTranscripts();
+          activeRequestId = crypto.randomUUID();
+          isCaptureStarting = true;
+          micButton.classList.add('recording');
+          micButton.setAttribute('aria-pressed', 'true');
+          const status = await whysperAPI.startSpeechRecognition(activeRequestId);
+          if (status && !status.isRecording) {
+            isCaptureStarting = false;
+            handleRecordingStopped();
+            activeRequestId = null;
+          }
+        } catch (error) {
+          addMessage(`Speech recognition error: ${error.message || error}`, 'error');
+          isCaptureStarting = false;
+          handleRecordingStopped();
+          activeRequestId = null;
+        } finally {
+          isCapturePreparing = false;
+        }
+      }
+
       function handleTranscription(text) {
         if (text && typeof text === 'string' && text.trim().length > 0) {
           showInterimText('');
@@ -1211,10 +1243,11 @@
           if (data && data.status) {
             addMessage(data.status, 'system');
 
-            if (data.status.includes('started') || data.status.includes('Recording')) {
-              handleRecordingStarted();
-            } else if (data.status.includes('stopped') || data.status.includes('ended')) {
+            const status = data.status.toLowerCase();
+            if (status.includes('stopped') || status.includes('ended')) {
               handleRecordingStopped();
+            } else if (status.includes('started') || status === 'recording' || status === 'system audio listening') {
+              handleRecordingStarted();
             }
           }
         });
@@ -1345,7 +1378,7 @@
 
       if (micButton) {
         micButton.addEventListener('click', async () => {
-          if (isCaptureStopping) return;
+          if (isCaptureStopping || isCapturePreparing) return;
           if (!isInteractive) {
             addMessage('Window is in non-interactive mode. Press Alt+A to enable interaction.', 'error');
             return;
@@ -1355,32 +1388,15 @@
             return;
           }
 
-          try {
-            if (isRecording || isCaptureStarting) {
-              await stopCapture();
-            } else {
-              if (activeRequestId) {
-                addMessage('Submit the current recording before starting another one.', 'system');
-                return;
-              }
-              activeRequestId = crypto.randomUUID();
-              isCaptureStarting = true;
-              // Show the listening state immediately while the OS loopback
-              // picker and audio graph are being prepared.
-              micButton.classList.add('recording');
-              micButton.setAttribute('aria-pressed', 'true');
-              const status = await whysperAPI.startSpeechRecognition(activeRequestId);
-              if (status && !status.isRecording) {
-                isCaptureStarting = false;
-                handleRecordingStopped();
-                activeRequestId = null;
-              }
-            }
-          } catch (error) {
-            addMessage(`Speech recognition error: ${error.message || error}`, 'error');
-            isCaptureStarting = false;
-            handleRecordingStopped();
-            activeRequestId = null;
+          if (chatSubmissionPending) {
+            startListeningAfterSubmission = true;
+            return;
+          }
+
+          if (isRecording || isCaptureStarting) {
+            await submitCurrentQuestion({ expectSpeech: true, requestId: activeRequestId });
+          } else {
+            await startCapture();
           }
         });
       }
@@ -1445,6 +1461,10 @@
         } finally {
           chatSubmissionPending = false;
           if (captureRequestId && micButton) micButton.disabled = false;
+          if (startListeningAfterSubmission) {
+            startListeningAfterSubmission = false;
+            void startCapture();
+          }
         }
       }
 
@@ -1475,7 +1495,7 @@
 
       // Initialize
       if (!chatHistory || chatHistory.length === 0) {
-        addMessage('Click the microphone or press Alt+R to start listening. Stop listening, then click Submit to send.', 'system');
+        addMessage('Click the microphone or press Alt+R to start listening. Click it again to stop and send your question.', 'system');
       }
     </script>
   </body>
