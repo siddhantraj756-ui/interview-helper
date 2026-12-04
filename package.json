@@ -161,7 +161,7 @@
       "createStartMenuShortcut": true,
       "perMachine": false,
       "include": "scripts/post-install-nsis.nsh",
-      "deleteAppDataOnUninstall": false,
+      "deleteAppDataOnUninstall": true,
       "artifactName": "OpenCluely-Setup-${version}.${ext}"
     },
     "dmg": {
