@@ -132,7 +132,7 @@ Speech is optional. If no provider is configured, the microphone button hides it
 
 You can use local Whisper for offline transcription or Azure Speech for a cloud option.
 
-In packaged builds, choose **Local Whisper** during first-run setup. OpenCluely automatically downloads a private Python runtime and installs Whisper in the app's user-data folder; Python does not need to be installed separately. An internet connection and free disk space are required for the one-time setup and speech model download. Keep the app open while setup runs. The speech model downloads automatically the first time you use voice unless you choose to download it during setup. For source/developer installs, `./setup.sh` creates `.venv-whisper`, installs `openai-whisper`, points `.env` at the virtual environment, creates `.whisper-models`, and runs a quick speech test.
+For local Whisper, `./setup.sh` handles the full setup. It creates `.venv-whisper`, installs `openai-whisper`, points `.env` at the virtual environment, creates `.whisper-models`, and runs a quick speech test. The app reads its own PCM WAV recordings directly; ffmpeg is only needed when transcribing other audio formats through the CLI fallback.
 
 For Azure Speech, create a Speech resource in the [Azure Portal](https://portal.azure.com/), then add the key and region to `.env` with `SPEECH_PROVIDER=azure`.
 
@@ -199,7 +199,7 @@ OpenCluely is under active development. The core is stable and improvements ship
 - **Electron will not start or shows a blank window on Linux.** Try `npm run dev`, and make sure X11 or XWayland is available in headless setups.
 - **macOS screen capture does not work.** Grant Screen Recording permission under System Settings, Privacy and Security, then relaunch the app.
 - **Windows SmartScreen blocks the app.** Click More info, then Run anyway, or use `npm start` during development.
-- **Microphone or voice not working.** Voice is optional. For Azure, add valid keys to `.env`. For packaged builds using Whisper, rerun setup from the first-run wizard and check that the one-time download completed; no system Python installation is required.
+- **Microphone or voice not working.** Voice is optional. For Azure, add valid keys to `.env`. For Whisper, install `openai-whisper`, `ffmpeg`, and `sox`, then set `SPEECH_PROVIDER=whisper`.
 
 </details>
 

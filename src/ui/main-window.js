@@ -916,7 +916,10 @@ class MainWindowUI {
             const oldText = skillSpan.textContent;
             skillSpan.textContent = skillName;
                         
-            this.skillIndicator.removeAttribute('title');
+            const tooltip = this.isInteractive ?
+                `${skillName} - Click to switch DSA / Interview; Ctrl/Cmd+Shift+M also switches` :
+                `${skillName} - Ctrl/Cmd+Shift+M switches DSA / Interview; Alt+A enables interaction`;
+            this.skillIndicator.title = tooltip;
             
             // Add visual feedback for skill change
             this.animateSkillChange();
@@ -1299,7 +1302,7 @@ class MainWindowUI {
             padding: 8px 16px;
             color: rgba(255, 255, 255, 0.9);
             font-size: 13px;
-            cursor: default;
+            cursor: pointer;
             display: flex;
             align-items: center;
             gap: 8px;

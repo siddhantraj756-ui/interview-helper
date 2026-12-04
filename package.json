@@ -1,6 +1,6 @@
 {
   "name": "opencluely",
-  "version": "1.0.10",
+  "version": "1.0.0",
   "description": "AI Problem Solving Assistant",
   "main": "main.js",
   "scripts": {
@@ -161,7 +161,7 @@
       "createStartMenuShortcut": true,
       "perMachine": false,
       "include": "scripts/post-install-nsis.nsh",
-      "deleteAppDataOnUninstall": true,
+      "deleteAppDataOnUninstall": false,
       "artifactName": "OpenCluely-Setup-${version}.${ext}"
     },
     "dmg": {

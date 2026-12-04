@@ -1240,12 +1240,6 @@ class ApplicationController {
             try { sender.send("install-progress", line); } catch (_) { /* ignore */ }
           },
         });
-        if (!result.ok) {
-          logger.error("Whisper setup did not complete", {
-            message: result.message,
-            details: String(result.logs || "").slice(-2000),
-          });
-        }
         return result;
       } catch (e) {
         logger.error("Whisper install failed", { error: e.message });

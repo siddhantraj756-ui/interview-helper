@@ -51,8 +51,8 @@
     azureRegion: '',
     whisperCmd: null,
     whisperDetected: false,
-    whisperInstallInProgress: false,
-    modelDownloadChoice: 'later',
+    skippingWhisper: false,
+    modelDownloadChoice: null, // 'now' | 'later'
     modelDownloading: false,
     modelDownloaded: false,
     finished: false,
@@ -100,7 +100,6 @@
     else if (name === 'finish') nextBtn.innerHTML = 'Finish <i class="fas fa-check"></i>';
     else if (name === 'whisper') nextBtn.innerHTML = 'Continue <i class="fas fa-arrow-right"></i>';
     else nextBtn.innerHTML = 'Continue <i class="fas fa-arrow-right"></i>';
-    if (name === 'whisper' && !state.whisperDetected) nextBtn.disabled = true;
   }
 
   function navigate(direction) {
@@ -146,7 +145,8 @@
         }
         return !!state.speechProvider;
       case 'whisper':
-        return state.whisperDetected;
+        // Allow advancing whether whisper is detected OR user skipped
+        return state.whisperDetected || state.skippingWhisper;
       case 'model-download':
         return !!state.modelDownloadChoice && !state.modelDownloading;
       case 'finish':
@@ -230,12 +230,7 @@
   const installCardTitle = $('#installCardTitle');
 
   function appendLog(line) {
-    const text = String(line || '').trim();
-    if (!text) return;
-    if (!/^(→|✓|! )/.test(text) && !/^(Downloading|Installing|Prepared|Resolved)\b/i.test(text)) {
-      return;
-    }
-    installLog.textContent += (installLog.textContent ? '\n' : '') + text;
+    installLog.textContent += (installLog.textContent ? '\n' : '') + line;
     installLog.scrollTop = installLog.scrollHeight;
   }
 
@@ -257,37 +252,32 @@
       if (r.found) {
         state.whisperDetected = true;
         state.whisperCmd = r.command;
-        detectCmd.textContent = 'Voice transcription is ready';
-        setDetectStatus('success', 'Ready');
-        nextBtn.disabled = false;
-        appendLog('✓ Voice transcription is already set up.');
+        detectCmd.textContent = r.command;
+        setDetectStatus('success', `Found v${r.version || '?'}`);
+        appendLog(`✓ Detected Whisper CLI: ${r.command}`);
       } else {
-        detectCmd.textContent = 'Setting up voice transcription';
-        appendLog('→ Preparing voice transcription for this device...');
+        detectCmd.textContent = 'not found';
+        setDetectStatus('error', 'Not installed');
+        appendLog('✗ No Whisper CLI detected on PATH or in known venvs');
       }
-      return Boolean(r.found);
-    } catch {
-      detectCmd.textContent = 'Preparing voice transcription';
-      appendLog('→ Preparing voice transcription for this device...');
-      return false;
+    } catch (e) {
+      setDetectStatus('error', 'Probe failed');
+      appendLog(`! Detection error: ${e.message || e}`);
     }
   }
 
   async function runWhisperInstall() {
-    if (state.whisperInstallInProgress) return;
-    state.whisperInstallInProgress = true;
     const btn = document.getElementById('installWhisperBtn');
     installLog.textContent = '';
-    detectCmd.textContent = 'Setting up voice transcription';
-    setDetectStatus('testing', 'Setting up');
-    nextBtn.disabled = true;
-    appendLog('→ Setting up voice transcription. This is a one-time download and may take several minutes.');
+    setDetectStatus('testing', 'Installing');
+    appendLog('Starting install…');
 
     // Lock the button while installing so the user can't double-click
     // and spawn parallel installs. Change the label to "Installing…"
     // with a spinner so they see real progress.
     if (btn) {
       btn.disabled = true;
+      btn.dataset.originalHtml = btn.dataset.originalHtml || btn.innerHTML;
       btn.innerHTML = '<span class="spinner"></span> Installing…';
     }
 
@@ -305,38 +295,33 @@
       if (r.ok) {
         state.whisperDetected = true;
         state.whisperCmd = r.command;
-        detectCmd.textContent = 'Voice transcription is ready';
-        setDetectStatus('success', 'Ready');
-        nextBtn.disabled = false;
-        appendLog('✓ Voice transcription is ready.');
+        detectCmd.textContent = r.command;
+        setDetectStatus('success', 'Installed');
+        appendLog(`\n✓ ${r.message}`);
         if (btn) {
-          btn.innerHTML = '<i class="fas fa-check-circle"></i> Ready';
+          // Keep button disabled — install is done. Show a checkmark
+          // so the user sees the final state at a glance.
+          btn.innerHTML = '<i class="fas fa-check-circle"></i> Installed';
           btn.classList.remove('primary');
           btn.classList.add('success');
         }
       } else {
-        console.error('Whisper setup failed', r);
-        detectCmd.textContent = 'Setup needs attention';
-        setDetectStatus('error', 'Setup incomplete');
-        appendLog(`! ${r.message || 'Setup could not finish.'}`);
-        const details = String(r.logs || '').trim();
-        if (details) appendLog(`! Details:\n${details.slice(-1200)}`);
+        setDetectStatus('error', 'Install failed');
+        appendLog(`\n✗ ${r.message}`);
+        // Restore the button so the user can retry.
         if (btn) {
           btn.disabled = false;
-          btn.innerHTML = '<i class="fas fa-rotate-right"></i> Retry setup';
+          btn.innerHTML = btn.dataset.originalHtml || '<i class="fas fa-download"></i> Install Whisper now';
         }
       }
     } catch (e) {
-      console.error('Whisper setup failed', e);
-      detectCmd.textContent = 'Setup needs attention';
-      setDetectStatus('error', 'Setup incomplete');
-      appendLog(`! ${e && e.message ? e.message : String(e || 'Setup could not finish.')}`);
+      setDetectStatus('error', 'Install error');
+      appendLog(`\n! ${e.message || e}`);
       if (btn) {
         btn.disabled = false;
-        btn.innerHTML = '<i class="fas fa-rotate-right"></i> Retry setup';
+        btn.innerHTML = btn.dataset.originalHtml || '<i class="fas fa-download"></i> Install Whisper now';
       }
     } finally {
-      state.whisperInstallInProgress = false;
       if (progressHandler && window.electronAPI.removeAllListeners) {
         try { window.electronAPI.removeAllListeners('install-progress'); } catch (_) { /* ignore */ }
       }
@@ -348,16 +333,44 @@
   function enterWhisperScreen() {
     if (whisperInitialized) return;
     whisperInitialized = true;
-    installCardTitle.textContent = 'Automatic one-time setup';
-    installList.innerHTML = [
-      'OpenCluely will download and configure its own private Python and Whisper runtime.',
-      'No Python installation or administrator access is required.',
-      'Keep the app open and connected to the internet; this setup may take several minutes.',
-      'You can go back and choose another speech option if setup cannot complete.',
-    ].map((text) => `<li>${text}</li>`).join('');
-    runWhisperDetect().then((found) => {
-      if (!found) runWhisperInstall();
-    });
+    const hints = {
+      win32: {
+        title: "We'll create a project-local venv and install openai-whisper",
+        steps: [
+          'Python 3.10+ must be on PATH (download from python.org if missing).',
+          'A new <code>.venv-whisper\\</code> folder will be created in the app directory.',
+          'Whisper will be installed into that venv (pip download, no admin rights needed).',
+          'First transcription downloads the <code>small</code> model (~461 MB).',
+        ],
+      },
+      darwin: {
+        title: "We'll create a project-local venv and install openai-whisper",
+        steps: [
+          'Uses your existing Python 3 (install via Homebrew if missing).',
+          'A new <code>.venv-whisper/</code> folder is created in the app data directory.',
+          'Whisper installs into that venv — no <code>sudo</code> required.',
+          'First transcription downloads the <code>small</code> model (~461 MB).',
+        ],
+      },
+      other: {
+        title: "We'll create a project-local venv and install openai-whisper",
+        steps: [
+          'Uses your system Python 3 (needs <code>python3-venv</code> on Debian/Ubuntu).',
+          'A new <code>.venv-whisper/</code> folder is created in the app data directory.',
+          'Whisper installs into that venv — avoids the externally-managed-environment error.',
+          'First transcription downloads the <code>small</code> model (~461 MB).',
+        ],
+      },
+    };
+    const plat = navigator.platform.toLowerCase().includes('win')
+      ? 'win32'
+      : navigator.platform.toLowerCase().includes('mac')
+        ? 'darwin'
+        : 'other';
+    const h = hints[plat];
+    installCardTitle.textContent = h.title;
+    installList.innerHTML = h.steps.map((s) => `<li>${s}</li>`).join('');
+    runWhisperDetect();
   }
 
   // ── Wire up: Model Download screen ───────────────────────────────
@@ -623,8 +636,12 @@
     showScreen(prevName);
   });
 
+  // Skip button: only shown on the whisper screen, lets user skip install
+  // even if the CLI isn't present (they can configure later).
   function refreshSkipVisibility() {
-    skipBtn.style.display = 'none';
+    skipBtn.style.display = currentScreenName() === 'whisper' && !state.whisperDetected
+      ? 'inline-flex'
+      : 'none';
   }
 
   // Hook into showScreen to keep skip visibility in sync
@@ -635,7 +652,17 @@
     refreshStepper();
   };
 
-  // ── Retry button (added after automatic setup fails) ──────────────
+  skipBtn.addEventListener('click', () => {
+    state.skippingWhisper = true;
+    // Jump to finish without installing
+    const order = computeScreenOrder();
+    const finishName = order[order.length - 1];
+    state.step = orderScreenToStep(finishName);
+    showScreen(finishName);
+    populateSummary();
+  });
+
+  // ── Manual install button (added dynamically) ─────────────────────
   function addManualInstallButton() {
     if (document.getElementById('installWhisperBtn')) return;
     const btn = document.createElement('button');
@@ -643,17 +670,16 @@
     btn.type = 'button';
     btn.className = 'btn primary';
     btn.style.marginTop = '12px';
-    btn.innerHTML = '<i class="fas fa-rotate-right"></i> Retry setup';
+    btn.innerHTML = '<i class="fas fa-download"></i> Install Whisper now';
     btn.addEventListener('click', runWhisperInstall);
     document.querySelector('[data-screen="whisper"]').appendChild(btn);
   }
 
-  // Add a retry action when automatic setup is needed.
+  // Show install button after detection runs and finds nothing
   const _origDetect = runWhisperDetect;
   runWhisperDetect = async function () {
-    const found = await _origDetect();
-    if (!found) addManualInstallButton();
-    return found;
+    await _origDetect();
+    if (!state.whisperDetected) addManualInstallButton();
   };
 
   // ── Boot ──────────────────────────────────────────────────────────

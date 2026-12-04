@@ -8,7 +8,7 @@ INSTALL_SYSTEM_DEPS=0
 SETUP_WHISPER=1
 WHISPER_MODEL="${WHISPER_MODEL:-base}"
 WHISPER_LANGUAGE="${WHISPER_LANGUAGE:-en}"
-WHISPER_SEGMENT_MS="${WHISPER_SEGMENT_MS:-2000}"
+WHISPER_SEGMENT_MS="${WHISPER_SEGMENT_MS:-4000}"
 WHISPER_VENV_DIR=".venv-whisper"
 WHISPER_MODEL_DIR=".whisper-models"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -49,7 +49,7 @@ Environment variables:
   GEMINI_API_KEY          If provided, writes into .env
   WHISPER_MODEL           Whisper model to configure (default: turbo)
   WHISPER_LANGUAGE        Whisper language to configure (default: en)
-  WHISPER_SEGMENT_MS      Segment size in ms (default: 2000)
+  WHISPER_SEGMENT_MS      Segment size in ms (default: 4000)
 
 Example:
   GEMINI_API_KEY=your_key_here ./setup.sh --install-system-deps
