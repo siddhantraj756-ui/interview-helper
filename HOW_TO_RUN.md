@@ -45,3 +45,5 @@ OpenCluely should now pop up on your screen.
 
 > **AI provider setup:**
 > OpenAI is preferred when configured. You can add an OpenAI key in Settings and keep Gemini as a fallback. Gemini continues to work with your existing `GEMINI_API_KEY`; separate paid and free fallback keys can be added in Settings. A Gemini key does not reveal whether its project is paid or free, so label the projects yourself. New keys entered in Settings are encrypted with Electron's OS-backed secure storage. See [PROVIDER_SETUP.md](PROVIDER_SETUP.md) for fallback behavior and production notes.
+
+> **Chat and personal context:** Chat history, personal details, resume text, and job descriptions are kept only while the app is running. They are cleared when you quit. Use **Settings → Clear chat and personal data** to clear them immediately. Personal context saved by older versions is removed automatically when the app starts.

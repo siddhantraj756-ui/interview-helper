@@ -123,6 +123,13 @@ class ChatWindowUI {
             
             // Session handlers
             window.electronAPI.onSessionCleared(() => {
+                if (this.elements.chatMessages) {
+                    this.elements.chatMessages.replaceChildren();
+                }
+                if (this.elements.messageInput) {
+                    this.elements.messageInput.value = '';
+                }
+                this.hideThinkingIndicator?.();
                 this.addMessage('Session memory has been cleared', 'system');
             });
             

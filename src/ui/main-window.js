@@ -43,6 +43,7 @@ class MainWindowUI {
         try {
             this.setupElements();
             this.setupEventListeners();
+            window.addEventListener('app-dropdown-visibility-change', () => this.resizeWindowToContent());
             
             // Load current skill from settings
             await this.loadCurrentSkill();
@@ -261,6 +262,12 @@ class MainWindowUI {
                     // popover is positioned below the bar (top:36px), add that plus its height and a small margin
                     height = Math.max(height, Math.ceil(36 + popRect.height + 8));
                 }
+
+                const openDropdown = document.querySelector('.custom-select-menu:not([hidden])');
+                if (openDropdown) {
+                    const dropdownRect = openDropdown.getBoundingClientRect();
+                    height = Math.max(height, Math.ceil(dropdownRect.bottom + 8));
+                }
                 
                 logger.debug('Resizing window to content', {
                     width,
@@ -346,14 +353,17 @@ class MainWindowUI {
                 window.electronAPI.getSettings().then(settings => {
                     if (settings && settings.codingLanguage) {
                         this.languageSelect.value = settings.codingLanguage;
+                        window.refreshCustomSelect(this.languageSelect);
                     } else {
                         // Save C++ as default if no language is set
                         this.languageSelect.value = 'cpp';
+                        window.refreshCustomSelect(this.languageSelect);
                         window.electronAPI.saveSettings({ codingLanguage: 'cpp' });
                     }
                 }).catch(() => {
                     // Fallback to C++ on error
                     this.languageSelect.value = 'cpp';
+                    window.refreshCustomSelect(this.languageSelect);
                 });
             }
 
@@ -455,6 +465,7 @@ class MainWindowUI {
                     // avoid clobbering if same value
                     if (this.languageSelect.value !== data.language) {
                         this.languageSelect.value = data.language;
+                        window.refreshCustomSelect(this.languageSelect);
                     }
                     logger.debug('Language updated from other window', {
                         component: 'MainWindowUI',

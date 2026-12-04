@@ -75,6 +75,48 @@
         background: rgba(255, 255, 255, 0.22);
         color: #fff;
       }
+      .clear-history-dialog {
+        width: min(320px, calc(100vw - 48px));
+        padding: 20px;
+        color: rgba(255, 255, 255, 0.95);
+        background: rgba(24, 24, 28, 0.98);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 10px;
+        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+        font-family: inherit;
+      }
+      .clear-history-dialog::backdrop {
+        background: rgba(0, 0, 0, 0.45);
+      }
+      .clear-history-dialog p {
+        margin: 0 0 20px;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .clear-history-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+      .clear-history-actions button {
+        padding: 7px 12px;
+        color: rgba(255, 255, 255, 0.9);
+        background: rgba(255, 255, 255, 0.1);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .clear-history-actions button:hover {
+        background: rgba(255, 255, 255, 0.2);
+      }
+      .clear-history-actions .confirm-clear {
+        color: #fff;
+        background: rgba(220, 53, 69, 0.8);
+        border-color: rgba(220, 53, 69, 0.9);
+      }
+      .clear-history-actions .confirm-clear:hover {
+        background: rgba(220, 53, 69, 1);
+      }
       .recording-indicator {
         width: 8px;
         height: 8px;
@@ -710,6 +752,13 @@
         </div>
       </div>
     </div>
+    <dialog class="clear-history-dialog" id="clearHistoryDialog" aria-labelledby="clearHistoryMessage">
+      <p id="clearHistoryMessage">Clear chat history?</p>
+      <div class="clear-history-actions">
+        <button id="cancelClearHistoryBtn" type="button" autofocus>Cancel</button>
+        <button class="confirm-clear" id="confirmClearHistoryBtn" type="button">Clear chat</button>
+      </div>
+    </dialog>
     <script src="lib/markdown.js"></script>
     <script src="lib/mathrender.js"></script>
     <!-- PrismJS core and autoloader for language components -->
@@ -734,6 +783,9 @@
       const listeningDuration = document.getElementById('listeningDuration');
       const interimOverlay = document.getElementById('interimOverlay');
       const clearHistoryBtn = document.getElementById('clearHistoryBtn');
+      const clearHistoryDialog = document.getElementById('clearHistoryDialog');
+      const cancelClearHistoryBtn = document.getElementById('cancelClearHistoryBtn');
+      const confirmClearHistoryBtn = document.getElementById('confirmClearHistoryBtn');
 
       let isRecording = false;
       let isCaptureStarting = false;
@@ -799,11 +851,7 @@
         }
       }
 
-      function clearChatHistory(skipConfirm = false) {
-        if (!skipConfirm) {
-          const ok = confirm('Clear chat history?');
-          if (!ok) return;
-        }
+      function clearChatHistory() {
         chatHistory = [];
         saveHistory();
         // Clear DOM
@@ -852,7 +900,7 @@
       // Clear on session-cleared from main
       if (whysperAPI && whysperAPI.onSessionCleared) {
         whysperAPI.onSessionCleared(() => {
-          clearChatHistory(true);
+          clearChatHistory();
         });
       }
 
@@ -1373,7 +1421,16 @@
 
       // UI Event Listeners
       if (clearHistoryBtn) {
-        clearHistoryBtn.addEventListener('click', () => clearChatHistory());
+        clearHistoryBtn.addEventListener('click', () => clearHistoryDialog.showModal());
+      }
+      if (cancelClearHistoryBtn) {
+        cancelClearHistoryBtn.addEventListener('click', () => clearHistoryDialog.close());
+      }
+      if (confirmClearHistoryBtn) {
+        confirmClearHistoryBtn.addEventListener('click', () => {
+          clearChatHistory();
+          clearHistoryDialog.close();
+        });
       }
 
       if (micButton) {

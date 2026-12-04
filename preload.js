@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getSessionHistory: () => ipcRenderer.invoke('get-session-history'),
   getLLMSessionHistory: () => ipcRenderer.invoke('get-llm-session-history'),
   clearSessionMemory: () => ipcRenderer.invoke('clear-session-memory'),
+  clearPersonalData: () => ipcRenderer.invoke('clear-personal-data'),
   formatSessionHistory: () => ipcRenderer.invoke('format-session-history'),
   sendChatMessage: (text, transcriptThroughId = 0, transcriptionProcessingMs = null, requestId = null, captureSessionId = null) => ipcRenderer.invoke('send-chat-message', {
     text,

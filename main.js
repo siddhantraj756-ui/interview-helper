@@ -249,6 +249,10 @@ class ApplicationController {
     });
 
     try {
+      // Older versions saved personal context to .env. Remove those values
+      // before any window or AI request can use them; new values stay in RAM.
+      this.clearSavedPersonalContext();
+
       // ── Linux headless mode ──────────────────────────────────────────────
       // On Linux, setContentProtection is a no-op so the overlay is always
       // visible in screen shares. Instead of showing any windows, we run
@@ -982,6 +986,8 @@ class ApplicationController {
       windowManager.broadcastToAllWindows("session-cleared");
       return { success: true };
     });
+
+    ipcMain.handle("clear-personal-data", () => this.clearPersonalData());
 
     ipcMain.handle("force-always-on-top", () => {
       windowManager.forceAlwaysOnTopForAllWindows();
@@ -2010,11 +2016,6 @@ class ApplicationController {
       if (settings.geminiKey !== undefined) {
         envUpdates.GEMINI_API_KEY = settings.geminiKey;
       }
-      if (settings.personalDetails !== undefined) {
-        envUpdates.PERSONAL_DETAILS = settings.personalDetails;
-      }
-      if (settings.candidateResume !== undefined) envUpdates.CANDIDATE_RESUME = settings.candidateResume;
-      if (settings.jobDescription !== undefined) envUpdates.JOB_DESCRIPTION = settings.jobDescription;
       if (settings.openaiModel !== undefined) {
         const model = String(settings.openaiModel || '').trim();
         if (model) {
@@ -2030,6 +2031,17 @@ class ApplicationController {
       const prevWhisperCommand = process.env.WHISPER_COMMAND || '';
 
       const persistedKeys = this.persistEnvUpdates(envUpdates);
+
+      // Personal context is intentionally kept only in memory for this app run.
+      if (settings.personalDetails !== undefined) {
+        process.env.PERSONAL_DETAILS = String(settings.personalDetails || '');
+      }
+      if (settings.candidateResume !== undefined) {
+        process.env.CANDIDATE_RESUME = String(settings.candidateResume || '');
+      }
+      if (settings.jobDescription !== undefined) {
+        process.env.JOB_DESCRIPTION = String(settings.jobDescription || '');
+      }
 
       // If the Gemini key was just saved, reinitialize the LLM service
       // so the new client picks up the key. It may have been created
@@ -2104,6 +2116,38 @@ class ApplicationController {
     logger.debug("Settings persisted", settings);
   }
 
+  clearSavedPersonalContext() {
+    const keys = ["PERSONAL_DETAILS", "CANDIDATE_RESUME", "JOB_DESCRIPTION"];
+    const savedValues = fs.existsSync(ENV_PATH)
+      ? require("dotenv").parse(fs.readFileSync(ENV_PATH, "utf8"))
+      : {};
+    const hasSavedContext = keys.some((key) => savedValues[key]);
+
+    if (hasSavedContext) {
+      const persistedKeys = this.persistEnvUpdates({
+        PERSONAL_DETAILS: "",
+        CANDIDATE_RESUME: "",
+        JOB_DESCRIPTION: ""
+      });
+      if (persistedKeys.length !== keys.length) {
+        throw new Error("Could not remove saved personal context from the .env file");
+      }
+    } else {
+      keys.forEach((key) => {
+        process.env[key] = "";
+      });
+    }
+  }
+
+  clearPersonalData() {
+    this.clearSavedPersonalContext();
+    sessionManager.clear();
+    this._pendingSpeechTranscripts = [];
+    windowManager.broadcastToAllWindows("session-cleared");
+    logger.info("Personal context and session memory cleared");
+    return { success: true };
+  }
+
   /**
    * Write key=value pairs to the project's .env file. Existing keys are
    * replaced in-place; new keys are appended. Comments and unrelated lines
@@ -2156,12 +2200,6 @@ class ApplicationController {
       }
     }
 
-    // Update process.env so the running app picks up the new values
-    // immediately (and so the settings UI reads the same source of truth).
-    for (const key of keys) {
-      process.env[key] = String(updates[key]);
-    }
-
     const newContent = outLines.join("\n");
     try {
       const tmpPath = envPath + ".tmp";
@@ -2173,6 +2211,11 @@ class ApplicationController {
         keys
       });
       return [];
+    }
+
+    // Update process.env only after the persistent write succeeds.
+    for (const key of keys) {
+      process.env[key] = String(updates[key]);
     }
 
     logger.info("Persisted .env updates", { keys: Array.from(updated) });

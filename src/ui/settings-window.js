@@ -28,11 +28,36 @@ document.addEventListener('DOMContentLoaded', () => {
     const activeSkillSelect = document.getElementById('activeSkill');
     const iconGrid = document.getElementById('iconGrid');
     const personalDetailsInput = document.getElementById('personalDetails');
+    const clearPersonalDataButton = document.getElementById('clearPersonalData');
+    const clearPersonalDataStatus = document.getElementById('clearPersonalDataStatus');
 
     // Check if window.api exists
     if (!window.api) {
         console.error('window.api not available');
         return;
+    }
+
+    if (clearPersonalDataButton) {
+        clearPersonalDataButton.addEventListener('click', async () => {
+            if (!window.confirm('Clear the current chat, personal details, resume, and job description? This cannot be undone.')) return;
+            clearPersonalDataButton.disabled = true;
+            if (clearPersonalDataStatus) clearPersonalDataStatus.textContent = 'Clearing…';
+            try {
+                const result = await window.electronAPI.clearPersonalData();
+                if (!result || !result.success) {
+                    throw new Error(result?.error || 'Could not clear personal data.');
+                }
+                if (personalDetailsInput) personalDetailsInput.value = '';
+                if (candidateResumeInput) candidateResumeInput.value = '';
+                if (jobDescriptionInput) jobDescriptionInput.value = '';
+                if (clearPersonalDataStatus) clearPersonalDataStatus.textContent = 'Chat and personal data cleared.';
+            } catch (error) {
+                console.error('Failed to clear personal data:', error);
+                if (clearPersonalDataStatus) clearPersonalDataStatus.textContent = error.message || 'Could not clear personal data.';
+            } finally {
+                clearPersonalDataButton.disabled = false;
+            }
+        });
     }
 
     // Request current settings when window opens
@@ -129,6 +154,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         updateSpeechFieldStates();
+        if (window.refreshCustomSelects) window.refreshCustomSelects();
     };
 
     // Load settings when window opens
@@ -146,6 +172,7 @@ document.addEventListener('DOMContentLoaded', () => {
     window.electronAPI.onCodingLanguageChanged((event, data) => {
             if (data && data.language && codingLanguageSelect) {
                 codingLanguageSelect.value = data.language;
+                if (window.refreshCustomSelect) window.refreshCustomSelect(codingLanguageSelect);
                 console.log('Language updated from overlay window:', data.language);
             }
     });
@@ -254,6 +281,7 @@ document.addEventListener('DOMContentLoaded', () => {
             whisperCaptureModeSelect, whisperResponseTargetSelect, whisperSegmentMsInput].forEach(input => {
             if (input) input.disabled = provider !== 'whisper';
         });
+        if (window.refreshCustomSelects) window.refreshCustomSelects();
     };
 
     // Add event listeners for all inputs

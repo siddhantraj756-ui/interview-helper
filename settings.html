@@ -238,7 +238,8 @@
             color: rgba(255, 255, 255, 0.8);
         }
 
-        select.input-field {
+        select.input-field,
+        .custom-select-trigger.input-field {
             cursor: pointer;
             padding-right: 30px;
             appearance: none;
@@ -507,12 +508,16 @@
                     <div class="settings-item">
                         <div style="flex:1">
                             <div class="settings-item-label">Personal Details</div>
-                            <div class="settings-item-description" style="margin-bottom:8px">Enter background details (e.g. experience, frameworks) to tailor AI replies.</div>
+                            <div class="settings-item-description" style="margin-bottom:8px">Enter background details (e.g. experience, frameworks) to tailor AI replies. This information is kept only until you quit the app.</div>
                             <textarea class="input-field" id="personalDetails" rows="3" style="resize:vertical; max-width:100%; width: 100%;" placeholder="Experience, skills, and projects that are accurate to you"></textarea>
                             <div class="settings-item-label" style="margin-top:12px">Resume or candidate background</div>
                             <textarea class="input-field" id="candidateResume" rows="4" style="resize:vertical; max-width:100%; width: 100%;" placeholder="Paste relevant resume details or project notes"></textarea>
                             <div class="settings-item-label" style="margin-top:12px">Job description</div>
                             <textarea class="input-field" id="jobDescription" rows="4" style="resize:vertical; max-width:100%; width: 100%;" placeholder="Optional role requirements to prioritize"></textarea>
+                            <div style="display:flex; align-items:center; gap:10px; margin-top:12px">
+                                <button class="btn btn-danger" id="clearPersonalData" type="button">Clear chat and personal data</button>
+                                <span class="settings-item-description" id="clearPersonalDataStatus" role="status"></span>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -536,6 +541,7 @@
         </div>
     </div>
 
+    <script src="./src/ui/custom-select.js"></script>
     <script src="./src/ui/settings-window.js"></script>
 </body>
 </html>
