@@ -14,7 +14,7 @@ test('Whisper probe rejects missing script errors that mention Whisper', () => {
   }), null);
 });
 
-test('Whisper transcription uses fixed accuracy and performance settings', () => {
+test('Whisper settings use configured values and manual capture defaults', () => {
   const service = Object.create(Object.getPrototypeOf(speechService));
   service.runtimeSettings = {
     whisperModel: 'tiny',
@@ -40,14 +40,14 @@ test('Whisper transcription uses fixed accuracy and performance settings', () =>
     process.env.WHISPER_CAPTURE_MODE = 'vad';
     process.env.WHISPER_SEGMENT_MS = '5000';
 
-    assert.equal(service._getWhisperModel(), 'base');
-    assert.equal(service._getWhisperLanguage(), 'en');
-    assert.equal(service._getWhisperDevice(), 'auto');
-    assert.equal(service._getWhisperCaptureMode(), 'vad');
-    assert.equal(service._isManualCaptureMode(), false);
+    assert.equal(service._getWhisperModel(), 'tiny');
+    assert.equal(service._getWhisperLanguage(), 'fr');
+    assert.equal(service._getWhisperDevice(), 'cpu');
+    assert.equal(service._getWhisperCaptureMode(), 'manual');
+    assert.equal(service._isManualCaptureMode(), true);
     assert.equal(service._isVadEnabled(), true);
-    assert.equal(service._getWhisperSegmentMs(), 2000);
-    assert.equal(service._getMaxUtteranceMs(), 2000);
+    assert.equal(service._getWhisperSegmentMs(), 5000);
+    assert.equal(service._getMaxUtteranceMs(), 8000);
   } finally {
     for (const key of envKeys) {
       if (originalEnv[key] === undefined) {
@@ -59,7 +59,7 @@ test('Whisper transcription uses fixed accuracy and performance settings', () =>
   }
 });
 
-test('Whisper VAD finalizes an utterance after a natural pause', () => {
+test('Manual Whisper capture buffers audio until submit', async () => {
   const service = Object.create(Object.getPrototypeOf(speechService));
   Object.assign(service, {
     provider: 'whisper',
@@ -88,6 +88,11 @@ test('Whisper VAD finalizes an utterance after a natural pause', () => {
 
   for (let i = 0; i < 3; i++) service._ingestWhisperAudio(speechChunk);
   for (let i = 0; i < 3; i++) service._ingestWhisperAudio(silenceChunk);
+
+  assert.deepEqual(flushes, []);
+  assert.equal(service.segmentBytes, speechChunk.length * 3 + silenceChunk.length * 3);
+
+  await service.flushCurrentAudioForSubmit();
 
   assert.deepEqual(flushes, [{ final: true, utteranceId: 1 }]);
   assert.equal(service.segmentBytes, 0);
