@@ -60,6 +60,13 @@ const UV_DISTRIBUTIONS = {
   },
 };
 
+function formatError(error) {
+  const stack = error && typeof error.stack === 'string' ? error.stack.trim() : '';
+  const message = error && typeof error.message === 'string' ? error.message.trim() : '';
+  const code = error && error.code ? `Error code: ${error.code}` : '';
+  return [stack || message, code].filter(Boolean).join('\n') || String(error || 'Unknown error');
+}
+
 function downloadVerifiedFile(url, destination, expectedSha256, onProgress, redirects = 0) {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -341,10 +348,14 @@ class WhisperInstaller {
     try {
       if (typeof onProgress === 'function') {
         onProgress('Preparing the secure Python runtime manager...');
+        onProgress('→ Downloading the private runtime manager from GitHub...');
       }
       await downloadVerifiedFile(downloadUrl, archivePath, distribution.sha256, onProgress);
       fs.mkdirSync(extractDir, { recursive: true });
 
+      if (typeof onProgress === 'function') {
+        onProgress('→ Extracting the private runtime manager...');
+      }
       const extractResult = this.platform === 'win32'
         ? await this.runExec('tar', ['-xf', archivePath, '-C', extractDir], {
           timeout: 60000,
@@ -355,7 +366,10 @@ class WhisperInstaller {
           onProgress,
         });
       if (!extractResult.ok) {
-        throw new Error('Could not unpack the verified runtime manager.');
+        const details = [extractResult.stderr, extractResult.error].filter(Boolean).join('\n');
+        throw new Error(
+          `Could not unpack the verified runtime manager.${details ? `\n${details}` : ` Exit code: ${extractResult.code ?? 'unknown'}.`}`
+        );
       }
 
       const extractedExecutable = this.platform === 'win32'
@@ -463,7 +477,7 @@ class WhisperInstaller {
     } catch (error) {
       const message = 'Could not prepare the private Python runtime. Check your internet connection and try again.';
       log(`! ${message}`);
-      return { ok: false, command: null, message, logs: error.message };
+      return { ok: false, command: null, message, logs: formatError(error) };
     }
 
     const runtimeEnv = {
