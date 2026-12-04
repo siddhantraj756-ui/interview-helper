@@ -1,0 +1,82 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const speechService = require('../src/services/speech.service');
+
+test('Whisper transcription uses fixed accuracy and performance settings', () => {
+  const service = Object.create(Object.getPrototypeOf(speechService));
+  service.runtimeSettings = {
+    whisperModel: 'tiny',
+    whisperLanguage: 'fr',
+    whisperDevice: 'cpu',
+    whisperCaptureMode: 'vad',
+    whisperSegmentMs: '5000'
+  };
+
+  const envKeys = [
+    'WHISPER_MODEL',
+    'WHISPER_LANGUAGE',
+    'WHISPER_DEVICE',
+    'WHISPER_CAPTURE_MODE',
+    'WHISPER_SEGMENT_MS'
+  ];
+  const originalEnv = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
+
+  try {
+    process.env.WHISPER_MODEL = 'tiny';
+    process.env.WHISPER_LANGUAGE = 'fr';
+    process.env.WHISPER_DEVICE = 'cpu';
+    process.env.WHISPER_CAPTURE_MODE = 'vad';
+    process.env.WHISPER_SEGMENT_MS = '5000';
+
+    assert.equal(service._getWhisperModel(), 'base');
+    assert.equal(service._getWhisperLanguage(), 'en');
+    assert.equal(service._getWhisperDevice(), 'auto');
+    assert.equal(service._getWhisperCaptureMode(), 'vad');
+    assert.equal(service._isManualCaptureMode(), false);
+    assert.equal(service._isVadEnabled(), true);
+    assert.equal(service._getWhisperSegmentMs(), 2000);
+    assert.equal(service._getMaxUtteranceMs(), 2000);
+  } finally {
+    for (const key of envKeys) {
+      if (originalEnv[key] === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = originalEnv[key];
+      }
+    }
+  }
+});
+
+test('Whisper VAD finalizes an utterance after a natural pause', () => {
+  const service = Object.create(Object.getPrototypeOf(speechService));
+  Object.assign(service, {
+    provider: 'whisper',
+    isRecording: true,
+    runtimeSettings: {},
+    interimTranscriptionIntervalMs: 10000,
+    interimLastScheduledSpeechMs: 0,
+    segmentBuffers: [],
+    segmentBytes: 0,
+    whisperUtteranceSequence: 0
+  });
+  service._resetVadState();
+
+  const flushes = [];
+  service._flushWhisperSegment = ({ final, utteranceId }) => {
+    flushes.push({ final, utteranceId });
+    service.segmentBuffers = [];
+    service.segmentBytes = 0;
+    return Promise.resolve();
+  };
+  const speechChunk = Buffer.alloc(3200);
+  for (let offset = 0; offset < speechChunk.length; offset += 2) {
+    speechChunk.writeInt16LE(5000, offset);
+  }
+  const silenceChunk = Buffer.alloc(3200);
+
+  for (let i = 0; i < 3; i++) service._ingestWhisperAudio(speechChunk);
+  for (let i = 0; i < 3; i++) service._ingestWhisperAudio(silenceChunk);
+
+  assert.deepEqual(flushes, [{ final: true, utteranceId: 1 }]);
+  assert.equal(service.segmentBytes, 0);
+});
