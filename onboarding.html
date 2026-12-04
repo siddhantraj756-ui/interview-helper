@@ -848,13 +848,13 @@
             <section class="screen" data-screen="whisper">
                 <h1>Local Whisper Setup</h1>
                 <p class="subtitle" id="whisperSubtitle">
-                    Detecting your Whisper installation…
+                    OpenCluely will set up voice transcription automatically. This one-time download may take several minutes; keep the app open and connected to the internet.
                 </p>
 
                 <div class="detect-row" id="detectRow">
                     <div>
-                        <div style="font-size:11px; color: var(--text-faint); margin-bottom:2px;">Detected command</div>
-                        <code id="detectCmd">scanning…</code>
+                        <div style="font-size:11px; color: var(--text-faint); margin-bottom:2px;">Voice transcription</div>
+                        <code id="detectCmd">Preparing setup…</code>
                     </div>
                     <div id="detectStatus" class="status-pill idle">
                         <i class="fas fa-circle-notch fa-spin"></i>
@@ -875,9 +875,9 @@
 
             <!-- SCREEN 5: Whisper Model Download -->
             <section class="screen" data-screen="model-download">
-                <h1>Whisper Model Download</h1>
+                <h1>Speech Model</h1>
                 <p class="subtitle" id="modelDownloadSubtitle">
-                    The Whisper transcription model needs to be downloaded before first use.
+                    The speech model downloads automatically the first time you use voice. You can download it now to avoid waiting later.
                 </p>
 
                 <div class="install-card" id="modelDownloadCard">
@@ -891,7 +891,7 @@
                             <div class="choice-text">
                                 <div class="choice-title">Download Now</div>
                                 <div class="choice-desc">
-                                    Download the <code>turbo</code> model (~150 MB) now so it's ready when you need it. Recommended.
+                                    Download the speech model now so it's ready when you need it.
                                 </div>
                             </div>
                             <div class="choice-radio"></div>
@@ -901,7 +901,7 @@
                             <div class="choice-text">
                                 <div class="choice-title">Download on First Use</div>
                                 <div class="choice-desc">
-                                    Download the model automatically when you first use voice input. First transcription will take longer.
+                                    Recommended: download automatically the first time you use voice input.
                                 </div>
                             </div>
                             <div class="choice-radio"></div>

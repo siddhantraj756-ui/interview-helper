@@ -1,6 +1,18 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const os = require('node:os');
+const path = require('node:path');
 const speechService = require('../src/services/speech.service');
+
+test('Whisper probe rejects missing script errors that mention Whisper', () => {
+  const service = Object.create(Object.getPrototypeOf(speechService));
+  const missingScript = path.join(os.tmpdir(), `missing-whisper-script-${process.pid}.py`);
+
+  assert.equal(service._probeWhisperCandidate({
+    command: process.execPath,
+    baseArgs: [missingScript]
+  }), null);
+});
 
 test('Whisper transcription uses fixed accuracy and performance settings', () => {
   const service = Object.create(Object.getPrototypeOf(speechService));

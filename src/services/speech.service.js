@@ -1634,7 +1634,7 @@ class SpeechService extends EventEmitter {
 
     const output = `${probe.stdout || ''}\n${probe.stderr || ''}`;
     const noModule = output.includes('No module named whisper');
-    const isHelpOutput = output.includes('usage:') || output.includes('whisper') || output.includes('options');
+    const isHelpOutput = /(^|\n)\s*usage\s*:/i.test(output);
 
     if (!probe.error && probe.status === 0 && !noModule) {
       return candidate;
