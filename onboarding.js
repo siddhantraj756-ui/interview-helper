@@ -318,9 +318,7 @@
         console.error('Whisper setup failed', r);
         detectCmd.textContent = 'Setup needs attention';
         setDetectStatus('error', 'Setup incomplete');
-        appendLog(`! ${r.message || 'Setup could not finish.'}`);
-        const details = String(r.logs || '').trim();
-        if (details) appendLog(`! Details:\n${details.slice(-1200)}`);
+        appendLog('! Setup could not finish. Check your internet connection and free disk space, then retry.');
         if (btn) {
           btn.disabled = false;
           btn.innerHTML = '<i class="fas fa-rotate-right"></i> Retry setup';
@@ -330,7 +328,7 @@
       console.error('Whisper setup failed', e);
       detectCmd.textContent = 'Setup needs attention';
       setDetectStatus('error', 'Setup incomplete');
-      appendLog(`! ${e && e.message ? e.message : String(e || 'Setup could not finish.')}`);
+      appendLog('! Setup could not finish. Check your internet connection and free disk space, then retry.');
       if (btn) {
         btn.disabled = false;
         btn.innerHTML = '<i class="fas fa-rotate-right"></i> Retry setup';

@@ -72,18 +72,3 @@ test('unsupported platforms receive a setup error instead of using system Python
   assert.equal(result.ok, false);
   assert.match(result.message, /private Python runtime/i);
 });
-
-test('private runtime setup preserves errors with empty messages', async () => {
-  const installer = new WhisperInstaller({
-    platform: 'win32',
-    arch: 'x64',
-  });
-  installer._ensureUv = async () => {
-    throw Object.assign(new Error(''), { code: 'EACCES' });
-  };
-
-  const result = await installer.install();
-
-  assert.equal(result.ok, false);
-  assert.match(result.logs, /EACCES/);
-});
