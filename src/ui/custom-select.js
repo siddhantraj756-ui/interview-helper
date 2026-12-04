@@ -65,7 +65,7 @@
                 flex: 0 1 auto;
                 box-sizing: border-box;
                 gap: 8px;
-                cursor: pointer;
+                cursor: default;
                 text-align: left;
                 appearance: none;
                 -webkit-appearance: none;
@@ -113,7 +113,7 @@
                 text-align: left;
                 text-overflow: ellipsis;
                 white-space: nowrap;
-                cursor: pointer;
+                cursor: default;
             }
             .custom-select-option[aria-selected="true"],
             .custom-select-option[data-active="true"] {
