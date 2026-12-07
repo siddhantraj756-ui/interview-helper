@@ -147,9 +147,8 @@
       "recommends": [
         "ffmpeg"
       ],
-      "fpm": [
-        "--after-install=scripts/post-install-deb.sh"
-      ]
+      "afterInstall": "scripts/post-install-deb.sh",
+      "afterRemove": "scripts/post-remove-deb.sh"
     },
     "nsis": {
       "oneClick": false,
@@ -158,7 +157,7 @@
       "createStartMenuShortcut": true,
       "perMachine": false,
       "include": "scripts/post-install-nsis.nsh",
-      "deleteAppDataOnUninstall": false,
+      "deleteAppDataOnUninstall": true,
       "artifactName": "OpenCluely-Setup-${version}.${ext}"
     },
     "dmg": {
