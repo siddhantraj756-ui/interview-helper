@@ -1539,6 +1539,12 @@
       if (messageInput) {
         autoGrow(messageInput);
         messageInput.addEventListener('input', () => autoGrow(messageInput));
+        messageInput.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+            event.preventDefault();
+            submitCurrentQuestion();
+          }
+        });
       }
 
       // Global keyboard shortcuts
