@@ -102,6 +102,7 @@ const speechService = require("./src/services/speech.service");
 const llmService = require("./src/services/llm.service");
 const CredentialStore = require("./src/services/credential-store");
 const ProviderManager = require("./src/services/provider-manager");
+const { normalizeCodingLanguage, normalizeActiveSkill, SETTING_SELECT_OPTIONS, isValidSettingSelection } = require("./src/services/selection-validator");
 const { sumTranscriptionProcessingMs } = require("./src/services/timing");
 const { AudioPerformanceTracker } = require("./src/services/audio-performance");
 const credentialStore = new CredentialStore();
@@ -123,10 +124,11 @@ class ApplicationController {
   constructor() {
     this.isReady = false;
     this.starting = false;
-    this.activeSkill = "dsa";
+    this.activeSkill = normalizeActiveSkill(process.env.ACTIVE_SKILL) || "dsa";
     this.performanceTracker = new AudioPerformanceTracker({ logger });
-  // Default to C++ so language is enforced from first run
-  this.codingLanguage = "cpp";
+    // Default to C++ so language is enforced from first run
+    this.codingLanguage = normalizeCodingLanguage(process.env.CODING_LANGUAGE) || "cpp";
+    sessionManager.setActiveSkill(this.activeSkill);
     this.speechAvailable = false;
     this._systemAudioCaptureArmed = false;
     this._audioChunkDiagnostic = { startedAt: 0, chunks: 0, bytes: 0, peakRms: 0 };
@@ -350,6 +352,7 @@ class ApplicationController {
       appController:  this,
       captureService,
       llmService,
+      providerManager,
       speechService,
       sessionManager,
       logger,
@@ -1009,6 +1012,8 @@ class ApplicationController {
         throw new Error("Only the app's Submit action can send a message to the LLM.");
       }
       const text = typeof submission === "string" ? submission : submission && submission.text;
+      const typedText = typeof submission?.typedText === "string" ? submission.typedText.trim() : "";
+      const speechTranscript = typeof submission?.speechTranscript === "string" ? submission.speechTranscript.trim() : "";
       const transcriptThroughId = Number(submission && submission.transcriptThroughId) || 0;
       const transcriptionProcessingMs = Number.isFinite(Number(submission && submission.transcriptionProcessingMs))
         ? Number(submission.transcriptionProcessingMs) : null;
@@ -1041,11 +1046,13 @@ class ApplicationController {
       // answers using the active skill prompt and recent conversation history.
       (async () => {
         try {
-          const sessionHistory = sessionManager.getOptimizedHistory();
+          const sessionHistory = sessionManager.getConversationHistory(15);
           await this.processWithLLM(submittedText, sessionHistory, {
             requestId,
             captureSessionId,
-            transcriptionProcessingMs
+            transcriptionProcessingMs,
+            typedText,
+            speechTranscript
           });
         } catch (error) {
           logger.error("Failed to process chat message with LLM", {
@@ -1528,7 +1535,7 @@ class ApplicationController {
       // Use image directly with LLM and active skill; do not send chat messages here
       const sessionHistory = sessionManager.getOptimizedHistory();
 
-      const skillsRequiringProgrammingLanguage = ['dsa'];
+      const skillsRequiringProgrammingLanguage = ['dsa', 'interview'];
       const needsProgrammingLanguage = skillsRequiringProgrammingLanguage.includes(this.activeSkill);
 
       this._responseSeq = (this._responseSeq || 0) + 1;
@@ -1605,7 +1612,7 @@ class ApplicationController {
       sessionManager.addUserInput(text, 'llm_input');
 
       // Check if current skill needs programming language context
-      const skillsRequiringProgrammingLanguage = ['dsa'];
+      const skillsRequiringProgrammingLanguage = ['dsa', 'interview'];
       const needsProgrammingLanguage = skillsRequiringProgrammingLanguage.includes(this.activeSkill);
 
       this._responseSeq = (this._responseSeq || 0) + 1;
@@ -1623,10 +1630,16 @@ class ApplicationController {
       });
       windowManager.showLLMLoading();
 
+      const llmInput = timing.speechTranscript
+        ? [
+            timing.typedText ? `TYPED INPUT:\n${timing.typedText}` : '',
+            `SPEECH TRANSCRIPTION:\n${timing.speechTranscript}`
+          ].filter(Boolean).join('\n\n')
+        : text;
       const llmResult = await providerManager.processTextWithSkillStream(
-        text,
+        llmInput,
         this.activeSkill,
-        sessionHistory.recent,
+        sessionHistory,
         needsProgrammingLanguage ? this.codingLanguage : null,
         (delta) => {
           if (delta && typeof delta === 'object' && delta.reset) {
@@ -1638,6 +1651,7 @@ class ApplicationController {
         },
         {
           requestId,
+          hasSpeechTranscript: Boolean(timing.speechTranscript),
           onRequestStart: (provider) => {
             this.performanceTracker.recordStage(requestId, "llm_request_submitted", { llmProvider: provider, provider });
           },
@@ -1665,7 +1679,7 @@ class ApplicationController {
       logger.info("LLM processing completed, showing response", {
         responseLength: llmResult.response.length,
         skill: this.activeSkill,
-        programmingLanguage: needsProgrammingLanguage ? this.codingLanguage : 'not applicable',
+        programmingLanguage: llmResult.metadata.programmingLanguage || 'not applicable',
         processingTime: llmResult.metadata.processingTime,
         requestId,
       });
@@ -1956,11 +1970,16 @@ class ApplicationController {
 
   saveSettings(settings) {
     try {
+      for (const name of ['codingLanguage', 'activeSkill', ...Object.keys(SETTING_SELECT_OPTIONS)]) {
+        if (settings[name] !== undefined && !isValidSettingSelection(name, settings[name])) {
+          return { success: false, error: `Unsupported ${name} selection.` };
+        }
+      }
       // ── In-memory updates + window broadcasts ──
       if (settings.codingLanguage) {
-        this.codingLanguage = settings.codingLanguage;
+        this.codingLanguage = normalizeCodingLanguage(settings.codingLanguage);
         windowManager.broadcastToAllWindows("coding-language-changed", {
-          language: settings.codingLanguage,
+          language: this.codingLanguage,
         });
       }
       if (settings.activeSkill) {
@@ -1983,6 +2002,8 @@ class ApplicationController {
       // Writing to .env ensures they survive app restarts and are picked
       // up the next time the app boots.
       const envUpdates = {};
+      if (settings.codingLanguage !== undefined) envUpdates.CODING_LANGUAGE = this.codingLanguage;
+      if (settings.activeSkill !== undefined) envUpdates.ACTIVE_SKILL = this.activeSkill;
       if (settings.speechProvider === "azure" || settings.speechProvider === "whisper") {
         envUpdates.SPEECH_PROVIDER = settings.speechProvider;
       }

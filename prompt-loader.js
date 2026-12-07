@@ -68,7 +68,7 @@ class PromptLoader {
     }
     
     // Inject personal details if available
-    if (process.env.PERSONAL_DETAILS) {
+    if (normalizedSkillName === 'interview' && process.env.PERSONAL_DETAILS) {
       promptContent += `\n\n## CANDIDATE PERSONAL CONTEXT:\nUse the following personal context about the candidate to tailor your responses appropriately:\n${process.env.PERSONAL_DETAILS}`;
     }
 
@@ -94,22 +94,21 @@ class PromptLoader {
     
     switch (skillName) {
       case 'dsa':
-        languageInjection = `\n\n## IMPLEMENTATION LANGUAGE: ${languageUpper}
-STRICT REQUIREMENTS:
-- Respond ONLY in ${languageTitle}. Do not include any snippets or alternatives in other languages.
-- All code blocks must use triple backticks with the exact language tag: \`\`\`${fenceTag}\`\`\`.
+        languageInjection = `\n\n## DEFAULT IMPLEMENTATION LANGUAGE: ${languageUpper}
+- Use ${languageTitle} when a solution is requested and the question or starter code does not specify another language.
+- Explicit language requirements in the question and the language of supplied starter code take priority over this default.
+- When the ${languageTitle} default applies, tag its code blocks with: \`\`\`${fenceTag}\`\`\`.
 - Aim for the best possible time and space complexity; prefer optimal algorithms and data structures.
 - Provide: brief approach, then final ${languageTitle} implementation, followed by time/space complexity.
-- If the user's input is a problem statement (and does not include code), produce a complete, runnable ${languageTitle} solution without asking for clarification.
+- If the user's input is a problem statement (and does not include code), produce a complete, runnable solution in the required language; if none is specified, use the ${languageTitle} default without asking for clarification.
 - Avoid unnecessary verbosity; focus on correctness, clarity, and efficiency.`;
         break;
       case 'interview':
-        languageInjection = `\n\n## IMPLEMENTATION LANGUAGE: ${languageUpper}
-STRICT REQUIREMENTS:
-- Respond ONLY in ${languageTitle}. Do not include any snippets or alternatives in other languages.
-- All code blocks must use triple backticks with the exact language tag: \`\`\`${fenceTag}\`\`\`.
-- Keep code clean, modern, and production-ready.
-- Answer behavioral questions concisely and focus on technical depth.`;
+        languageInjection = `\n\n## DEFAULT CODE LANGUAGE: ${languageUpper}
+- This is only a fallback for questions that request code without specifying a language or providing starter code.
+- Follow an explicit language requirement in the question or the language of supplied starter code instead.
+- When code is requested and this fallback applies, use ${languageTitle} and tag code blocks with \`\`\`${fenceTag}\`\`\`.
+- Keep code clean and production-ready. Write explanations and behavioral answers in natural language; do not include code unless it helps answer the question.`;
         break;
       default:
         languageInjection = `\n\n## PROGRAMMING LANGUAGE: ${languageUpper}\nAll code and examples must be in ${languageTitle}. Use code fences with tag: \`\`\`${fenceTag}\`\`\`.`;

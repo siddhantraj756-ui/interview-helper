@@ -6,6 +6,61 @@ function usableKey(value) {
   return key && !['your_gemini_api_key_here', 'your_openai_api_key_here', 'your-api-key-here'].includes(key) ? key : '';
 }
 
+function normalizeCodeLanguage(value) {
+  const aliases = {
+    'c++': 'cpp', cpp: 'cpp', c: 'c', py: 'python', python: 'python',
+    java: 'java', js: 'javascript', javascript: 'javascript',
+    ts: 'typescript', typescript: 'typescript', sql: 'sql', bash: 'bash', sh: 'bash',
+    shell: 'bash', yaml: 'yaml', yml: 'yaml', go: 'go', golang: 'go', rust: 'rust',
+    ruby: 'ruby', csharp: 'csharp', 'c#': 'csharp', php: 'php', swift: 'swift',
+    kotlin: 'kotlin', powershell: 'powershell'
+  };
+  return aliases[String(value || '').trim().toLowerCase()] || '';
+}
+
+function isCodeRequest(text, activeSkill) {
+  const input = String(text || '');
+  if (/```[\s\S]*?```/.test(input)) return true;
+  if (/\b(?:write|provide|give|show|generate)\s+(?:(?:the|a|me)\s+)?(?:code|program|implementation|solution|function|script|command)\b|\bsource code\b|\bcode example\b|\brunnable solution\b|\bimplement\s+(?:(?:the|this|a|an)\s+)?(?:code|solution|function|class|program|implementation)\b|\b(?:write|provide|give|show)\s+(?:an?\s+)?(?:sql\s+)?query\b/i.test(input)) return true;
+  if (activeSkill !== 'dsa') return false;
+
+  if (/\b(?:input|output|constraints)\s*:/i.test(input)) return true;
+  return /\bgiven\b.{0,120}\b(?:array|string|linked list|tree|graph|matrix|number|integer|sequence)\b.{0,160}\b(?:return|find|compute|determine|count|check)\b/i.test(input)
+    || /\b(?:solve|implement)\b.{0,120}\b(?:array|string|linked list|tree|graph|matrix|algorithm|data structure|cache|heap|stack|queue|trie)\b/i.test(input);
+}
+
+function resolveCodeLanguage(text, preferredLanguage, activeSkill) {
+  if (!isCodeRequest(text, activeSkill)) return null;
+  const input = String(text || '');
+  const language = '(C\\+\\+|C#|CSharp|Python|JavaScript|TypeScript|PowerShell|Java|Kotlin|Swift|Rust|Ruby|Bash|Shell|SQL|YAML|Go|C)';
+  const languageEnd = '(?=\\s|$|[.,;:!?])';
+  const explicit = input.match(new RegExp(`\\b(?:use|using|implement(?: it)? in|implemented in|written in|language\\s+is|language:)\\s+${language}${languageEnd}`, 'i'))
+    || input.match(new RegExp(`\\b(?:write|provide|give|show)\\s+(?:(?:the|a)\\s+)?(?:code|solution|implementation)\\s+in\\s+${language}${languageEnd}`, 'i'))
+    || input.match(new RegExp(`\\bimplement\\s+(?:(?:the|this|a|an)\\s+)?(?:code|solution|function|class|program|implementation)\\s+in\\s+${language}${languageEnd}`, 'i'))
+    || input.match(new RegExp(`\\b${language}\\s+(?:solution|implementation|code|query|script|command)\\b|\\b${language}\\s+(?:please|only)\\b`, 'i'));
+  if (explicit) return normalizeCodeLanguage(explicit[1]);
+
+  const taggedStarter = input.match(/```\s*(cpp|c\+\+|c|python|py|java|javascript|js|typescript|ts|sql|bash|sh|shell|yaml|yml|go|rust|ruby|csharp|c#|php|swift|kotlin|powershell)(?=\s|$)/i);
+  if (taggedStarter) return normalizeCodeLanguage(taggedStarter[1]);
+  if (/#include\s*<iostream>|#include\s*<bits\/stdc\+\+\.h>|\bstd::|\b(?:cout|cin)\s*(?:<<|>>)|\busing\s+namespace\s+std/i.test(input)) return 'cpp';
+  if (/#include\s*<stdio\.h>|\b(?:printf|scanf)\s*\(/i.test(input)) return 'c';
+  if (/\bpublic\s+(?:final\s+)?class\s+\w+|\bSystem\.out\.|\bimport\s+java\./i.test(input)) return 'java';
+  if (/^\s*(?:async\s+)?def\s+\w+\s*\(|^\s*print\s*\(/im.test(input)) return 'python';
+  if (/\bfunction\s+\w+\s*\(|\bconsole\.log\s*\(/i.test(input)) return 'javascript';
+  return normalizeCodeLanguage(preferredLanguage) || null;
+}
+
+function hasCodeLanguageMismatch(response, programmingLanguage) {
+  const expected = normalizeCodeLanguage(programmingLanguage);
+  if (!expected || !response) return false;
+  const tags = [...String(response).matchAll(/```\s*([a-zA-Z+#.-]+)/g)].map(match => normalizeCodeLanguage(match[1]));
+  return tags.some(tag => tag && tag !== expected);
+}
+
+function languageDisplayName(programmingLanguage) {
+  return ({ cpp: 'C++', c: 'C', python: 'Python', java: 'Java', javascript: 'JavaScript', typescript: 'TypeScript', sql: 'SQL', bash: 'Bash', yaml: 'YAML', go: 'Go', rust: 'Rust', ruby: 'Ruby', csharp: 'C#', php: 'PHP', swift: 'Swift', kotlin: 'Kotlin', powershell: 'PowerShell' })[normalizeCodeLanguage(programmingLanguage)] || String(programmingLanguage || 'selected');
+}
+
 class ProviderManager {
   constructor({ geminiService, credentialStore, openaiProvider = new OpenAIProvider(), getCandidateContext = () => ({}) } = {}) {
     this.gemini = geminiService;
@@ -154,27 +209,63 @@ class ProviderManager {
   }
 
   async processTextWithSkillStream(text, activeSkill, sessionHistory = [], programmingLanguage = null, onDelta = null, timing = {}) {
-    const request = this._buildTextRequest(text, activeSkill, sessionHistory, programmingLanguage);
+    const responseLanguage = resolveCodeLanguage(text, programmingLanguage, activeSkill);
+    const request = this._buildTextRequest(text, activeSkill, sessionHistory, responseLanguage);
     const context = this.getCandidateContext();
-    const prompt = [request.prompt, require('./prompt-builder').buildInterviewInstructions({ ...context, existingInstructions: request.prompt })]
+    const prompt = [request.prompt, require('./prompt-builder').buildInterviewInstructions({ ...context, activeSkill, hasSpeechTranscript: timing.hasSpeechTranscript, existingInstructions: request.prompt })]
       .filter(Boolean).join('\n\n');
-    return this._run({ ...request, prompt, text }, {
+    const run = requestToRun => this._run(requestToRun, {
       requestId: timing.requestId,
       activeSkill,
-      programmingLanguage,
+      programmingLanguage: responseLanguage,
       onDelta,
       onRequestStart: timing.onRequestStart,
       onFirstToken: timing.onFirstToken,
-      onFirstToken: timing.onFirstToken,
       onReset: timing.onReset,
-      geminiOperation: onProviderDelta => this.gemini.processTextWithSkillStream(text, activeSkill, sessionHistory, programmingLanguage, onProviderDelta, prompt)
+      geminiOperation: onProviderDelta => this.gemini.processTextWithSkillStream(requestToRun.text, activeSkill, sessionHistory, responseLanguage, onProviderDelta, requestToRun.prompt)
     });
+    const result = await run({ ...request, prompt, text });
+
+    if (!hasCodeLanguageMismatch(result.response, responseLanguage)) {
+      return { ...result, metadata: { ...result.metadata, programmingLanguage: responseLanguage || null } };
+    }
+
+    const languageName = languageDisplayName(responseLanguage);
+    console.warn('Model returned code in a different language; requesting a correction', {
+      skill: activeSkill,
+      selectedLanguage: languageName,
+      requestId: timing.requestId
+    });
+    timing.onReset?.();
+
+    const correctionText = `Original user request:\n${text}\n\nDraft answer containing code in the wrong language:\n${result.response}\n\nRewrite the answer to the original request. Keep all code valid in ${languageName}, replace the implementation rather than merely changing its code-fence label, and preserve useful explanation. Return only the corrected answer.`;
+    const corrected = await run({
+      ...request,
+      prompt: `${prompt}\n\nSELECTED IMPLEMENTATION LANGUAGE: ${languageName}. The code must actually use this language; matching only the code-fence label is insufficient.`,
+      history: request.history,
+      text: correctionText
+    });
+
+    if (hasCodeLanguageMismatch(corrected.response, responseLanguage)) {
+      console.error('Corrected response still uses the wrong programming language', {
+        skill: activeSkill,
+        selectedLanguage: languageName,
+        requestId: timing.requestId
+      });
+      return {
+        ...corrected,
+        response: `I couldn't produce code in the selected ${languageName} language. Please retry the request.`,
+        metadata: { ...corrected.metadata, languageValidationFailed: true, languageCorrectionAttempted: true }
+      };
+    }
+
+    return { ...corrected, metadata: { ...corrected.metadata, programmingLanguage: responseLanguage, languageCorrectionAttempted: true } };
   }
 
   async processImageWithSkillStream(imageBuffer, mimeType, activeSkill, sessionHistory = [], programmingLanguage = null, onDelta = null, timing = {}) {
     const context = this.getCandidateContext();
     const skillPrompt = require('../../prompt-loader').promptLoader.getSkillPrompt(activeSkill, programmingLanguage) || '';
-    const instructions = [skillPrompt, require('./prompt-builder').buildInterviewInstructions({ ...context, existingInstructions: skillPrompt })]
+    const instructions = [skillPrompt, require('./prompt-builder').buildInterviewInstructions({ ...context, activeSkill, existingInstructions: skillPrompt })]
       .filter(Boolean).join('\n\n');
     const dataUrl = `data:${mimeType || 'image/png'};base64,${Buffer.from(imageBuffer).toString('base64')}`;
     const history = (sessionHistory || []).filter(turn => turn?.content).map(turn => ({ role: turn.role, content: turn.content }));

@@ -1,5 +1,7 @@
 'use strict';
 
+const { normalizeCodingLanguage, normalizeActiveSkill } = require('./selection-validator');
+
 /**
  * RemoteControlService
  *
@@ -486,7 +488,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
       <input type="password" id="s-gemini-key" placeholder="AIza…" />
     </div>
     <div class="setting-group">
-      <label>Coding Language</label>
+      <label>Preferred Code Language</label>
       <select id="s-language">
         <option value="cpp">C++</option>
         <option value="python">Python</option>
@@ -923,6 +925,7 @@ class RemoteControlService extends EventEmitter {
     this.app            = opts.appController;
     this.captureService = opts.captureService;
     this.llmService     = opts.llmService;
+    this.providerManager = opts.providerManager;
     this.speechService  = opts.speechService;
     this.sessionManager = opts.sessionManager;
     this.logger         = opts.logger || console;
@@ -1063,16 +1066,22 @@ class RemoteControlService extends EventEmitter {
 
       case 'update-skill':
         if (msg.skill) {
-          this.app.activeSkill = msg.skill;
-          this.sessionManager.setActiveSkill(msg.skill);
-          this.broadcast({ type: 'skill-changed', skill: msg.skill });
+          const skill = normalizeActiveSkill(msg.skill);
+          if (skill) {
+            this.app.saveSettings({ activeSkill: skill });
+            this.sessionManager.setActiveSkill(skill);
+            this.broadcast({ type: 'skill-changed', skill });
+          }
         }
         break;
 
       case 'update-language':
         if (msg.language) {
-          this.app.codingLanguage = msg.language;
-          this.broadcast({ type: 'language-changed', language: msg.language });
+          const language = normalizeCodingLanguage(msg.language);
+          if (language) {
+            this.app.saveSettings({ codingLanguage: language });
+            this.broadcast({ type: 'language-changed', language });
+          }
         }
         break;
 
@@ -1097,9 +1106,7 @@ class RemoteControlService extends EventEmitter {
   async _handleSendMessage(text) {
     if (!text || typeof text !== 'string' || !text.trim()) return;
     const clean = text.trim().substring(0, 10000);
-    this.sessionManager.addUserInput(clean, 'chat');
-
-    const sessionHistory = this.sessionManager.getOptimizedHistory();
+    const sessionHistory = this.sessionManager.getConversationHistory(15);
     await this.app.processWithLLM(clean, sessionHistory);
   }
 
@@ -1122,22 +1129,27 @@ class RemoteControlService extends EventEmitter {
 
       // Then analyze with LLM
       const sessionHistory = this.sessionManager.getOptimizedHistory();
-      const needsLang = ['dsa'].includes(this.app.activeSkill);
+      const needsLang = ['dsa', 'interview'].includes(this.app.activeSkill);
 
       const seq = (this.app._responseSeq = (this.app._responseSeq || 0) + 1);
       const messageId = `rc-img-${Date.now()}-${seq}`;
 
       this.broadcast({ type: 'llm-response-start', messageId, skill: this.app.activeSkill });
 
-      const llmResult = await this.llmService.processImageWithSkillStream(
+      const llmResult = await (this.providerManager || this.llmService).processImageWithSkillStream(
         capture.imageBuffer,
         capture.mimeType || 'image/png',
         this.app.activeSkill,
         sessionHistory.recent,
         needsLang ? this.app.codingLanguage : null,
         (delta) => {
-          this.broadcast({ type: 'llm-response-chunk', messageId, delta });
-        }
+          if (delta && typeof delta === 'object' && delta.reset) {
+            this.broadcast({ type: 'llm-response-chunk', messageId, reset: true });
+          } else {
+            this.broadcast({ type: 'llm-response-chunk', messageId, delta });
+          }
+        },
+        { onReset: () => this.broadcast({ type: 'llm-response-chunk', messageId, reset: true }) }
       );
 
       llmResult.metadata = { ...llmResult.metadata, messageId };

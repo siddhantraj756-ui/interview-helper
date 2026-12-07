@@ -9,6 +9,7 @@ const ProviderManager = require('../src/services/provider-manager');
 const CredentialStore = require('../src/services/credential-store');
 const { buildInterviewInstructions } = require('../src/services/prompt-builder');
 const { sumTranscriptionProcessingMs } = require('../src/services/timing');
+const { CODING_LANGUAGES, ACTIVE_SKILLS, SETTING_SELECT_OPTIONS, normalizeCodingLanguage, normalizeActiveSkill, isValidSettingSelection } = require('../src/services/selection-validator');
 
 function sseResponse(events) {
   const body = Readable.from(events.map(event => Buffer.from(`data: ${JSON.stringify(event)}\r\n\r\n`)));
@@ -49,6 +50,151 @@ test('OpenAI requests report authentication and quota errors separately', async 
   });
   assert.equal(classifyError({ status: 429, code: 'insufficient_quota', message: 'quota exceeded' }), 'QUOTA_ERROR');
   assert.equal(classifyError({ status: 429, code: 'rate_limit_exceeded', message: 'slow down' }), 'RATE_LIMIT_ERROR');
+});
+
+test('dropdown selections normalize and reject values outside the UI options', () => {
+  assert.equal(normalizeCodingLanguage('Java'), 'java');
+  assert.equal(normalizeCodingLanguage('ruby'), null);
+  assert.equal(normalizeActiveSkill('Interview'), 'interview');
+  assert.equal(normalizeActiveSkill('sales'), null);
+  assert.equal(isValidSettingSelection('whisperDevice', 'cuda'), true);
+  assert.equal(isValidSettingSelection('whisperDevice', 'gpu'), false);
+});
+
+test('every settings and overlay select matches the validated options', () => {
+  const settingsHtml = fs.readFileSync(path.join(__dirname, '..', 'settings.html'), 'utf8');
+  const overlayHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const remoteSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'services', 'remote.service.js'), 'utf8');
+  const valuesFor = (source, id) => {
+    const block = source.match(new RegExp(`<select[^>]*id=["']${id}["'][^>]*>([\\s\\S]*?)</select>`, 'i'));
+    assert.ok(block, `Missing select element ${id}`);
+    return [...block[1].matchAll(/<option\s+value=["']([^"']+)["']/gi)].map(match => match[1]).sort();
+  };
+  const sorted = values => [...values].sort();
+
+  assert.deepEqual(valuesFor(settingsHtml, 'codingLanguage'), sorted(CODING_LANGUAGES));
+  assert.deepEqual(valuesFor(overlayHtml, 'codingLanguage'), sorted(CODING_LANGUAGES));
+  assert.deepEqual(valuesFor(settingsHtml, 'activeSkill'), sorted(ACTIVE_SKILLS));
+  for (const [name, options] of Object.entries(SETTING_SELECT_OPTIONS)) {
+    assert.deepEqual(valuesFor(settingsHtml, name), sorted(options));
+  }
+  assert.deepEqual(valuesFor(remoteSource, 's-language'), sorted(CODING_LANGUAGES));
+  assert.deepEqual(valuesFor(remoteSource, 's-speech'), sorted(SETTING_SELECT_OPTIONS.speechProvider));
+});
+
+test('provider retries an answer whose code fence ignores the selected language', async () => {
+  const requests = [];
+  const chunks = [];
+  let resets = 0;
+  const provider = {
+    model: 'test-model',
+    async generate(options) {
+      requests.push(JSON.parse(JSON.stringify({ prompt: options.prompt, text: options.text })));
+      const response = requests.length === 1
+        ? '```cpp\n#include <iostream>\n```'
+        : '```java\nclass Solution {}\n```';
+      options.onDelta?.(response);
+      return { response, metadata: { model: 'test-model' } };
+    }
+  };
+  const manager = new ProviderManager({
+    geminiService: {
+      buildGeminiRequest: (text, skill, history, language) => ({
+        systemInstruction: { parts: [{ text: `Implement in ${language}` }] },
+        contents: [{ role: 'user', parts: [{ text }] }]
+      })
+    },
+    credentialStore: mapStore({ openai: 'test-key' }),
+    openaiProvider: provider
+  });
+
+  const result = await manager.processTextWithSkillStream(
+    'Given an integer array, return the two indices. Input: [2, 7], target 9. Output: [0, 1].', 'dsa', [], 'java', value => chunks.push(value),
+    { onReset: () => { resets++; } }
+  );
+
+  assert.match(result.response, /```java/);
+  assert.match(requests[0].prompt, /Implement in java/);
+  assert.match(requests[1].text, /Draft answer containing code in the wrong language/);
+  assert.equal(resets, 1);
+  assert.equal(result.metadata.languageCorrectionAttempted, true);
+});
+
+test('preferred language does not rewrite code examples for non-coding interview questions', async () => {
+  let languageSentToModel = 'unset';
+  let requestCount = 0;
+  const manager = new ProviderManager({
+    geminiService: {
+      buildGeminiRequest: (_text, _skill, _history, language) => {
+        languageSentToModel = language;
+        return { systemInstruction: { parts: [{ text: 'Interview prompt' }] }, contents: [{ role: 'user', parts: [{ text: _text }] }] };
+      }
+    },
+    credentialStore: mapStore({ openai: 'test-key' }),
+    openaiProvider: {
+      model: 'test-model',
+      async generate() {
+        requestCount++;
+        return { response: 'For a Java service, an example health check could be:\n```java\nif (!healthy) rollback();\n```', metadata: { model: 'test-model' } };
+      }
+    }
+  });
+
+  const result = await manager.processTextWithSkillStream('How would you deploy a Java service with CI/CD?', 'interview', [], 'cpp');
+  assert.equal(languageSentToModel, null);
+  assert.equal(requestCount, 1);
+  assert.match(result.response, /```java/);
+  assert.equal(result.metadata.programmingLanguage, null);
+});
+
+test('an explicit SQL query stays SQL when Java is the preferred code language', async () => {
+  let languageSentToModel = 'unset';
+  const manager = new ProviderManager({
+    geminiService: {
+      buildGeminiRequest: (_text, _skill, _history, language) => {
+        languageSentToModel = language;
+        return { systemInstruction: { parts: [{ text: `Prompt language: ${language}` }] }, contents: [{ role: 'user', parts: [{ text: _text }] }] };
+      }
+    },
+    credentialStore: mapStore({ openai: 'test-key' }),
+    openaiProvider: {
+      model: 'test-model',
+      async generate() {
+        return { response: '```sql\nSELECT id FROM users;\n```', metadata: { model: 'test-model' } };
+      }
+    }
+  });
+
+  const result = await manager.processTextWithSkillStream('Write an SQL query to list user IDs.', 'interview', [], 'java');
+  assert.equal(languageSentToModel, 'sql');
+  assert.match(result.response, /```sql/);
+});
+
+test('an explicit question language overrides the preferred code language', async () => {
+  let requestCount = 0;
+  let systemPrompt = '';
+  const manager = new ProviderManager({
+    geminiService: {
+      buildGeminiRequest: (_text, _skill, _history, language) => ({
+        systemInstruction: { parts: [{ text: `Default language: ${language}` }] },
+        contents: [{ role: 'user', parts: [{ text: _text }] }]
+      })
+    },
+    credentialStore: mapStore({ openai: 'test-key' }),
+    openaiProvider: {
+      model: 'test-model',
+      async generate(options) {
+        requestCount++;
+        systemPrompt = options.prompt;
+        return { response: '```cpp\nint main() {}\n```', metadata: { model: 'test-model' } };
+      }
+    }
+  });
+
+  const result = await manager.processTextWithSkillStream('Write the solution in C++.', 'dsa', [], 'java');
+  assert.equal(requestCount, 1);
+  assert.match(systemPrompt, /Default language: cpp/);
+  assert.match(result.response, /```cpp/);
 });
 
 test('an explicit OpenAI rate limit gets one bounded retry before success', async () => {
@@ -175,10 +321,17 @@ test('secure credential storage refuses weak Linux backend', () => {
 });
 
 test('interview instructions use candidate and role context without inventing facts', () => {
-  const prompt = buildInterviewInstructions({ candidateContext: 'Built a Go service.', jobDescription: 'Requires PostgreSQL.' });
+  const prompt = buildInterviewInstructions({ activeSkill: 'interview', candidateContext: 'Built a Go service.', jobDescription: 'Requires PostgreSQL.' });
   assert.match(prompt, /Built a Go service/);
   assert.match(prompt, /Requires PostgreSQL/);
-  assert.match(prompt, /Never claim experiences/);
+  assert.match(prompt, /Never invent candidate experience/);
+  assert.match(prompt, /question type and technical domain/);
+  assert.match(prompt, /only a fallback/);
+});
+
+test('candidate interview context is not injected into DSA instructions', () => {
+  const prompt = buildInterviewInstructions({ activeSkill: 'dsa', candidateContext: 'Built a Go service.', jobDescription: 'Requires PostgreSQL.', existingInstructions: 'DSA instructions' });
+  assert.equal(prompt, '');
 });
 
 test('skill prompts cover coding, technical, behavioral, and system design answers', () => {
@@ -188,7 +341,7 @@ test('skill prompts cover coding, technical, behavioral, and system design answe
   assert.match(dsa, /complexity/i);
   assert.match(programming, /security|scaling/i);
   assert.match(interview, /STAR/);
-  assert.match(interview, /without pretending it happened/i);
+  assert.match(interview, /Never invent or embellish them/i);
 });
 
 test('transcription timing sums only measured speech-processing segments', () => {

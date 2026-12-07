@@ -546,41 +546,23 @@ class LLMService {
   }
 
   /**
-   * Normalize all triple-backtick code fences to the selected programming language tag.
-   * Does not alter the inner code; only ensures fence language tags are correct.
+   * Kept as a compatibility hook. Re-labeling a fence cannot convert code and
+   * would conceal a mismatch, so provider-manager handles validation instead.
    */
   enforceProgrammingLanguage(text, programmingLanguage) {
-    try {
-      if (!text || !programmingLanguage) return text;
-      const norm = String(programmingLanguage).toLowerCase();
-      const fenceTagMap = { cpp: 'cpp', c: 'c', python: 'python', java: 'java', javascript: 'javascript', js: 'javascript' };
-      const fenceTag = fenceTagMap[norm] || norm || 'text';
-
-      // Replace all triple-backtick fences' language token with the selected tag
-      const replacedBackticks = text.replace(/```([^\n]*)\n/g, (match, info) => {
-        const current = (info || '').trim();
-        // If already the desired fenceTag as the first token, keep as is
-        if (current.split(/\s+/)[0].toLowerCase() === fenceTag) return match;
-        return '```' + fenceTag + '\n';
-      });
-
-      // Optionally normalize tildes fences to backticks with correct tag
-      const normalizedTildes = replacedBackticks.replace(/~~~([^\n]*)\n/g, () => '```' + fenceTag + '\n');
-
-      return normalizedTildes;
-    } catch (_) {
-      return text;
-    }
+    // A code-fence label does not change the code itself. Keep the model's
+    // response intact so provider-manager can detect and repair a mismatch
+    // instead of disguising C++ source as Java (or vice versa).
+    return text;
   }
 
   buildGeminiRequest(text, activeSkill, sessionMemory, programmingLanguage) {
-    // Check if we have the new conversation history format
+    // Prefer the caller's history snapshot. The caller captures it before adding
+    // the current user message, so the current input is not duplicated in history.
     const sessionManager = require('../managers/session.manager');
-    
-    if (sessionManager && typeof sessionManager.getConversationHistory === 'function') {
-      const conversationHistory = sessionManager.getConversationHistory(15);
+    if (Array.isArray(sessionMemory)) {
       const skillContext = sessionManager.getSkillContext(activeSkill, programmingLanguage);
-      return this.buildGeminiRequestWithHistory(text, activeSkill, conversationHistory, skillContext, programmingLanguage);
+      return this.buildGeminiRequestWithHistory(text, activeSkill, sessionMemory, skillContext, programmingLanguage);
     }
 
     // Fallback to old method for compatibility - now with programming language support
@@ -812,10 +794,16 @@ Always respond to the point, do not repeat the question or unnecessary informati
       const fenceTagMap = { cpp: 'cpp', c: 'c', python: 'python', java: 'java', javascript: 'javascript', js: 'javascript', typescript: 'typescript', ts: 'typescript' };
       const languageTitle = languageMap[lang] || (lang.charAt(0).toUpperCase() + lang.slice(1));
       const fenceTag = fenceTagMap[lang] || lang || 'text';
-      prompt += `\n\nCODING CONTEXT: Respond ONLY in ${languageTitle}. All code blocks must use triple backticks with language tag \`\`\`${fenceTag}\`\`\`. Do not include other languages unless explicitly asked.`;
+      prompt += `\n\nCODING CONTEXT: If code is requested and neither the question nor starter code specifies a language, use ${languageTitle}. Follow explicit language requirements and starter code first. Tag ${languageTitle} code blocks with \`\`\`${fenceTag}\`\`\`. Keep explanations in natural language.`;
     }
 
     prompt += `
+
+## Interpret speech transcription carefully:
+- The user's message may come from speech-to-text and can contain misheard words, phonetic spellings, or substitutions that sound similar to the intended term.
+- Interpret the whole sentence, the active topic, and recent conversation together. When those clues strongly point to a familiar term, silently use that intended term and answer the likely question instead of defining the mistaken words literally.
+- For example, in an object-oriented programming question, "polymer film" may be a mishearing of "polymorphism"; in a programming question, "data affection" may be a mishearing of "data abstraction". Use these only when the surrounding context supports them.
+- Preserve unusual but plausible wording when context does not support a correction. Do not invent missing requirements or force a correction just because a phrase is unfamiliar.
 
 ## Response Rules:
 
@@ -824,10 +812,9 @@ Always respond to the point, do not repeat the question or unnecessary informati
 - Or similar brief acknowledgments like: "I'm here, what's your ${activeSkill} question?"
 
 ### If the transcription IS relevant to ${activeSkill} or is a follow-up question:
-- Provide a comprehensive, detailed response
-- Use bullet points, examples, and explanations
-- Focus on actionable insights and complete answers
-- Do not truncate or shorten your response
+- Answer the question directly and accurately, with detail proportional to what was asked.
+- Use examples or structured points when they make the answer clearer.
+- Expand when the user asks for detail or the topic needs it; keep simple questions concise.
 
 ### Examples of casual/irrelevant messages:
 - "Hello", "Hi there", "How are you?"
@@ -847,7 +834,7 @@ Always respond to the point, do not repeat the question or unnecessary informati
 - Be encouraging and helpful
 - Stay focused on ${activeSkill}
 
-If the user's input is a coding or DSA problem statement and contains no code, produce a complete, runnable solution in the selected programming language without asking for more details. Always include the final implementation in a properly tagged code block.
+If the user's input is a coding or DSA problem statement and contains no code, produce a complete, runnable solution without asking for more details. Follow any language specified in the question; otherwise use the selected programming language. Always include the final implementation in a properly tagged code block.
 
 Remember: Be intelligent about filtering - only provide detailed responses when the user actually needs help with ${activeSkill}.`;
 

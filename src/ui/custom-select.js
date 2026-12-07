@@ -18,7 +18,7 @@
             return { labelledBy: label.id };
         }
 
-        return { ariaLabel: select.id === 'codingLanguage' ? 'Programming language' : 'Choose an option' };
+        return { ariaLabel: select.id === 'codingLanguage' ? 'Preferred code language' : 'Choose an option' };
     }
 
     function copySelectAppearance(select, trigger) {

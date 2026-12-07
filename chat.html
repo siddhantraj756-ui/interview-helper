@@ -1496,7 +1496,9 @@
             speechBoundary.throughId || 0,
             speechBoundary.transcriptionProcessingMs,
             submissionRequestId,
-            captureSessionId
+            captureSessionId,
+            typedText,
+            transcriptText
           );
           if ((!result || result.success !== false) && activeRequestId === captureRequestId) {
             activeRequestId = null;
