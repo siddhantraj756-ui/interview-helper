@@ -142,10 +142,7 @@
         "libxtst6",
         "xauth",
         "libasound2t64",
-        "libgbm1",
-        "python3 (>= 3.10)",
-        "python3-venv",
-        "python3-pip"
+        "libgbm1"
       ],
       "recommends": [
         "ffmpeg"

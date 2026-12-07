@@ -2,8 +2,8 @@
  * Whisper detection and install helpers.
  *
  * Used by the onboarding wizard to:
- *   - Probe whether the Whisper CLI is on PATH (or in a project-local venv)
- *   - Run a real install into a project-local venv (no sudo, no PEP 668)
+ *   - Probe whether the Whisper CLI is on PATH or in the app's user data
+ *   - Download Python when needed and install Whisper into an app-local venv
  *   - Stream live progress so the wizard can paint install output
  *
  * Why a venv on every platform:
@@ -17,12 +17,13 @@
  * install output instead of a frozen spinner.
  */
 
-const { execFile, spawn } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const https = require('https');
 
 const PROBE_TIMEOUT_MS = 30000; // first `import whisper` (torch) is slow on a cold cache
-const INSTALL_TIMEOUT_MS = 300000; // pip downloads can be slow on cold cache
+const INSTALL_TIMEOUT_MS = 1800000; // CPU PyTorch wheels can take a while on slower connections
 
 /**
  * Run a command, streaming stdout/stderr lines to `onProgress` as they
@@ -153,6 +154,13 @@ class WhisperInstaller {
     return path.join(this.dataDir, '.whisper-models');
   }
 
+  get bundledPythonPath() {
+    const runtimeRoot = path.join(this.dataDir, '.python-runtime', 'python');
+    return this.platform === 'win32'
+      ? path.join(runtimeRoot, 'python.exe')
+      : path.join(runtimeRoot, 'install', 'bin', 'python3');
+  }
+
   /**
    * Inside the venv:
    *   - macOS/Linux: bin/whisper, bin/python, bin/pip
@@ -237,31 +245,32 @@ class WhisperInstaller {
       if (typeof onProgress === 'function') onProgress(line);
     };
 
-    log('→ Detecting Python on the system…');
-    const python = this._detectPython();
+    log('→ Checking for a Python runtime…');
+    let python = fs.existsSync(this.bundledPythonPath)
+      ? this.bundledPythonPath
+      : this._detectPython();
     if (!python) {
-      const msg = this.platform === 'win32'
-        ? 'Python 3.10+ not found. Install from python.org and make sure "Add Python to PATH" is checked.'
-        : 'python3 not found. Install with your package manager (e.g. `sudo apt install python3 python3-venv`).';
-      log(`! ${msg}`);
-      return { ok: false, command: null, message: msg, logs: msg };
+      python = await this._downloadPythonRuntime(log);
+      if (!python) return { ok: false, command: null, message: this.lastRuntimeError, logs: this.lastRuntimeError };
     }
     log(`✓ Found Python: ${python}`);
 
     // openai-whisper requires Python 3.9+ (3.10+ recommended for best
     // performance). Catch version mismatch BEFORE attempting pip
     // install — the pip error is cryptic and confusing.
-    const version = await this._getPythonVersion(python);
-    if (!version) {
-      log('! Could not determine Python version');
-      return { ok: false, command: null, message: 'Could not determine Python version', logs: '' };
+    let version = await this._getPythonVersion(python);
+    if (!version || !this._isPythonVersionOk(version)) {
+      log(`! Python ${version || 'version unknown'} is not suitable; downloading the app-managed Python 3.11 runtime…`);
+      python = await this._downloadPythonRuntime(log);
+      if (!python) return { ok: false, command: null, message: this.lastRuntimeError, logs: this.lastRuntimeError };
+      version = await this._getPythonVersion(python);
+      if (!version || !this._isPythonVersionOk(version)) {
+        const msg = 'The downloaded Python runtime could not be started. Check the install log and retry.';
+        log(`! ${msg}`);
+        return { ok: false, command: null, message: msg, logs: msg };
+      }
     }
     log(`→ Python version: ${version}`);
-    if (!this._isPythonVersionOk(version)) {
-      const msg = `Python ${version} is too old. openai-whisper requires Python 3.9 or newer. Please upgrade Python and retry.`;
-      log(`! ${msg}`);
-      return { ok: false, command: null, message: msg, logs: msg };
-    }
     log('✓ Python version OK');
 
     const vp = this.venvPaths;
@@ -269,17 +278,19 @@ class WhisperInstaller {
 
     // Step 2: create venv if needed
     if (!venvExists) {
-      // Preflight: on Debian/Ubuntu (and minimal systems / AppImage hosts)
-      // python3 exists but the stdlib `venv`/`ensurepip` modules ship
-      // separately as python3-venv. Detect this explicitly so the user gets an
-      // actionable apt hint instead of a cryptic "ensurepip is not available".
-      const preflight = await this.runExec(python, ['-c', 'import ensurepip, venv'], {
+      // Check for venv/ensurepip before creating the environment. If the
+      // system interpreter omits them, retry with our managed runtime.
+      let preflight = await this.runExec(python, ['-c', 'import ensurepip, venv'], {
         timeout: 15000,
       });
+      if (!preflight.ok && python !== this.bundledPythonPath) {
+        log('→ Python is missing venv support; downloading the app-managed runtime…');
+        python = await this._downloadPythonRuntime(log);
+        if (!python) return { ok: false, command: null, message: this.lastRuntimeError, logs: this.lastRuntimeError };
+        preflight = await this.runExec(python, ['-c', 'import ensurepip, venv'], { timeout: 15000 });
+      }
       if (!preflight.ok) {
-        const msg = this.platform === 'linux'
-          ? 'Python is missing the venv module. Install it with `sudo apt install python3-venv` (or your distro\'s equivalent) and retry.'
-          : 'Python is missing the venv/ensurepip module. Reinstall Python (python.org) with the standard library included and retry.';
+        const msg = `The app-managed Python runtime is missing venv support: ${preflight.stderr || preflight.error || 'unknown error'}`;
         log(`! ${msg}`);
         return { ok: false, command: null, message: msg, logs: preflight.stderr || msg };
       }
@@ -308,7 +319,18 @@ class WhisperInstaller {
     }
 
     // Step 3: pip install into the venv
-    log(`→ Installing openai-whisper into venv (this can take a few minutes)…`);
+    log('→ Installing CPU-only PyTorch (this download is large and may take several minutes)…');
+    const torchResult = await this.runExec(vp.python, ['-m', 'pip', 'install', '--upgrade', 'torch', '--index-url', 'https://download.pytorch.org/whl/cpu'], {
+      timeout: INSTALL_TIMEOUT_MS,
+      onProgress: log,
+    });
+    if (!torchResult.ok) {
+      const msg = `PyTorch installation failed: ${torchResult.stderr || torchResult.error}. Check your internet connection and retry.`;
+      log(`! ${msg}`);
+      return { ok: false, command: null, message: msg, logs: torchResult.stdout + '\n' + torchResult.stderr };
+    }
+    log('✓ CPU-only PyTorch installed');
+
     const pipResult = await this.runExec(vp.python, ['-m', 'pip', 'install', '--upgrade', 'openai-whisper'], {
       timeout: INSTALL_TIMEOUT_MS,
       onProgress: log,
@@ -364,6 +386,92 @@ class WhisperInstaller {
     };
   }
 
+  async _downloadPythonRuntime(log) {
+    const target = this._pythonBuildTarget();
+    if (!target) {
+      this.lastRuntimeError = `Automatic Whisper setup does not support ${this.platform}/${process.arch}. Use a 64-bit Windows, macOS, or Linux installation of OpenCluely.`;
+      log(`! ${this.lastRuntimeError}`);
+      return null;
+    }
+    const archiveName = new RegExp(`^cpython-3\\.11\\.\\d+\\+\\d+-${target}-install_only\\.tar\\.gz$`);
+    log('→ Downloading the app-managed Python 3.11 runtime…');
+    try {
+      const release = await this._requestJson('https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest');
+      const asset = (release.assets || []).find((item) => archiveName.test(item.name));
+      if (!asset) throw new Error(`No Python 3.11 runtime asset found for ${target}`);
+      const runtimeDir = path.join(this.dataDir, '.python-runtime');
+      fs.mkdirSync(runtimeDir, { recursive: true });
+      const archivePath = path.join(runtimeDir, asset.name);
+      let lastPercent = -1;
+      await this._downloadFile(asset.browser_download_url, archivePath, (received, total) => {
+        if (total) {
+          const percent = Math.floor(received / total * 100);
+          if (percent !== lastPercent) {
+            lastPercent = percent;
+            log(`→ Python runtime download: ${percent}%`);
+          }
+        }
+      });
+      log('→ Extracting Python runtime…');
+      const extracted = await this.runExec('tar', ['-xzf', archivePath, '-C', runtimeDir], { timeout: 120000, onProgress: log });
+      try { fs.unlinkSync(archivePath); } catch (_) { /* best effort */ }
+      if (!extracted.ok || !fs.existsSync(this.bundledPythonPath)) {
+        throw new Error(extracted.stderr || 'Python archive did not contain an executable runtime');
+      }
+      log('✓ App-managed Python runtime ready');
+      return this.bundledPythonPath;
+    } catch (error) {
+      this.lastRuntimeError = `Could not download or unpack Python automatically: ${error.message}. Check your internet connection and available disk space, then retry.`;
+      log(`! ${this.lastRuntimeError}`);
+      return null;
+    }
+  }
+
+  _pythonBuildTarget() {
+    const arch = process.arch === 'arm64' ? 'aarch64' : process.arch === 'x64' ? 'x86_64' : null;
+    if (!arch) return null;
+    if (this.platform === 'win32') return arch === 'x86_64' ? `${arch}-pc-windows-msvc` : null;
+    if (this.platform === 'darwin') return `${arch}-apple-darwin`;
+    if (this.platform === 'linux') return `${arch}-unknown-linux-gnu`;
+    return null;
+  }
+
+  _requestJson(url) {
+    return new Promise((resolve, reject) => {
+      https.get(url, { headers: { 'User-Agent': 'OpenCluely', Accept: 'application/vnd.github+json' } }, (response) => {
+        if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
+          response.resume();
+          this._requestJson(response.headers.location).then(resolve, reject);
+          return;
+        }
+        if (response.statusCode !== 200) { response.resume(); reject(new Error(`GitHub returned HTTP ${response.statusCode}`)); return; }
+        let body = '';
+        response.setEncoding('utf8');
+        response.on('data', (chunk) => { body += chunk; });
+        response.on('end', () => { try { resolve(JSON.parse(body)); } catch (error) { reject(error); } });
+      }).on('error', reject);
+    });
+  }
+
+  _downloadFile(url, destination, onProgress) {
+    return new Promise((resolve, reject) => {
+      const output = fs.createWriteStream(destination);
+      const request = (target) => https.get(target, { headers: { 'User-Agent': 'OpenCluely' } }, (response) => {
+        if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
+          response.resume(); request(response.headers.location); return;
+        }
+        if (response.statusCode !== 200) { response.resume(); reject(new Error(`Download returned HTTP ${response.statusCode}`)); return; }
+        const total = Number(response.headers['content-length']) || 0;
+        let received = 0;
+        response.on('data', (chunk) => { received += chunk.length; onProgress(received, total); });
+        response.pipe(output);
+        output.on('finish', () => output.close(resolve));
+      }).on('error', reject);
+      output.on('error', (error) => { output.close(); try { fs.unlinkSync(destination); } catch (_) {} reject(error); });
+      request(url);
+    });
+  }
+
   /**
    * Probe for ffmpeg on PATH. Returns { found, path }.
    */
@@ -390,32 +498,32 @@ class WhisperInstaller {
     switch (this.platform) {
       case 'win32':
         return {
-          title: 'Install via a project-local Python venv',
+          title: 'Automatic Python and Whisper setup',
           steps: [
-            'Python 3.10+ must be on PATH (download from python.org if missing).',
-            "We'll create <code>.venv-whisper\\</code> in the app directory — no admin needed.",
-            'openai-whisper installs into the venv via pip (live progress shown below).',
-            'First transcription downloads the <code>tiny</code> model (~75 MB).',
+            'OpenCluely downloads Python if it is not already available.',
+            'CPU-only PyTorch and Whisper are installed in app data.',
+            'No administrator rights or system Python setup are required.',
+            'The tiny speech model downloads when you first start voice input.',
           ],
         };
       case 'darwin':
         return {
-          title: 'Install via a project-local Python venv',
+          title: 'Automatic Python and Whisper setup',
           steps: [
-            'Uses your existing Python 3 (install via Homebrew if missing).',
-            "We'll create <code>.venv-whisper/</code> in the app directory.",
-            'openai-whisper installs into the venv — no <code>sudo</code> required.',
-            'First transcription downloads the <code>tiny</code> model (~75 MB).',
+            'OpenCluely downloads Python if it is not already available.',
+            'CPU-only PyTorch and Whisper are installed in app data.',
+            'No administrator rights or system Python setup are required.',
+            'The tiny speech model downloads when you first start voice input.',
           ],
         };
       default:
         return {
-          title: 'Install via a project-local Python venv',
+          title: 'Automatic Python and Whisper setup',
           steps: [
-            'Uses your system Python 3.',
-            "We'll create <code>.venv-whisper/</code> in the app directory.",
-            'This avoids the "externally-managed-environment" pip error on Ubuntu 23.04+, Debian 12+, Fedora 38+.',
-            'First transcription downloads the <code>tiny</code> model (~75 MB).',
+            'OpenCluely downloads Python if it is not already available.',
+            'CPU-only PyTorch and Whisper are installed in app data.',
+            'No system Python, venv package, or administrator rights are required.',
+            'The tiny speech model downloads when you first start voice input.',
           ],
         };
     }

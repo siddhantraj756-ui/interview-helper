@@ -72,6 +72,28 @@
             flex-shrink: 0;
             position: relative;
             z-index: 1;
+            -webkit-app-region: drag;
+        }
+        .header button {
+            -webkit-app-region: no-drag;
+        }
+        .window-close {
+            width: 30px;
+            height: 30px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--text-dim);
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: color 0.15s ease, background 0.15s ease;
+        }
+        .window-close:hover {
+            color: var(--text);
+            background: var(--bg-card);
+            border-color: var(--border);
         }
         .brand {
             display: flex;
@@ -704,7 +726,12 @@
                 <div class="brand-dot"></div>
                 OpenCluely
             </div>
-            <div class="step-badge" id="stepBadge">Step 1 of 4</div>
+            <div style="display:flex; align-items:center; gap:8px;">
+                <div class="step-badge" id="stepBadge">Step 1 of 4</div>
+                <button class="window-close" id="closeOnboardingBtn" type="button" aria-label="Close onboarding" title="Close">
+                    <i class="fas fa-xmark"></i>
+                </button>
+            </div>
         </div>
 
         <!-- ── Stepper ── -->
@@ -891,7 +918,7 @@
                             <div class="choice-text">
                                 <div class="choice-title">Download Now</div>
                                 <div class="choice-desc">
-                                    Download the <code>turbo</code> model (~150 MB) now so it's ready when you need it. Recommended.
+                                    Download the <code>tiny</code> model (~75 MB) now so it's ready when you need it. Recommended.
                                 </div>
                             </div>
                             <div class="choice-radio"></div>

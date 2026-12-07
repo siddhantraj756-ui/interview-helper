@@ -36,6 +36,13 @@
   const stepBadge = $('#stepBadge');
   const backBtn = $('#backBtn');
   const nextBtn = $('#nextBtn');
+  const closeOnboardingBtn = $('#closeOnboardingBtn');
+
+  closeOnboardingBtn.addEventListener('click', async () => {
+    if (window.electronAPI && window.electronAPI.closeOnboarding) {
+      await window.electronAPI.closeOnboarding();
+    }
+  });
   const skipBtn = $('#skipBtn');
   const nav = $('#wizard .nav'); // the centered nav container
 
@@ -252,10 +259,12 @@
       if (r.found) {
         state.whisperDetected = true;
         state.whisperCmd = r.command;
+        $('#whisperSubtitle').textContent = 'Whisper is already available. Its speech model will download when you first start voice input.';
         detectCmd.textContent = r.command;
         setDetectStatus('success', `Found v${r.version || '?'}`);
         appendLog(`✓ Detected Whisper CLI: ${r.command}`);
       } else {
+        $('#whisperSubtitle').textContent = 'Whisper was not found. OpenCluely is setting it up now.';
         detectCmd.textContent = 'not found';
         setDetectStatus('error', 'Not installed');
         appendLog('✗ No Whisper CLI detected on PATH or in known venvs');
@@ -269,6 +278,7 @@
   async function runWhisperInstall() {
     const btn = document.getElementById('installWhisperBtn');
     installLog.textContent = '';
+    $('#whisperSubtitle').textContent = 'Setting up Python, PyTorch, and Whisper automatically. Downloads may take several minutes.';
     setDetectStatus('testing', 'Installing');
     appendLog('Starting install…');
 
@@ -297,6 +307,7 @@
         state.whisperCmd = r.command;
         detectCmd.textContent = r.command;
         setDetectStatus('success', 'Installed');
+        $('#whisperSubtitle').textContent = 'Whisper is ready. Its speech model will download when you first start voice input, or you can download it now on the next screen.';
         appendLog(`\n✓ ${r.message}`);
         if (btn) {
           // Keep button disabled — install is done. Show a checkmark
@@ -307,19 +318,21 @@
         }
       } else {
         setDetectStatus('error', 'Install failed');
+        $('#whisperSubtitle').textContent = 'Automatic setup could not finish. Review the message below, fix anything requested, then retry.';
         appendLog(`\n✗ ${r.message}`);
         // Restore the button so the user can retry.
         if (btn) {
           btn.disabled = false;
-          btn.innerHTML = btn.dataset.originalHtml || '<i class="fas fa-download"></i> Install Whisper now';
+          btn.innerHTML = '<i class="fas fa-rotate"></i> Retry Whisper setup';
         }
       }
     } catch (e) {
       setDetectStatus('error', 'Install error');
+      $('#whisperSubtitle').textContent = 'Automatic setup could not finish. Review the message below, fix anything requested, then retry.';
       appendLog(`\n! ${e.message || e}`);
       if (btn) {
         btn.disabled = false;
-        btn.innerHTML = btn.dataset.originalHtml || '<i class="fas fa-download"></i> Install Whisper now';
+        btn.innerHTML = '<i class="fas fa-rotate"></i> Retry Whisper setup';
       }
     } finally {
       if (progressHandler && window.electronAPI.removeAllListeners) {
@@ -335,30 +348,30 @@
     whisperInitialized = true;
     const hints = {
       win32: {
-        title: "We'll create a project-local venv and install openai-whisper",
+        title: "We'll download and set up everything Whisper needs",
         steps: [
-          'Python 3.10+ must be on PATH (download from python.org if missing).',
-          'A new <code>.venv-whisper\\</code> folder will be created in the app directory.',
-          'Whisper will be installed into that venv (pip download, no admin rights needed).',
-          'First transcription downloads the <code>small</code> model (~461 MB).',
+          'If Python is missing, OpenCluely downloads a private Python runtime for this app.',
+          'CPU-only PyTorch and Whisper are downloaded into your app data folder.',
+          'No system Python installation or administrator access is required.',
+          'The speech model downloads now or automatically the first time you use voice input.',
         ],
       },
       darwin: {
-        title: "We'll create a project-local venv and install openai-whisper",
+        title: "We'll download and set up everything Whisper needs",
         steps: [
-          'Uses your existing Python 3 (install via Homebrew if missing).',
-          'A new <code>.venv-whisper/</code> folder is created in the app data directory.',
-          'Whisper installs into that venv — no <code>sudo</code> required.',
-          'First transcription downloads the <code>small</code> model (~461 MB).',
+          'If Python is missing, OpenCluely downloads a private Python runtime for this app.',
+          'CPU-only PyTorch and Whisper are downloaded into your app data folder.',
+          'No system Python installation or administrator access is required.',
+          'The speech model downloads now or automatically the first time you use voice input.',
         ],
       },
       other: {
-        title: "We'll create a project-local venv and install openai-whisper",
+        title: "We'll download and set up everything Whisper needs",
         steps: [
-          'Uses your system Python 3 (needs <code>python3-venv</code> on Debian/Ubuntu).',
-          'A new <code>.venv-whisper/</code> folder is created in the app data directory.',
-          'Whisper installs into that venv — avoids the externally-managed-environment error.',
-          'First transcription downloads the <code>small</code> model (~461 MB).',
+          'If Python is missing, OpenCluely downloads a private Python runtime for this app.',
+          'CPU-only PyTorch and Whisper are downloaded into your app data folder.',
+          'No system Python, venv package, or administrator access is required.',
+          'The speech model downloads now or automatically the first time you use voice input.',
         ],
       },
     };
@@ -430,7 +443,7 @@
     }
 
     try {
-      const r = await window.electronAPI.downloadWhisperModel('small');
+      const r = await window.electronAPI.downloadWhisperModel('tiny');
       state.modelDownloading = false;
       if (r.ok) {
         state.modelDownloaded = true;
@@ -670,16 +683,24 @@
     btn.type = 'button';
     btn.className = 'btn primary';
     btn.style.marginTop = '12px';
-    btn.innerHTML = '<i class="fas fa-download"></i> Install Whisper now';
+    btn.innerHTML = '<i class="fas fa-rotate"></i> Retry Whisper setup';
     btn.addEventListener('click', runWhisperInstall);
     document.querySelector('[data-screen="whisper"]').appendChild(btn);
   }
 
-  // Show install button after detection runs and finds nothing
+  // Start setup automatically when the user selects local Whisper. If it
+  // fails, keep a retry button and show the specific error in the log.
   const _origDetect = runWhisperDetect;
   runWhisperDetect = async function () {
     await _origDetect();
-    if (!state.whisperDetected) addManualInstallButton();
+    if (!state.whisperDetected) {
+      addManualInstallButton();
+      const btn = document.getElementById('installWhisperBtn');
+      if (btn && !btn.dataset.autoStarted) {
+        btn.dataset.autoStarted = 'true';
+        runWhisperInstall();
+      }
+    }
   };
 
   // ── Boot ──────────────────────────────────────────────────────────
