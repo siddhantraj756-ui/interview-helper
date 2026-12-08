@@ -44,7 +44,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>OpenCluely · Remote Control</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css" />
 <style>
   :root {
@@ -60,7 +60,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     --red:       #ef4444;
     --yellow:    #eab308;
     --radius:    12px;
-    --font:      'Inter', system-ui, sans-serif;
+    --font:      'Roboto', sans-serif;
     --mono:      'JetBrains Mono', monospace;
   }
 
@@ -76,6 +76,8 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     flex-direction: column;
     overflow: hidden;
   }
+
+  button, input, select, textarea { font: inherit; }
 
   /* ── PIN screen ─────────────────────────────────────────────────────── */
   #pin-screen {
