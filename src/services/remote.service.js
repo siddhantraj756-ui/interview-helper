@@ -486,8 +486,12 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
   <div id="settings-panel">
     <h2>⚙ Settings</h2>
     <div class="setting-group">
-      <label>Gemini API Key</label>
-      <input type="password" id="s-gemini-key" placeholder="AIza…" />
+      <label>Cloud AI</label>
+      <div>Uses server-managed OpenAI and Gemini keys. Sign in and manage your subscription in the desktop Settings window.</div>
+    </div>
+    <div class="setting-group">
+      <label><input type="checkbox" id="s-local-byok-fallback" /> Allow local BYOK fallback</label>
+      <div>Only for temporary server outages. This never bypasses sign-in or subscription checks.</div>
     </div>
     <div class="setting-group">
       <label>Preferred Code Language</label>
@@ -508,10 +512,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
       </select>
     </div>
     <div class="setting-group" id="azure-fields">
-      <label>Azure Speech Key</label>
-      <input type="password" id="s-azure-key" placeholder="Azure key" />
-      <label style="margin-top:8px">Azure Region</label>
-      <input type="text" id="s-azure-region" placeholder="e.g. eastus" />
+      <div>Azure Speech uses server-managed credentials and requires an active subscription.</div>
     </div>
     <div class="setting-group">
       <label>Personal Details</label>
@@ -769,11 +770,9 @@ function applyStatus(s) {
 
 function applySettingsToUI(s) {
   if (!s) return;
-  if (s.geminiKey)       $('s-gemini-key').value = s.geminiKey;
   if (s.codingLanguage)  $('s-language').value = s.codingLanguage;
   if (s.speechProvider)  $('s-speech').value   = s.speechProvider;
-  if (s.azureKey)        $('s-azure-key').value  = s.azureKey;
-  if (s.azureRegion)     $('s-azure-region').value = s.azureRegion;
+  $('s-local-byok-fallback').checked = !!s.localByokFallback;
   if (s.personalDetails) $('s-personal-details').value = s.personalDetails;
   toggleAzureFields();
 }
@@ -858,11 +857,9 @@ $('settings-save').addEventListener('click', () => {
   send({
     type: 'save-settings',
     settings: {
-      geminiKey:      $('s-gemini-key').value,
       codingLanguage: $('s-language').value,
       speechProvider: $('s-speech').value,
-      azureKey:       $('s-azure-key').value,
-      azureRegion:    $('s-azure-region').value,
+      localByokFallback: $('s-local-byok-fallback').checked,
       personalDetails: $('s-personal-details').value,
     }
   });
@@ -1174,7 +1171,7 @@ class RemoteControlService extends EventEmitter {
     }
   }
 
-  _handleToggleSpeech() {
+  async _handleToggleSpeech() {
     if (!this.speechService.isAvailable || !this.speechService.isAvailable()) {
       this.broadcast({
         type:      'speech-status',
@@ -1187,7 +1184,11 @@ class RemoteControlService extends EventEmitter {
     if (status.isRecording) {
       this.speechService.stopRecording();
     } else {
-      this.speechService.startRecording();
+      try {
+        await this.speechService.startRecording();
+      } catch (error) {
+        this.broadcast({ type: 'speech-status', status: error.message, available: false });
+      }
     }
   }
 

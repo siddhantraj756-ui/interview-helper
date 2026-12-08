@@ -770,21 +770,21 @@
                 </div>
             </section>
 
-            <!-- SCREEN 2: API Key -->
+            <!-- SCREEN 2: AI access -->
             <section class="screen" data-screen="apikey">
-                <h1>Connect an AI provider</h1>
+                <h1>AI access</h1>
                 <p class="subtitle">
-                    OpenAI is preferred when configured. Gemini remains available as a fallback; you can enter either provider now.
+                    AI runs through the server using platform-managed keys. Sign in with an active subscription from Settings after setup.
                 </p>
 
                 <div class="field">
-                    <label for="openaiKey">OpenAI API Key (optional)</label>
+                    <label for="openaiKey">Optional local OpenAI fallback key</label>
                     <div class="input-wrap"><i class="fas fa-key icon"></i><input type="password" id="openaiKey" class="input" placeholder="sk-…" autocomplete="off" spellcheck="false"><button class="toggle-vis" id="toggleOpenAIVis" type="button" title="Show / hide"><i class="fas fa-eye"></i></button></div>
-                    <div class="hint">Stored locally using secure operating system storage. Provider access is checked when you request an answer.</div>
+                    <div class="hint">Stored in operating-system secure storage. It is not used unless you enable local fallback below.</div>
                 </div>
 
                 <div class="field">
-                    <label for="geminiKey">Gemini API Key</label>
+                    <label for="geminiKey">Optional local Gemini fallback key</label>
                     <div class="input-wrap">
                         <i class="fas fa-key icon"></i>
                         <input
@@ -800,16 +800,16 @@
                         </button>
                     </div>
                     <div class="hint">
-                        Don't have one? Get a free key at
-                        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
-                            aistudio.google.com/apikey
-                        </a>.
-                            Existing Gemini <code>.env</code> keys continue to work. A new key entered here is stored using secure operating system storage. Provider access is checked when you request an answer.
+                        Stored in operating-system secure storage. This key is not sent to the server and is not used unless local fallback is enabled.
                     </div>
                     <div id="keyStatus" class="status-pill idle" style="display:none;">
                         <i class="fas fa-circle-info"></i>
                         <span class="text">Enter your key above</span>
                     </div>
+                    <label class="hint" style="display:flex;align-items:flex-start;gap:8px;margin-top:12px">
+                        <input type="checkbox" id="localByokFallback">
+                        <span>Enable local BYOK fallback if the server is temporarily unavailable. This never bypasses sign-in or subscription checks.</span>
+                    </label>
                 </div>
 
             </section>
@@ -838,8 +838,7 @@
                         <div class="choice-text">
                             <div class="choice-title">Azure Speech</div>
                             <div class="choice-desc">
-                                Microsoft Azure cloud STT. Needs an Azure Speech key + region.
-                                High accuracy, requires internet.
+                                Server-managed Azure Speech. Requires sign-in and an active subscription.
                             </div>
                         </div>
                         <div class="choice-radio"></div>
@@ -856,23 +855,8 @@
                     </div>
                 </div>
 
-                <!-- Inline Azure key entry (revealed only if Azure selected) -->
-                <div id="azurePanel" style="display:none; margin-top: 14px;">
-                    <div class="field">
-                        <label for="azureKey">Azure Speech Key</label>
-                        <div class="input-wrap">
-                            <i class="fas fa-key icon"></i>
-                            <input type="password" id="azureKey" class="input" placeholder="Azure key" autocomplete="off">
-                        </div>
-                    </div>
-                    <div class="field">
-                        <label for="azureRegion">Azure Region</label>
-                        <div class="input-wrap">
-                            <i class="fas fa-globe icon"></i>
-                            <input type="text" id="azureRegion" class="input" placeholder="eastus" autocomplete="off">
-                        </div>
-                        <div class="hint">e.g. <code>eastus</code>, <code>westus2</code>, <code>westeurope</code></div>
-                    </div>
+                <div id="azurePanel" class="hint" style="display:none; margin-top:14px">
+                    Azure Speech credentials are managed by the server; no key is entered on this device.
                 </div>
             </section>
 

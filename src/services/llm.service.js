@@ -1126,7 +1126,7 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
   _streamRequestForModel(geminiRequest, modelName, apiKey, onDelta) {
     const key = (apiKey || '').trim();
     if (!key || key === 'your_gemini_api_key_here' || key === 'your-api-key-here') {
-      return Promise.reject(new Error('GEMINI_API_KEY is not configured or is invalid. Please set a valid API key in settings or .env.'));
+      return Promise.reject(new Error('No local Gemini fallback key is configured. Add one in Settings → AI Providers and enable local fallback.'));
     }
 
     const https = require('https');
@@ -1300,7 +1300,7 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
     logger.info('Generating error fallback response for transcription', { activeSkill, errorDetails });
 
     const detailMsg = errorDetails ? `: ${errorDetails}` : '';
-    const response = `⚠️ **Gemini API Call Failed**${detailMsg}\n\nPlease check that your \`GEMINI_API_KEY\` is configured correctly in your \`.env\` file or Settings panel, and ensure your device has internet access.`;
+    const response = `⚠️ **Gemini fallback failed**${detailMsg}\n\nCheck the local key in Settings → AI Providers, or sign in with an active subscription to use server-managed AI.`;
     
     return {
       response,
@@ -1312,14 +1312,6 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
         isTranscriptionResponse: true
       }
     };
-  }
-
-  updateApiKey(newApiKey) {
-    process.env.GEMINI_API_KEY = newApiKey;
-    this.isInitialized = false;
-    this.initializeClient();
-    
-    logger.info('API key updated and client reinitialized');
   }
 
   getStats() {
@@ -1374,7 +1366,7 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
   async _executeAlternativeRequestForModel(geminiRequest, modelName, apiKey) {
     const key = (apiKey || '').trim();
     if (!key || key === 'your_gemini_api_key_here' || key === 'your-api-key-here') {
-      throw new Error('GEMINI_API_KEY is not configured or is invalid. Please set a valid API key in settings or .env.');
+      throw new Error('No local Gemini fallback key is configured. Add one in Settings → AI Providers and enable local fallback.');
     }
 
     const https = require('https');

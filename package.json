@@ -8,6 +8,9 @@
     "dev": "env -u ELECTRON_RUN_AS_NODE electron . --no-sandbox --disable-gpu",
     "test-speech": "node scripts/test-speech.js",
     "test": "node --test test/*.test.js",
+    "db:inspect": "node server/src/db/inspect.mjs",
+    "db:migrate": "node server/src/db/migrate.mjs",
+    "server:dev": "neon dev",
     "build": "electron-builder",
     "build:mac": "electron-builder --mac",
     "build:win": "electron-builder --win",
@@ -33,16 +36,22 @@
   "dependencies": {
     "@fortawesome/fontawesome-free": "^7.2.0",
     "@google/genai": "^2.9.0",
+    "@neon/functions": "^0.8.0",
     "dotenv": "^16.3.1",
+    "hono": "^4.6.0",
+    "jose": "^6.0.0",
     "markdown": "^0.5.0",
     "marked": "^15.0.12",
     "microsoft-cognitiveservices-speech-sdk": "^1.40.0",
+    "pg": "^8.13.0",
     "prismjs": "^1.30.0",
     "winston": "^3.17.0",
     "winston-daily-rotate-file": "^4.7.1",
     "ws": "^7.5.10"
   },
   "devDependencies": {
+    "@neon/config": "^1.13.0",
+    "@types/pg": "^8.23.1",
     "electron": "^29.4.6",
     "electron-builder": "^24.13.3"
   },
@@ -58,6 +67,9 @@
       "!*.md",
       "!.git/**/*",
       "!.env*",
+      "!neon.ts",
+      "!server/**/*",
+      "!.codex/**/*",
       "!.venv-whisper/**/*",
       "!.whisper-models/**/*",
       "!bin/**/*",
@@ -97,6 +109,7 @@
       }
     },
     "win": {
+      "signAndEditExecutable": false,
       "target": [
         {
           "target": "nsis",

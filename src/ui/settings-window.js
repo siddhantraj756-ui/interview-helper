@@ -7,8 +7,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const closeButton = document.getElementById('closeButton');
     const quitButton = document.getElementById('quitButton');
     const speechProviderSelect = document.getElementById('speechProvider');
-    const azureKeyInput = document.getElementById('azureKey');
-    const azureRegionInput = document.getElementById('azureRegion');
+    const localByokFallbackInput = document.getElementById('localByokFallback');
     const whisperCommandInput = document.getElementById('whisperCommand');
     const whisperModelInput = document.getElementById('whisperModel');
     const whisperLanguageInput = document.getElementById('whisperLanguage');
@@ -16,7 +15,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const whisperCaptureModeSelect = document.getElementById('whisperCaptureMode');
     const whisperResponseTargetSelect = document.getElementById('whisperResponseTarget');
     const whisperSegmentMsInput = document.getElementById('whisperSegmentMs');
-    const geminiKeyInput = document.getElementById('geminiKey');
     const openaiKeyInput = document.getElementById('openaiKey');
     const geminiPaidKeyInput = document.getElementById('geminiPaidKey');
     const geminiFreeKeyInput = document.getElementById('geminiFreeKey');
@@ -30,12 +28,94 @@ document.addEventListener('DOMContentLoaded', () => {
     const personalDetailsInput = document.getElementById('personalDetails');
     const clearPersonalDataButton = document.getElementById('clearPersonalData');
     const clearPersonalDataStatus = document.getElementById('clearPersonalDataStatus');
+    const neonBackendStatus = document.getElementById('neonBackendStatus');
+    const checkNeonBackendButton = document.getElementById('checkNeonBackend');
+    const accountStatus = document.getElementById('accountStatus');
+    const accountNameInput = document.getElementById('accountName');
+    const accountEmailInput = document.getElementById('accountEmail');
+    const accountPasswordInput = document.getElementById('accountPassword');
+    const accountSignInButton = document.getElementById('accountSignIn');
+    const accountSignUpButton = document.getElementById('accountSignUp');
+    const accountSignOutButton = document.getElementById('accountSignOut');
 
     // Check if window.api exists
     if (!window.api) {
         console.error('window.api not available');
         return;
     }
+
+    const refreshNeonBackendStatus = async () => {
+        if (!neonBackendStatus || !window.electronAPI?.getBackendHealth) return;
+        neonBackendStatus.textContent = 'Checking backend and database…';
+        try {
+            const status = await window.electronAPI.getBackendHealth();
+            neonBackendStatus.textContent = status.healthy
+                ? 'Connected · API and Postgres are ready'
+                : 'Unavailable · Check your internet connection and try again';
+        } catch (_) {
+            neonBackendStatus.textContent = 'Unavailable · Check your internet connection and try again';
+        }
+    };
+
+    checkNeonBackendButton?.addEventListener('click', refreshNeonBackendStatus);
+    refreshNeonBackendStatus();
+
+    const refreshAccountStatus = async () => {
+        if (!accountStatus || !window.electronAPI?.getAccountStatus) return;
+        accountStatus.textContent = 'Checking sign-in and subscription…';
+        try {
+            const status = await window.electronAPI.getAccountStatus();
+            if (!status.authenticated) {
+                accountStatus.textContent = 'Not signed in.';
+                accountSignOutButton.hidden = true;
+                return;
+            }
+            const email = status.user?.email ? ` · ${status.user.email}` : '';
+            accountStatus.textContent = `${status.hasActiveSubscription ? 'Active subscription' : 'No active subscription'}${email}`;
+            accountSignOutButton.hidden = false;
+        } catch (error) {
+            accountStatus.textContent = error.message || 'Could not load account status.';
+            accountSignOutButton.hidden = true;
+        }
+    };
+
+    const setAccountActionsDisabled = (disabled) => {
+        [accountSignInButton, accountSignUpButton, accountSignOutButton].forEach(button => {
+            if (button) button.disabled = disabled;
+        });
+    };
+    const runAccountAction = async (action, credentials) => {
+        if (!accountStatus) return;
+        setAccountActionsDisabled(true);
+        accountStatus.textContent = 'Working…';
+        try {
+            const result = await action(credentials);
+            if (result.authenticated === false) {
+                accountStatus.textContent = 'Signed out.';
+                accountSignOutButton.hidden = true;
+            } else {
+                await refreshAccountStatus();
+            }
+            if (accountPasswordInput) accountPasswordInput.value = '';
+        } catch (error) {
+            accountStatus.textContent = error.message || 'Account request failed.';
+        } finally {
+            setAccountActionsDisabled(false);
+        }
+    };
+    accountSignInButton?.addEventListener('click', () => runAccountAction(
+        values => window.electronAPI.neonAuthSignIn(values),
+        { email: accountEmailInput?.value || '', password: accountPasswordInput?.value || '' }
+    ));
+    accountSignUpButton?.addEventListener('click', () => runAccountAction(
+        values => window.electronAPI.neonAuthSignUp(values),
+        { name: accountNameInput?.value || '', email: accountEmailInput?.value || '', password: accountPasswordInput?.value || '' }
+    ));
+    accountSignOutButton?.addEventListener('click', () => runAccountAction(
+        () => window.electronAPI.neonAuthSignOut(),
+        null
+    ));
+    refreshAccountStatus();
 
     if (clearPersonalDataButton) {
         clearPersonalDataButton.addEventListener('click', async () => {
@@ -107,11 +187,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Function to load settings into UI
     const loadSettingsIntoUI = (settings) => {
         if (settings.speechProvider && speechProviderSelect) speechProviderSelect.value = settings.speechProvider;
-        // Always set the input value, even if empty, so the user sees what's
-        // currently configured (including env-derived defaults). Previously
-        // empty strings were skipped which left stale UI values.
-        if (azureKeyInput) azureKeyInput.value = settings.azureKey || '';
-        if (azureRegionInput) azureRegionInput.value = settings.azureRegion || '';
+        if (localByokFallbackInput) localByokFallbackInput.checked = !!settings.localByokFallback;
         if (whisperCommandInput) whisperCommandInput.value = settings.whisperCommand || '';
         if (whisperModelInput) whisperModelInput.value = settings.whisperModel || 'tiny';
         if (whisperLanguageInput) whisperLanguageInput.value = settings.whisperLanguage || 'en';
@@ -119,7 +195,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (whisperCaptureModeSelect) whisperCaptureModeSelect.value = settings.whisperCaptureMode || 'vad';
         if (whisperResponseTargetSelect) whisperResponseTargetSelect.value = settings.whisperResponseTarget || 'both';
         if (whisperSegmentMsInput) whisperSegmentMsInput.value = settings.whisperSegmentMs || '2000';
-        if (geminiKeyInput) geminiKeyInput.value = '';
         if (openaiKeyInput) openaiKeyInput.value = '';
         if (geminiPaidKeyInput) geminiPaidKeyInput.value = '';
         if (geminiFreeKeyInput) geminiFreeKeyInput.value = '';
@@ -166,6 +241,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (window.electronAPI && window.electronAPI.receive) {
         window.electronAPI.receive('settings-window-shown', () => {
             requestCurrentSettings();
+            refreshAccountStatus();
         });
 
     // Listen for coding language changes from other windows via helper
@@ -182,8 +258,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const saveSettings = () => {
         const settings = {};
         if (speechProviderSelect) settings.speechProvider = speechProviderSelect.value;
-        if (azureKeyInput) settings.azureKey = azureKeyInput.value;
-        if (azureRegionInput) settings.azureRegion = azureRegionInput.value;
+        if (localByokFallbackInput) settings.localByokFallback = localByokFallbackInput.checked;
         if (whisperCommandInput) settings.whisperCommand = whisperCommandInput.value;
         if (whisperModelInput) settings.whisperModel = whisperModelInput.value;
         if (whisperLanguageInput) settings.whisperLanguage = whisperLanguageInput.value;
@@ -204,7 +279,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function setConfiguredStatus(id, configured, detail = '') {
         const element = document.getElementById(id);
-        if (element) element.textContent = detail || (configured ? 'Configured — ready to try' : 'Not configured — unavailable');
+        if (element) {
+            const fallbackState = localByokFallbackInput?.checked ? 'fallback enabled' : 'fallback off';
+            element.textContent = detail || (configured ? `Stored securely · local ${fallbackState}` : 'No local key saved');
+        }
     }
 
     function updateProviderSummary(status) {
@@ -212,13 +290,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!summary) return;
 
         const configured = Object.values(status?.configured || {}).some(Boolean);
-        if (!configured) {
-            summary.textContent = 'AI answers are unavailable until you configure an OpenAI or Gemini API key.';
-            return;
-        }
-
-        const provider = status?.preferredProvider || 'AI provider';
-        summary.textContent = `${provider} key configured — ready to try. The app checks provider access when you request an answer.`;
+        summary.textContent = configured
+            ? 'Cloud AI is tried first. Local provider keys are used only when the fallback option above is enabled.'
+            : 'Cloud AI uses OpenAI and Gemini keys configured on the server. No local fallback keys are saved.';
     }
 
     const providerInputs = { openai: openaiKeyInput, geminiPaid: geminiPaidKeyInput, geminiFree: geminiFreeKeyInput };
@@ -261,22 +335,13 @@ document.addEventListener('DOMContentLoaded', () => {
         // for the selected provider are visible.
         const azureGroup = document.getElementById('azureFields');
         const whisperGroup = document.getElementById('whisperFields');
-        const azureNote = document.getElementById('azureFieldsNote');
-
         if (azureGroup) {
             azureGroup.style.display = provider === 'azure' ? '' : 'none';
         }
         if (whisperGroup) {
             whisperGroup.style.display = provider === 'whisper' ? '' : 'none';
         }
-        if (azureNote) {
-            azureNote.style.display = provider === 'azure' ? '' : 'none';
-        }
-
         // Also toggle disabled attribute for any leftover direct field refs
-        [azureKeyInput, azureRegionInput].forEach(input => {
-            if (input) input.disabled = provider !== 'azure';
-        });
         [whisperCommandInput, whisperModelInput, whisperLanguageInput, whisperDeviceSelect,
             whisperCaptureModeSelect, whisperResponseTargetSelect, whisperSegmentMsInput].forEach(input => {
             if (input) input.disabled = provider !== 'whisper';
@@ -286,8 +351,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Add event listeners for all inputs
     const inputs = [
-        azureKeyInput,
-        azureRegionInput,
+        localByokFallbackInput,
         whisperCommandInput,
         whisperModelInput,
         whisperLanguageInput,
@@ -295,7 +359,6 @@ document.addEventListener('DOMContentLoaded', () => {
         whisperCaptureModeSelect,
         whisperResponseTargetSelect,
         whisperSegmentMsInput,
-        geminiKeyInput,
         openaiModelInput,
         windowGapInput,
         personalDetailsInput,

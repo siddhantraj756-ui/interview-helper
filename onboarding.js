@@ -6,7 +6,7 @@
  * everything via the electronAPI bridge exposed by preload.js:
  *
  *   1. Welcome
- *   2. AI provider API key entry
+ *   2. Cloud AI access and optional local fallback keys
  *   3. Speech provider choice (Whisper / Azure / Skip)
  *   4. Whisper detect + (optional) install — only shown when whisper
  *   5. Star-the-repo prompt + summary
@@ -50,12 +50,11 @@
   const state = {
     step: 0,
     geminiKey: '',
-    geminiConfigured: false, // a key already exists in .env from a prior run
+    geminiConfigured: false,
     openaiKey: '',
     openaiConfigured: false,
     speechProvider: null, // 'whisper' | 'azure' | 'skip'
-    azureKey: '',
-    azureRegion: '',
+    localByokFallback: false,
     whisperCmd: null,
     whisperDetected: false,
     skippingWhisper: false,
@@ -144,12 +143,8 @@
       case 'welcome':
         return true;
       case 'apikey':
-        // A key already in .env is enough — don't force a re-entry.
-        return !!state.geminiKey.trim() || state.geminiConfigured || !!state.openaiKey.trim() || state.openaiConfigured;
+        return true;
       case 'speech':
-        if (state.speechProvider === 'azure') {
-          return !!state.azureKey.trim() && !!state.azureRegion.trim();
-        }
         return !!state.speechProvider;
       case 'whisper':
         // Allow advancing whether whisper is detected OR user skipped
@@ -163,12 +158,13 @@
     }
   }
 
-  // ── Wire up: API key ──────────────────────────────────────────────
+  // ── Wire up: optional local BYOK fallback ─────────────────────────
   const geminiInput = $('#geminiKey');
   const openaiInput = $('#openaiKey');
   const toggleOpenAIVis = $('#toggleOpenAIVis');
   const toggleVis = $('#toggleVis');
   const keyStatus = $('#keyStatus');
+  const localByokFallbackInput = $('#localByokFallback');
 
   function setKeyStatus(state_, text) {
     keyStatus.className = `status-pill ${state_}`;
@@ -192,10 +188,13 @@
     if (!state.geminiKey) {
       keyStatus.style.display = 'none';
     } else {
-      setKeyStatus('idle', 'Key entered; access is checked when you request an answer');
+      setKeyStatus('idle', 'Optional local key entered; used only when local fallback is enabled');
     }
   });
   openaiInput.addEventListener('input', () => { state.openaiKey = openaiInput.value.trim(); });
+  localByokFallbackInput.addEventListener('change', () => {
+    state.localByokFallback = localByokFallbackInput.checked;
+  });
   toggleOpenAIVis.addEventListener('click', () => {
     const showing = openaiInput.type === 'text';
     openaiInput.type = showing ? 'password' : 'text';
@@ -219,15 +218,8 @@
       card.classList.add('selected');
       const azurePanel = $('#azurePanel');
       azurePanel.style.display = value === 'azure' ? 'block' : 'none';
-      if (value !== 'azure') {
-        state.azureKey = '';
-        state.azureRegion = '';
-      }
     });
   });
-
-  $('#azureKey').addEventListener('input', (e) => { state.azureKey = e.target.value.trim(); });
-  $('#azureRegion').addEventListener('input', (e) => { state.azureRegion = e.target.value.trim(); });
 
   // ── Wire up: Whisper screen ───────────────────────────────────────
   const installLog = $('#installLog');
@@ -471,21 +463,15 @@
   // ── Wire up: Finish screen ────────────────────────────────────────
   function populateSummary() {
     const rows = [];
-    const aiConfigured = state.geminiKey || state.geminiConfigured || state.openaiKey || state.openaiConfigured;
     rows.push({
       label: '<i class="fas fa-wand-magic-sparkles"></i> AI answers',
-      value: aiConfigured ? 'Provider key configured — ready to try' : 'Unavailable — add an OpenAI or Gemini key',
-      cls: aiConfigured ? 'ok' : 'skip',
+      value: 'Server-managed — sign in with an active subscription in Settings',
+      cls: 'skip',
     });
     rows.push({
-      label: '<i class="fas fa-key"></i> Gemini API',
-      value: (state.geminiKey || state.geminiConfigured) ? 'Configured' : 'Not configured',
-      cls: (state.geminiKey || state.geminiConfigured) ? 'ok' : 'skip',
-    });
-    rows.push({
-      label: '<i class="fas fa-key"></i> OpenAI API',
-      value: (state.openaiKey || state.openaiConfigured) ? 'Configured' : 'Not configured',
-      cls: (state.openaiKey || state.openaiConfigured) ? 'ok' : 'skip',
+      label: '<i class="fas fa-key"></i> Local BYOK fallback',
+      value: state.localByokFallback ? 'Enabled by you' : 'Disabled',
+      cls: state.localByokFallback ? 'ok' : 'skip',
     });
     if (state.speechProvider === 'whisper') {
       rows.push({
@@ -545,8 +531,6 @@
   nextBtn.addEventListener('click', async () => {
     const name = currentScreenName();
     if (!canAdvance()) {
-      // Lightly nudge the user
-      if (name === 'apikey') setKeyStatus('error', 'Enter an OpenAI or Gemini API key');
       return;
     }
 
@@ -560,6 +544,7 @@
           if (keys.geminiPaid) state.geminiConfigured = true;
           if (keys.openai) state.openaiConfigured = true;
         }
+        await window.electronAPI.saveSettings({ localByokFallback: state.localByokFallback });
         state.geminiKey = '';
         state.openaiKey = '';
         geminiInput.value = '';
@@ -575,10 +560,6 @@
           speechProvider:
             state.speechProvider === 'skip' ? 'whisper' : state.speechProvider,
         };
-        if (state.speechProvider === 'azure') {
-          payload.azureKey = state.azureKey;
-          payload.azureRegion = state.azureRegion;
-        }
         if (state.speechProvider === 'whisper' && state.whisperCmd) {
           payload.whisperCommand = quoteCommandIfNeeded(state.whisperCmd);
         }
@@ -706,8 +687,7 @@
   // ── Boot ──────────────────────────────────────────────────────────
   showScreen('welcome');
 
-  // Pre-populate Gemini key from existing .env (if any) so users with
-  // a partial config don't have to retype.
+  // Show whether a local fallback key exists without exposing its value.
   if (window.electronAPI && window.electronAPI.getFirstRunStatus) {
     window.electronAPI.getFirstRunStatus().then((s) => {
       if (s && s.geminiConfigured) {
@@ -715,13 +695,13 @@
         // but we can mark status as success if the env file already has one
         // and let the user advance without retyping it.
         state.geminiConfigured = true;
-        setKeyStatus('success', 'Key configured; access is checked when you request an answer');
+        setKeyStatus('success', 'Local Gemini fallback key already stored securely');
         geminiInput.placeholder = '•••••••••••••••• (already set)';
       }
       if (s && s.openaiConfigured) {
         state.openaiConfigured = true;
         if (!state.geminiConfigured) {
-          setKeyStatus('success', 'OpenAI key configured; access is checked when you request an answer');
+          setKeyStatus('success', 'Local OpenAI fallback key already stored securely');
         }
       }
     }).catch(() => {});

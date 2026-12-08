@@ -62,11 +62,13 @@ function languageDisplayName(programmingLanguage) {
 }
 
 class ProviderManager {
-  constructor({ geminiService, credentialStore, openaiProvider = new OpenAIProvider(), getCandidateContext = () => ({}) } = {}) {
+  constructor({ geminiService, credentialStore, openaiProvider = new OpenAIProvider(), getCandidateContext = () => ({}), backendApi = null, isLocalFallbackEnabled = () => false } = {}) {
     this.gemini = geminiService;
     this.credentials = credentialStore;
     this.openai = openaiProvider;
     this.getCandidateContext = getCandidateContext;
+    this.backendApi = backendApi;
+    this.isLocalFallbackEnabled = isLocalFallbackEnabled;
     this.geminiQueue = Promise.resolve();
   }
 
@@ -129,6 +131,52 @@ class ProviderManager {
   }
 
   async _run(textRequest, options) {
+    if (this.backendApi) {
+      const request = textRequest.instructions !== undefined
+        ? { instructions: textRequest.instructions, input: textRequest.input }
+        : {
+            instructions: textRequest.prompt || '',
+            input: [
+              ...(textRequest.history || []).map(turn => ({
+                role: turn.role === 'model' || turn.role === 'assistant' ? 'assistant' : 'user',
+                content: turn.content
+              })),
+              { role: 'user', content: textRequest.text }
+            ]
+          };
+      try {
+        const result = await this.backendApi.streamLlm(request, {
+          onDelta: options.onDelta,
+          onReset: options.onReset,
+          onRequestStart: options.onRequestStart,
+          onFirstToken: options.onFirstToken
+        });
+        return {
+          ...result,
+          metadata: {
+            ...result.metadata,
+            provider: result.metadata.provider || 'Neon API',
+            usedFallback: !!result.metadata.usedFallback,
+            fallbackProviders: [],
+            requestId: options.requestId
+          }
+        };
+      } catch (error) {
+        const accessFailureCodes = [
+          'AUTH_REQUIRED',
+          'AUTH_SESSION_UNAVAILABLE',
+          'ACCOUNT_UNAVAILABLE',
+          'USER_LOOKUP_FAILED',
+          'SUBSCRIPTION_REQUIRED',
+          'SUBSCRIPTION_CHECK_FAILED'
+        ];
+        const subscriptionOrAuthFailure = [401, 402, 403].includes(error?.status)
+          || accessFailureCodes.includes(error?.code);
+        if (!this.isLocalFallbackEnabled() || subscriptionOrAuthFailure) throw error;
+        options.onReset?.();
+      }
+    }
+
     const providers = [];
     const openaiKey = usableKey(this.credentials?.get('openai')) || usableKey(process.env.OPENAI_API_KEY);
     const paidKey = this._geminiKey('paid');

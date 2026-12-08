@@ -100,18 +100,18 @@ If you would rather build from source, three steps are all it takes.
 
 ## Configuration
 
-The setup script writes sensible defaults. The only required value is a Gemini API key.
+The desktop app calls the OpenCluely API for cloud AI and server-managed Azure Speech. Configure the public API/Auth URLs; provider credentials belong only in the server's environment.
 
 ```bash
-# Required
-GEMINI_API_KEY=your_gemini_api_key_here
+# Desktop API configuration
+OPENCLUELY_API_BASE_URL=https://your-api-host
+OPENCLUELY_NEON_AUTH_BASE_URL=https://your-neon-auth-host
+
+# Local provider keys are optional and used only when explicitly enabled in Settings.
+LOCAL_BYOK_FALLBACK=false
 
 # Optional speech provider. Pick one.
 SPEECH_PROVIDER=whisper
-
-# Azure option
-AZURE_SPEECH_KEY=your_azure_speech_key
-AZURE_SPEECH_REGION=your_region
 
 # Local Whisper option
 WHISPER_COMMAND=whisper
@@ -126,7 +126,7 @@ WHISPER_MANUAL_MAX_MS=90000
 WHISPER_GPU_IDLE_MS=300000
 ```
 
-Speech is optional. If no provider is configured, the microphone button hides itself across the app.
+Cloud AI and Azure Speech require signing in with an active subscription. Checkout is not implemented yet; subscriptions must be provisioned by an administrator. Local Whisper remains available without a subscription.
 
 ## Optional voice setup
 

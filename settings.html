@@ -333,6 +333,39 @@
 
             <div class="settings-section">
                 <div class="settings-section-title">
+                    <i class="fas fa-cloud"></i>
+                    Cloud Backend
+                </div>
+                <div class="settings-section-content">
+                    <div class="settings-item">
+                        <div>
+                            <div class="settings-item-label">Neon API</div>
+                            <div class="settings-item-description" id="neonBackendStatus" role="status">Checking backend and database…</div>
+                        </div>
+                        <button class="btn" id="checkNeonBackend" type="button">Check connection</button>
+                    </div>
+                    <div class="settings-item">
+                        <div style="width:100%">
+                            <div class="settings-item-label">Account and subscription</div>
+                            <div class="settings-item-description" id="accountStatus" role="status">Checking sign-in…</div>
+                            <div class="provider-key-row">
+                                <input type="text" class="input-field" id="accountName" placeholder="Name (for new accounts)" autocomplete="name">
+                                <input type="email" class="input-field" id="accountEmail" placeholder="Email" autocomplete="email">
+                                <input type="password" class="input-field" id="accountPassword" placeholder="Password" autocomplete="current-password">
+                            </div>
+                            <div class="provider-actions">
+                                <button class="btn primary" id="accountSignIn" type="button">Sign in</button>
+                                <button class="btn secondary" id="accountSignUp" type="button">Create account</button>
+                                <button class="btn secondary" id="accountSignOut" type="button" hidden>Sign out</button>
+                            </div>
+                            <div class="settings-note">AI and Azure Speech require an active subscription. Billing checkout is not available yet; subscriptions must be provisioned by the administrator.</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="settings-section">
+                <div class="settings-section-title">
                     <i class="fas fa-icons"></i>
                     App Icon
                 </div>
@@ -371,21 +404,9 @@
                         </select>
                     </div>
 
-                    <!-- Azure fields (shown only when Azure is selected) -->
                     <div id="azureFields" class="settings-group">
-                        <div class="settings-item">
-                            <div>
-                                <div class="settings-item-label">Azure Speech Key</div>
-                                <div class="settings-item-description">Your Azure Cognitive Services API key</div>
-                            </div>
-                            <input type="password" class="input-field" id="azureKey" placeholder="Enter your Azure key">
-                        </div>
-                        <div class="settings-item">
-                            <div>
-                                <div class="settings-item-label">Azure Region</div>
-                                <div class="settings-item-description">Your Azure service region</div>
-                            </div>
-                            <input type="text" class="input-field" id="azureRegion" placeholder="e.g. eastus">
+                        <div class="settings-note">
+                            Azure Speech uses the server-managed provider key. Sign in above with an active subscription; the key is never entered or stored on this device.
                         </div>
                     </div>
 
@@ -458,9 +479,6 @@
                         </div>
                     </div>
 
-                    <div id="azureFieldsNote" class="settings-note">
-                        Azure credentials apply immediately and are also written back to <code>.env</code> so they persist across restarts.
-                    </div>
                 </div>
             </div>
             
@@ -472,8 +490,15 @@
                 <div class="settings-section-content">
                     <div class="settings-item">
                         <div style="width:100%">
+                            <label class="settings-item-label" for="localByokFallback">Allow local BYOK fallback</label>
+                            <div class="settings-item-description">Off by default. When enabled, locally saved provider keys may be used if the server is temporarily unavailable (not for sign-in or subscription failures).</div>
+                            <input type="checkbox" id="localByokFallback">
+                        </div>
+                    </div>
+                    <div class="settings-item">
+                        <div style="width:100%">
                             <div class="settings-item-label">OpenAI API key</div>
-                            <div class="settings-item-description">Primary provider. Keys are stored using the operating system's secure storage. Provider access is checked when you request an answer.</div>
+                            <div class="settings-item-description">Optional local fallback key. Stored using the operating system's secure storage.</div>
                             <div class="provider-key-row"><input type="password" class="input-field" id="openaiKey" placeholder="Enter a key to add or replace" autocomplete="off"><button class="btn secondary key-toggle" data-target="openaiKey" type="button">Show</button></div>
                             <div class="provider-actions"><span id="openaiStatus" class="settings-item-description">Not configured</span><button id="saveOpenAI" class="btn primary" type="button">Save key</button><button id="removeOpenAI" class="btn secondary" type="button">Remove</button></div>
                             <div class="settings-item-label" style="margin-top:14px">OpenAI model</div>
@@ -483,7 +508,7 @@
                     <div class="settings-item">
                         <div style="width:100%">
                             <div class="settings-item-label">Paid Gemini API key</div>
-                            <div class="settings-item-description">Fallback after OpenAI. Select a key tied to the Gemini project you consider paid.</div>
+                            <div class="settings-item-description">Optional local fallback after OpenAI. Select a key tied to the Gemini project you consider paid.</div>
                             <div class="provider-key-row"><input type="password" class="input-field" id="geminiPaidKey" placeholder="Enter a key to add or replace" autocomplete="off"><button class="btn secondary key-toggle" data-target="geminiPaidKey" type="button">Show</button></div>
                             <div class="provider-actions"><span id="geminiPaidStatus" class="settings-item-description">Not configured</span><button id="saveGeminiPaid" class="btn primary" type="button">Save key</button><button id="removeGeminiPaid" class="btn secondary" type="button">Remove</button></div>
                         </div>
@@ -491,12 +516,12 @@
                     <div class="settings-item">
                         <div style="width:100%">
                             <div class="settings-item-label">Free Gemini API key</div>
-                            <div class="settings-item-description">Last fallback. Gemini keys do not reveal billing status, so choose and label the project yourself.</div>
+                            <div class="settings-item-description">Optional final local fallback. Gemini keys do not reveal billing status, so choose and label the project yourself.</div>
                             <div class="provider-key-row"><input type="password" class="input-field" id="geminiFreeKey" placeholder="Enter a key to add or replace" autocomplete="off"><button class="btn secondary key-toggle" data-target="geminiFreeKey" type="button">Show</button></div>
                             <div class="provider-actions"><span id="geminiFreeStatus" class="settings-item-description">Not configured</span><button id="saveGeminiFree" class="btn primary" type="button">Save key</button><button id="removeGeminiFree" class="btn secondary" type="button">Remove</button></div>
                         </div>
                     </div>
-                    <div id="providerSummary" class="settings-note">AI status will appear here. Provider access is checked when you request an answer.</div>
+                    <div id="providerSummary" class="settings-note">Cloud AI uses OpenAI and Gemini keys configured on the server.</div>
                 </div>
             </div>
             

@@ -123,14 +123,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getSkillPrompt: (skillName) => ipcRenderer.invoke('get-skill-prompt', skillName),
   
   // Gemini LLM configuration
-  setGeminiApiKey: (apiKey) => ipcRenderer.invoke('set-gemini-api-key', apiKey),
-  getGeminiStatus: () => ipcRenderer.invoke('get-gemini-status'),
   saveProviderCredentials: (entries) => ipcRenderer.invoke('save-provider-credentials', entries),
   
   // Settings
   showSettings: () => ipcRenderer.invoke('show-settings'),
   hideSettings: () => ipcRenderer.invoke('hide-settings'),
   getSettings: () => ipcRenderer.invoke('get-settings'),
+  getBackendHealth: () => ipcRenderer.invoke('get-backend-health'),
+  getAccountStatus: () => ipcRenderer.invoke('get-account-status'),
+  neonAuthSignIn: (credentials) => ipcRenderer.invoke('neon-auth-sign-in', credentials),
+  neonAuthSignUp: (credentials) => ipcRenderer.invoke('neon-auth-sign-up', credentials),
+  neonAuthSignOut: () => ipcRenderer.invoke('neon-auth-sign-out'),
   saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
 
   // First-run onboarding

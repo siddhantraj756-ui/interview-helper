@@ -31,7 +31,23 @@ function resolveEnvPath() {
   }
 }
 const ENV_PATH = resolveEnvPath();
-require("dotenv").config({ path: ENV_PATH });
+// The project .env also receives server-only Neon variables in development.
+// Load ordinary desktop settings while keeping database, gateway, auth,
+// object-storage, and other Neon credentials out of Electron's process env.
+try {
+  const localEnv = require("dotenv").parse(fs.readFileSync(ENV_PATH, "utf8"));
+  for (const [key, value] of Object.entries(localEnv)) {
+    if (/^(DATABASE_URL|NEON_.*|AWS_.*|OPENAI_API_KEY|GEMINI_(PAID_|FREE_)?API_KEY|AZURE_SPEECH_(KEY|REGION))$/i.test(key)) continue;
+    if (process.env[key] === undefined) process.env[key] = value;
+  }
+} catch (_) {
+  // First-run setup can start before a local .env file exists.
+}
+for (const key of Object.keys(process.env)) {
+  if (/^(DATABASE_URL|NEON_.*|AWS_.*|OPENAI_API_KEY|GEMINI_(PAID_|FREE_)?API_KEY|AZURE_SPEECH_(KEY|REGION))$/i.test(key)) {
+    delete process.env[key];
+  }
+}
 
 // Format a value for a single .env line. Newlines are collapsed to spaces and
 // backslashes are kept verbatim (doubling them corrupts Windows paths on the
@@ -100,15 +116,21 @@ process.on("unhandledRejection", (reason) => {
 const captureService = require("./src/services/capture.service");
 const speechService = require("./src/services/speech.service");
 const llmService = require("./src/services/llm.service");
+const backendApiService = require("./src/services/backend-api.service");
+const { NeonAuthService } = require("./src/services/neon-auth.service");
 const CredentialStore = require("./src/services/credential-store");
 const ProviderManager = require("./src/services/provider-manager");
 const { normalizeCodingLanguage, normalizeActiveSkill, SETTING_SELECT_OPTIONS, isValidSettingSelection } = require("./src/services/selection-validator");
 const { sumTranscriptionProcessingMs } = require("./src/services/timing");
 const { AudioPerformanceTracker } = require("./src/services/audio-performance");
 const credentialStore = new CredentialStore();
+const neonAuthService = new NeonAuthService({ credentialStore });
+backendApiService.setAccessTokenProvider(() => neonAuthService.getAccessToken());
 const providerManager = new ProviderManager({
   geminiService: llmService,
   credentialStore,
+  backendApi: backendApiService,
+  isLocalFallbackEnabled: () => process.env.LOCAL_BYOK_FALLBACK === "true",
   getCandidateContext: () => ({
     candidateContext: process.env.PERSONAL_DETAILS || '',
     resume: process.env.CANDIDATE_RESUME || '',
@@ -739,7 +761,7 @@ class ApplicationController {
       return speechService.isAvailable ? speechService.isAvailable() : false;
     });
 
-    ipcMain.handle("start-speech-recognition", (event) => {
+    ipcMain.handle("start-speech-recognition", async (event, requestId) => {
       const sourceWindow = this.getApplicationWindowType(event.sender);
       if (!this.isTrustedAppContents(event.sender) || !["main", "chat"].includes(sourceWindow)) {
         logger.warn("Rejected speech toggle from untrusted window", {
@@ -754,7 +776,7 @@ class ApplicationController {
         sourceWindow,
         senderId: event.sender.id
       });
-      speechService.startRecording();
+      await speechService.startRecording(requestId);
       const status = speechService.getStatus();
       if (!status.isRecording) this._systemAudioCaptureArmed = false;
       return status;
@@ -1077,20 +1099,6 @@ class ApplicationController {
       }
     });
 
-    ipcMain.handle("set-gemini-api-key", (event, apiKey) => {
-      llmService.updateApiKey(apiKey);
-      return { success: llmService.isInitialized, ...llmService.getStats() };
-    });
-
-    ipcMain.handle("get-gemini-status", () => {
-      const status = providerManager.getStatus();
-      return {
-        ...llmService.getStats(),
-        hasApiKey: status.configured.geminiPaid || status.configured.geminiFree,
-        model: llmService.model || config.get('llm.gemini.model')
-      };
-    });
-
     // Window binding IPC handlers
     ipcMain.handle("set-window-binding", (event, enabled) => {
       return windowManager.setWindowBinding(enabled);
@@ -1156,16 +1164,51 @@ class ApplicationController {
       return this.getSettings();
     });
 
-    // First-run onboarding status — renderer can query to know whether
-    // to show the welcome banner / prompt for API-key entry.
+    ipcMain.handle("get-backend-health", () => backendApiService.getHealth());
+    const requireTrustedSettingsWindow = (event) => {
+      if (!this.isTrustedAppContents(event.sender) || this.getApplicationWindowType(event.sender) !== "settings") {
+        throw new Error("Account actions are only available from the trusted settings window.");
+      }
+    };
+    ipcMain.handle("get-account-status", async (event) => {
+      requireTrustedSettingsWindow(event);
+      const session = await neonAuthService.getSessionStatus();
+      if (!session.authenticated) return { ...session, subscription: null, hasActiveSubscription: false };
+      const account = await backendApiService.getAccountStatus();
+      return { ...session, ...account };
+    });
+    ipcMain.handle("neon-auth-sign-in", async (event, credentials) => {
+      requireTrustedSettingsWindow(event);
+      if (!credentials || typeof credentials.email !== "string" || typeof credentials.password !== "string") {
+        throw new Error("Enter a valid email address and password.");
+      }
+      const session = await neonAuthService.signIn(credentials.email.trim(), credentials.password);
+      const account = await backendApiService.getAccountStatus();
+      return { ...session, ...account };
+    });
+    ipcMain.handle("neon-auth-sign-up", async (event, credentials) => {
+      requireTrustedSettingsWindow(event);
+      if (!credentials || typeof credentials.name !== "string" || typeof credentials.email !== "string" ||
+          typeof credentials.password !== "string" || credentials.password.length < 8) {
+        throw new Error("Enter your name, a valid email, and a password of at least 8 characters.");
+      }
+      const session = await neonAuthService.signUp(credentials.name.trim(), credentials.email.trim(), credentials.password);
+      const account = await backendApiService.getAccountStatus();
+      return { ...session, ...account };
+    });
+    ipcMain.handle("neon-auth-sign-out", async (event) => {
+      requireTrustedSettingsWindow(event);
+      return neonAuthService.signOut();
+    });
+
+    // First-run onboarding status — provider keys are optional on the desktop.
     ipcMain.handle("get-first-run-status", () => {
       try {
         const status = this.firstRunManager.getStatus();
         const providers = providerManager.getStatus().configured;
         status.openaiConfigured = providers.openai;
         status.geminiConfigured = providers.geminiPaid;
-        status.needsOnboarding = !status.sentinelExists || !status.envExists
-          || !(providers.openai || providers.geminiPaid || providers.geminiFree);
+        status.needsOnboarding = !status.sentinelExists || !status.envExists;
         return status;
       } catch (e) {
         logger.warn("Failed to get first-run status", { error: e.message });
@@ -1372,7 +1415,7 @@ class ApplicationController {
     });
   }
 
-  toggleSpeechRecognition() {
+  async toggleSpeechRecognition() {
     const isAvailable = typeof speechService.isAvailable === 'function' ? speechService.isAvailable() : !!speechService.getStatus?.().isInitialized;
     if (!isAvailable) {
       logger.warn("Speech recognition unavailable; toggle ignored");
@@ -1395,8 +1438,11 @@ class ApplicationController {
     } else {
       try {
         this._systemAudioCaptureArmed = true;
-        speechService.startRecording();
-        if (!speechService.getStatus().isRecording) this._systemAudioCaptureArmed = false;
+        const status = await speechService.startRecording();
+        if (!status?.isRecording) {
+          this._systemAudioCaptureArmed = false;
+          return;
+        }
         windowManager.showChatWindow();
         logger.info("Speech recognition started via global shortcut");
       } catch (error) {
@@ -1943,8 +1989,6 @@ class ApplicationController {
       windowGap: windowManager.windowGap,
 
       speechProvider: speechService.provider || "whisper",
-      azureKey: process.env.AZURE_SPEECH_KEY || "",
-      azureRegion: process.env.AZURE_SPEECH_REGION || "",
       whisperCommand: process.env.WHISPER_COMMAND || "",
       whisperModel: process.env.WHISPER_MODEL || "tiny",
       whisperLanguage: process.env.WHISPER_LANGUAGE || "en",
@@ -1956,6 +2000,7 @@ class ApplicationController {
       geminiKey: "",
       openaiModel: providerManager.openai.model,
       providerStatus: providerManager.getStatus(),
+      localByokFallback: process.env.LOCAL_BYOK_FALLBACK === "true",
       openaiConfigured: providerManager.getStatus().configured.openai,
       geminiPaidConfigured: providerManager.getStatus().configured.geminiPaid,
       geminiFreeConfigured: providerManager.getStatus().configured.geminiFree,
@@ -1963,7 +2008,6 @@ class ApplicationController {
       candidateResume: process.env.CANDIDATE_RESUME || "",
       jobDescription: process.env.JOB_DESCRIPTION || "",
 
-      azureConfigured: !!process.env.AZURE_SPEECH_KEY && !!process.env.AZURE_SPEECH_REGION,
       speechAvailable: this.speechAvailable
     };
   }
@@ -2007,11 +2051,8 @@ class ApplicationController {
       if (settings.speechProvider === "azure" || settings.speechProvider === "whisper") {
         envUpdates.SPEECH_PROVIDER = settings.speechProvider;
       }
-      if (settings.azureKey !== undefined) {
-        envUpdates.AZURE_SPEECH_KEY = settings.azureKey;
-      }
-      if (settings.azureRegion !== undefined) {
-        envUpdates.AZURE_SPEECH_REGION = settings.azureRegion;
+      if (settings.localByokFallback !== undefined) {
+        envUpdates.LOCAL_BYOK_FALLBACK = settings.localByokFallback === true ? "true" : "false";
       }
       if (settings.whisperCommand !== undefined) {
         envUpdates.WHISPER_COMMAND = settings.whisperCommand;
@@ -2033,9 +2074,6 @@ class ApplicationController {
       }
       if (settings.whisperSegmentMs !== undefined) {
         envUpdates.WHISPER_SEGMENT_MS = String(settings.whisperSegmentMs);
-      }
-      if (settings.geminiKey !== undefined) {
-        envUpdates.GEMINI_API_KEY = settings.geminiKey;
       }
       if (settings.openaiModel !== undefined) {
         const model = String(settings.openaiModel || '').trim();
@@ -2062,20 +2100,6 @@ class ApplicationController {
       }
       if (settings.jobDescription !== undefined) {
         process.env.JOB_DESCRIPTION = String(settings.jobDescription || '');
-      }
-
-      // If the Gemini key was just saved, reinitialize the LLM service
-      // so the new client picks up the key. It may have been created
-      // before a key was set.
-      if (settings.geminiKey !== undefined && envUpdates.GEMINI_API_KEY !== undefined) {
-        try {
-          llmService.initializeClient();
-          logger.info("LLM service reinitialized after Gemini key update");
-        } catch (e) {
-          logger.warn("Failed to reinitialize LLM service after Gemini key update", {
-            error: e.message
-          });
-        }
       }
 
       // Reinitialize speech service when provider OR whisper command

@@ -1,0 +1,3 @@
+[mcp_servers.Neon]
+type = "http"
+url = "https://mcp.neon.tech/mcp?projectId=fragrant-star-83625965"

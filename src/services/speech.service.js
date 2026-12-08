@@ -375,6 +375,7 @@ const { EventEmitter } = require('events');
 const logger = require('../core/logger').createServiceLogger('SPEECH');
 const config = require('../core/config');
 const WhisperWorkerService = require('./whisper-worker.service');
+const backendApiService = require('./backend-api.service');
 
 let sdk = null;
 try {
@@ -391,6 +392,7 @@ class SpeechService extends EventEmitter {
     this.systemAudioCaptureReady = false;
     this.audioConfig = null;
     this.speechConfig = null;
+    this.azureTokenRefreshTimer = null;
     this.sessionStartTime = null;
     this.retryCount = 0;
     this.maxRetries = 3;
@@ -454,38 +456,15 @@ class SpeechService extends EventEmitter {
         throw new Error('Azure Speech SDK dependency is not installed');
       }
 
-      const subscriptionKey = this._getSetting('azureKey') || process.env.AZURE_SPEECH_KEY;
-      const region = this._getSetting('azureRegion') || process.env.AZURE_SPEECH_REGION;
-
-      if (!subscriptionKey || !region) {
-        const reason = 'Azure Speech credentials not found. Speech recognition disabled.';
-        logger.warn('Speech service disabled (missing Azure credentials)');
+      if (!backendApiService.isConfigured()) {
+        const reason = 'Cloud speech API is not configured. Speech recognition disabled.';
+        logger.warn(reason);
         this.emit('status', reason);
         return;
       }
 
-      this.speechConfig = sdk.SpeechConfig.fromSubscription(subscriptionKey, region);
-
-      const azureConfig = config.get('speech.azure') || {};
-      this.speechConfig.speechRecognitionLanguage = azureConfig.language || 'en-US';
-      this.speechConfig.outputFormat = sdk.OutputFormat.Detailed;
-      this.speechConfig.setProperty(sdk.PropertyId.SpeechServiceConnection_InitialSilenceTimeoutMs, '2000');
-      this.speechConfig.setProperty(sdk.PropertyId.SpeechServiceConnection_EndSilenceTimeoutMs, '500');
-      this.speechConfig.setProperty(sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs, '500');
-
-      if (azureConfig.enableDictation) {
-        this.speechConfig.enableDictation();
-      }
-
-      if (azureConfig.enableAudioLogging) {
-        this.speechConfig.enableAudioLogging();
-      }
-
       this.available = true;
-      logger.info('Azure Speech service initialized successfully', {
-        region,
-        language: azureConfig.language || 'en-US'
-      });
+      logger.info('Azure Speech service ready to request a short-lived server token');
       this.emit('status', 'Azure Speech Services ready');
     } catch (error) {
       logger.error('Failed to initialize Azure Speech client', {
@@ -525,7 +504,7 @@ class SpeechService extends EventEmitter {
     }
   }
 
-  startRecording(requestId = null) {
+  async startRecording(requestId = null) {
     try {
       if (process.platform !== 'win32') {
         const errorMsg = 'System-wide audio loopback is unavailable on this platform in the current Electron version. Microphone capture is disabled.';
@@ -556,13 +535,20 @@ class SpeechService extends EventEmitter {
       this.systemAudioCaptureReady = false;
 
       if (this.provider === 'azure') {
+        const tokenResult = await backendApiService.getSpeechToken();
+        if (!tokenResult || typeof tokenResult.token !== 'string' || typeof tokenResult.region !== 'string') {
+          throw new Error('Speech API returned an invalid authorization token.');
+        }
+        this.speechConfig = sdk.SpeechConfig.fromAuthorizationToken(tokenResult.token, tokenResult.region);
+        this._configureAzureSpeech();
         this._startAzureRecording();
-        return;
+        if (this.isRecording) this._scheduleAzureTokenRefresh(tokenResult.expiresInSeconds);
+        return this.getStatus();
       }
 
       if (this.provider === 'whisper') {
         this._startWhisperRecording();
-        return;
+        return this.getStatus();
       }
 
       throw new Error(`Unsupported speech provider: ${this.provider}`);
@@ -570,7 +556,43 @@ class SpeechService extends EventEmitter {
       logger.error('Critical error in startRecording', { error: error.message, stack: error.stack });
       this.emit('error', `Speech recognition failed to start: ${error.message}`);
       this.isRecording = false;
+      this.sessionStartTime = null;
+      return this.getStatus();
     }
+  }
+
+  _configureAzureSpeech() {
+    const azureConfig = config.get('speech.azure') || {};
+    this.speechConfig.speechRecognitionLanguage = azureConfig.language || 'en-US';
+    this.speechConfig.outputFormat = sdk.OutputFormat.Detailed;
+    this.speechConfig.setProperty(sdk.PropertyId.SpeechServiceConnection_InitialSilenceTimeoutMs, '2000');
+    this.speechConfig.setProperty(sdk.PropertyId.SpeechServiceConnection_EndSilenceTimeoutMs, '500');
+    this.speechConfig.setProperty(sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs, '500');
+    if (azureConfig.enableDictation) this.speechConfig.enableDictation();
+    if (azureConfig.enableAudioLogging) this.speechConfig.enableAudioLogging();
+  }
+
+  _scheduleAzureTokenRefresh(expiresInSeconds = 600) {
+    if (this.azureTokenRefreshTimer) clearTimeout(this.azureTokenRefreshTimer);
+    const refreshDelayMs = Math.max(30000, Math.min(8 * 60 * 1000, (Number(expiresInSeconds) - 60) * 1000));
+    this.azureTokenRefreshTimer = setTimeout(async () => {
+      if (!this.isRecording || this.provider !== 'azure') return;
+      try {
+        const tokenResult = await backendApiService.getSpeechToken();
+        if (!this.isRecording || !this.speechConfig) return;
+        if (!tokenResult || typeof tokenResult.token !== 'string') {
+          throw new Error('Speech API returned an invalid authorization token.');
+        }
+        this.speechConfig.authorizationToken = tokenResult.token;
+        if (this.recognizer) this.recognizer.authorizationToken = tokenResult.token;
+        this._scheduleAzureTokenRefresh(tokenResult.expiresInSeconds);
+      } catch (error) {
+        logger.error('Failed to refresh Azure Speech authorization token', { error: error.message });
+        this.emit('error', `Speech authorization could not be refreshed: ${error.message}`);
+        this._scheduleAzureTokenRefresh(60);
+      }
+    }, refreshDelayMs);
+    this.azureTokenRefreshTimer.unref?.();
   }
 
   _startAzureRecording() {
@@ -632,7 +654,7 @@ class SpeechService extends EventEmitter {
         if (details.includes('1006')) {
           this.emit('error', 'Network connection failed. Please check your internet connection.');
         } else if (details.includes('InvalidServiceCredentials')) {
-          this.emit('error', 'Invalid Azure Speech credentials. Please check AZURE_SPEECH_KEY and AZURE_SPEECH_REGION.');
+          this.emit('error', 'Azure Speech authorization failed. Check sign-in, subscription, and server provider configuration.');
         } else if (details.includes('Forbidden')) {
           this.emit('error', 'Access denied. Please check your Azure Speech service subscription and region.');
         } else if (details.includes('AudioInputMicrophone_InitializationFailure')) {
@@ -1109,6 +1131,10 @@ class SpeechService extends EventEmitter {
 
   _cleanup() {
     this.systemAudioCaptureReady = false;
+    if (this.azureTokenRefreshTimer) {
+      clearTimeout(this.azureTokenRefreshTimer);
+      this.azureTokenRefreshTimer = null;
+    }
     if (this.segmentTimer) {
       clearInterval(this.segmentTimer);
       this.segmentTimer = null;
@@ -1247,13 +1273,12 @@ class SpeechService extends EventEmitter {
       provider: this.provider,
       isRecording: this.isRecording,
       isProcessingAudio: this.isProcessingAudio,
-      isInitialized: this.provider === 'azure' ? !!this.speechConfig : !!this.whisperCommand,
+      isInitialized: this.provider === 'azure' ? !!this.available : !!this.whisperCommand,
       sessionDuration: this.sessionStartTime ? Date.now() - this.sessionStartTime : 0,
       retryCount: this.retryCount,
       effectiveSettings: {
         speechProvider: this.provider,
-        azureKey: this._getSetting('azureKey') || '',
-        azureRegion: this._getSetting('azureRegion') || process.env.AZURE_SPEECH_REGION || '',
+        azureManagedByServer: this.provider === 'azure',
         whisperCommand: this._getSetting('whisperCommand') || process.env.WHISPER_COMMAND || '',
         whisperModelDir: this._getWhisperModelDir(),
         whisperModel: this._getWhisperModel(),
@@ -1272,7 +1297,7 @@ class SpeechService extends EventEmitter {
 
   isAvailable() {
     if (this.provider === 'azure') {
-      return !!this.speechConfig && !!this.available;
+      return !!this.available;
     }
 
     if (this.provider === 'whisper') {
@@ -1294,7 +1319,7 @@ class SpeechService extends EventEmitter {
   }
 
   updateSettings(settings = {}) {
-    const speechKeys = ['speechProvider', 'azureKey', 'azureRegion', 'whisperCommand', 'whisperModelDir', 'whisperModel', 'whisperLanguage', 'whisperCaptureMode', 'whisperDevice', 'whisperSegmentMs'];
+    const speechKeys = ['speechProvider', 'whisperCommand', 'whisperModelDir', 'whisperModel', 'whisperLanguage', 'whisperCaptureMode', 'whisperDevice', 'whisperSegmentMs'];
     let changed = false;
 
     for (const key of speechKeys) {
@@ -1316,13 +1341,6 @@ class SpeechService extends EventEmitter {
 
     if (provider === 'azure' || provider === 'whisper') {
       return provider;
-    }
-
-    const hasAzure = !!((this._getSetting('azureKey') || process.env.AZURE_SPEECH_KEY) &&
-      (this._getSetting('azureRegion') || process.env.AZURE_SPEECH_REGION));
-
-    if (hasAzure) {
-      return 'azure';
     }
 
     return 'whisper';

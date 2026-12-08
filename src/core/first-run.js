@@ -8,7 +8,7 @@ const os = require('os');
  * Responsibilities:
  *   - Decide whether this is the user's first launch of OpenCluely
  *   - Auto-create a default `.env` from `env.example` if one is missing
- *   - Report whether an OpenAI or Gemini API key is configured
+ *   - Report whether local Whisper is configured; provider keys remain server-side
  *   - Persist a "first-run completed" sentinel so we don't nag on every launch
  *
  * The settings UI is the source of truth for API-key entry. This module
@@ -24,18 +24,12 @@ class FirstRunManager {
   }
 
   /**
-   * Returns true if this looks like a fresh install — no .env, no
-   * sentinel file, or .env exists but has no LLM provider key.
+   * Returns true if the desktop has not completed first-run setup.
    */
   needsOnboarding() {
     if (!fs.existsSync(this.sentinelPath)) return true;
     if (!fs.existsSync(this.envPath)) return true;
-    const content = this._readEnv();
-    const gemini = (content.GEMINI_API_KEY || '').trim();
-    const openai = (content.OPENAI_API_KEY || '').trim();
-    const geminiConfigured = !!gemini && gemini !== 'your_gemini_api_key_here';
-    const openaiConfigured = !!openai && openai !== 'your_openai_api_key_here';
-    return !geminiConfigured && !openaiConfigured;
+    return false;
   }
 
   /**
@@ -82,14 +76,12 @@ class FirstRunManager {
    */
   getStatus() {
     const env = this._readEnv();
-    const gemini = (env.GEMINI_API_KEY || '').trim();
-    const openai = (env.OPENAI_API_KEY || '').trim();
     return {
       envExists: fs.existsSync(this.envPath),
       sentinelExists: fs.existsSync(this.sentinelPath),
-      geminiConfigured: !!gemini && gemini !== 'your_gemini_api_key_here',
-      openaiConfigured: !!openai && openai !== 'your_openai_api_key_here',
-      azureConfigured: !!(env.AZURE_SPEECH_KEY || '').trim() && !!(env.AZURE_SPEECH_REGION || '').trim(),
+      geminiConfigured: false,
+      openaiConfigured: false,
+      azureConfigured: false,
       whisperConfigured: !!(env.WHISPER_COMMAND || '').trim(),
       needsOnboarding: this.needsOnboarding()
     };
@@ -144,12 +136,12 @@ class FirstRunManager {
     }
     return [
       '# OpenCluely configuration',
-      '# Add your Google Gemini API key below — the app picks it up immediately.',
-      '# Get a key from: https://aistudio.google.com/',
       '',
-      'GEMINI_API_KEY=your_gemini_api_key_here',
+      'OPENCLUELY_NEON_AUTH_BASE_URL=',
+      'OPENCLUELY_API_BASE_URL=',
+      'LOCAL_BYOK_FALLBACK=false',
       '',
-      '# Speech provider: "whisper" (local) or "azure" (cloud).',
+      '# Speech provider: "whisper" (local) or "azure" (server-managed cloud).',
       '# WHISPER_COMMAND is auto-set to the project-local venv when you',
       '# install Whisper through the onboarding wizard, so no PATH change',
       '# or restart is needed.',
