@@ -154,8 +154,8 @@ class ApplicationController {
     // Window configurations for reference
     this.windowConfigs = {
       main: { title: "OpenCluely" },
-      chat: { title: "Chat" },
-      llmResponse: { title: "AI Response" },
+      chat: { title: "Conversation" },
+      llmResponse: { title: "Conversation" },
       settings: { title: "Settings" },
     };
 
@@ -1842,11 +1842,20 @@ class ApplicationController {
       return; // No windows to send to on Linux
     }
 
+    const chatWindow = windowManager.getWindow("chat");
+    const responseWindow = windowManager.getWindow("llmResponse");
+
+    if (chatWindow && responseWindow === chatWindow) {
+      if (!chatWindow.isDestroyed()) {
+        chatWindow.webContents.send(channel, data);
+      }
+      return;
+    }
+
     if (target === 'chat' || target === 'both') {
       this.sendToChatWindow(channel, data);
     }
     if (target === 'overlay' || target === 'both') {
-      const responseWindow = windowManager.getWindow("llmResponse");
       if (responseWindow && !responseWindow.isDestroyed()) {
         responseWindow.webContents.send(channel, data);
       }

@@ -44,17 +44,39 @@ function installAppLocalCursor() {
 
   let cursorX = 0;
   let cursorY = 0;
+  let targetX = 0;
+  let targetY = 0;
+  let cursorVisible = false;
   let pendingFrame = null;
-  const updateCursorPosition = (event) => {
-    cursorX = event.clientX;
-    cursorY = event.clientY;
-    if (pendingFrame !== null) return;
+  const renderCursor = () => {
+    pendingFrame = null;
+    cursorX += (targetX - cursorX) * 0.85;
+    cursorY += (targetY - cursorY) * 0.85;
+    cursor.style.transform = `translate3d(${cursorX}px, ${cursorY}px, 0)`;
 
-    pendingFrame = window.requestAnimationFrame(() => {
-      pendingFrame = null;
+    if (Math.abs(targetX - cursorX) > 0.25 || Math.abs(targetY - cursorY) > 0.25) {
+      pendingFrame = window.requestAnimationFrame(renderCursor);
+    } else {
+      cursorX = targetX;
+      cursorY = targetY;
       cursor.style.transform = `translate3d(${cursorX}px, ${cursorY}px, 0)`;
-      if (cursor.style.display !== 'block') cursor.style.display = 'block';
-    });
+    }
+  };
+  const updateCursorPosition = (event) => {
+    targetX = event.clientX;
+    targetY = event.clientY;
+    if (!cursorVisible) {
+      cursorX = targetX;
+      cursorY = targetY;
+      cursor.style.transform = `translate3d(${cursorX}px, ${cursorY}px, 0)`;
+      cursor.style.display = 'block';
+      cursorVisible = true;
+      return;
+    }
+
+    if (pendingFrame === null) {
+      pendingFrame = window.requestAnimationFrame(renderCursor);
+    }
   };
   const hideCursor = () => {
     if (pendingFrame !== null) {
@@ -62,6 +84,7 @@ function installAppLocalCursor() {
       pendingFrame = null;
     }
     cursor.style.display = 'none';
+    cursorVisible = false;
   };
 
   window.addEventListener('mousemove', updateCursorPosition, { capture: true, passive: true });
@@ -201,6 +224,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onOpenGeminiConfig: (callback) => ipcRenderer.on('open-gemini-config', callback),
   onDisplayLlmResponse: (callback) => ipcRenderer.on('display-llm-response', callback),
   onShowLoading: (callback) => ipcRenderer.on('show-loading', callback),
+  onHideLoading: (callback) => ipcRenderer.on('hide-loading', callback),
   onSkillChanged: (callback) => ipcRenderer.on('skill-changed', callback),
   onInteractionModeChanged: (callback) => ipcRenderer.on('interaction-mode-changed', callback),
   onRecordingStarted: (callback) => ipcRenderer.on('recording-started', callback),

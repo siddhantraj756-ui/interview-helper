@@ -45,16 +45,16 @@ class WindowManager {
         title: 'OpenCluely'
       },
       chat: {
-        width: 500,
-        height: 700,
+        width: 840,
+        height: 480,
         file: 'chat.html',
-        title: 'Chat'
+        title: 'Conversation'
       },
       llmResponse: {
         width: 840,
         height: 480,
-        file: 'llm-response.html',
-        title: 'AI Response',
+        file: 'chat.html',
+        title: 'Conversation',
         alwaysOnTop: true
       },
       settings: {
@@ -114,7 +114,6 @@ class WindowManager {
       // Pass autoShow so the main window doesn't flash visible during
       // first-run onboarding before the user has configured API keys.
       await this.createMainWindow({ autoShow: showMainWindow });
-      await this.createChatWindow();
       await this.createLLMResponseWindow();
       await this.createSettingsWindow();
       
@@ -227,13 +226,7 @@ class WindowManager {
   }
 
   async createChatWindow() {
-    if (this.windows.has('chat')) {
-      return this.windows.get('chat');
-    }
-    const window = await this.createWindow('chat');
-    this.windows.set('chat', window);
-    window.hide();
-    return window;
+    return this.createLLMResponseWindow();
   }
 
   async createLLMResponseWindow() {
@@ -731,7 +724,7 @@ class WindowManager {
   // New method to position bound windows (vertical column layout) - Always at top
   positionBoundWindows() {
     const mainWindow = this.windows.get('main');
-    const llmWindow = this.windows.get('llmResponse');
+    const llmWindow = this.getWindow('llmResponse');
     
     if (!mainWindow || !llmWindow) return;
     
@@ -927,23 +920,14 @@ class WindowManager {
   }
 
   setupScreenCaptureAvailabilityWatcher() {
-    // Avoid screencast portal errors on Linux/Wayland by disabling periodic detection
-    if (process.platform === 'linux') {
-      logger.info('Skipping screen capture availability watcher on Linux to avoid portal screencast errors');
-      return;
-    }
-
     if (this.screenCaptureAvailabilityWatcher) {
       clearInterval(this.screenCaptureAvailabilityWatcher);
+      this.screenCaptureAvailabilityWatcher = null;
     }
 
-    // This is only a capture availability probe. desktopCapturer.getSources()
-    // cannot tell whether another app is currently sharing the screen.
-    this.screenCaptureAvailabilityWatcher = setInterval(async () => {
-      await this.checkScreenCaptureAvailability();
-    }, 5000); // Check every 5 seconds instead of 1
-
-    logger.info('Screen capture availability watcher initialized');
+    // Enumerating desktop sources every few seconds can repeatedly start
+    // Windows capture sessions even when no capture was requested.
+    logger.info('Periodic screen capture availability probing disabled');
   }
 
   async checkScreenCaptureAvailability() {
@@ -1029,7 +1013,8 @@ class WindowManager {
   }
 
   switchToWindow(windowType) {
-    if (this.windows.has('chat') && this.windows.get('chat').isVisible()) {
+    const chatWindow = this.getWindow('chat');
+    if (chatWindow && chatWindow.isVisible()) {
       this.hideChatWindow();
       return;
     }
@@ -1043,7 +1028,7 @@ class WindowManager {
       return;
     }
 
-    const targetWindow = this.windows.get(windowType);
+    const targetWindow = this.getWindow(windowType);
     if (targetWindow) {
       this.showOnCurrentDesktop(targetWindow);
 
@@ -1061,14 +1046,12 @@ class WindowManager {
       return;
     }
 
-    this.windows.forEach((window, type) => {
-      if (type !== 'llmResponse') { // Don't show LLM response unless it has content
-        this.showOnCurrentDesktop(window);
-      }
+    this.windows.forEach((window) => {
+      this.showOnCurrentDesktop(window);
     });
     
     this.isVisible = true;
-    const activeWindow = this.windows.get(this.activeWindow);
+    const activeWindow = this.getWindow(this.activeWindow);
     if (activeWindow) {
       activeWindow.focus();
     }
@@ -1080,10 +1063,8 @@ class WindowManager {
   }
 
   hideAllWindows() {
-    this.windows.forEach((window, type) => {
-      if (type !== 'llmResponse') {
-        window.hide();
-      }
+    this.windows.forEach((window) => {
+      window.hide();
     });
     
     this.isVisible = false;
@@ -1283,14 +1264,7 @@ class WindowManager {
       return;
     }
 
-    logger.debug('Sending display-llm-response event to window');
-    llmWindow.webContents.send('display-llm-response', {
-      content,
-      metadata,
-      timestamp: new Date().toISOString()
-    });
-    
-    logger.debug('Showing and focusing LLM window');
+    logger.debug('Showing the unified conversation window');
     this.showOnCurrentDesktop(llmWindow);
     
     // Position bound windows when LLM response is shown
@@ -1298,7 +1272,7 @@ class WindowManager {
       this.positionBoundWindows();
     }
         
-    logger.info('LLM response displayed', {
+    logger.info('Conversation window displayed', {
       contentLength: content.length,
       skill: metadata.skill,
       windowVisible: llmWindow.isVisible(),
@@ -1312,7 +1286,7 @@ class WindowManager {
       return;
     }
 
-    const llmWindow = this.windows.get('llmResponse');
+    const llmWindow = this.getWindow('llmResponse');
     if (llmWindow) {
       logger.debug('Showing LLM loading state');
       llmWindow.webContents.send('show-loading');
@@ -1330,9 +1304,9 @@ class WindowManager {
   }
 
   hideLLMResponse() {
-    const llmWindow = this.windows.get('llmResponse');
+    const llmWindow = this.getWindow('llmResponse');
     if (llmWindow) {
-      llmWindow.hide();
+      llmWindow.webContents.send('hide-loading');
     }
   }
 
@@ -1495,11 +1469,14 @@ class WindowManager {
 
 
   getWindow(type) {
+    if (type === 'chat') {
+      return this.windows.get('llmResponse');
+    }
     return this.windows.get(type);
   }
 
   getActiveWindow() {
-    return this.windows.get(this.activeWindow);
+    return this.getWindow(this.activeWindow);
   }
 
   getWindowStats() {
@@ -1784,17 +1761,19 @@ class WindowManager {
   }
 
   showChatWindow() {
-    const chatWindow = this.windows.get('chat');
+    const chatWindow = this.getWindow('chat');
     if (chatWindow && !chatWindow.isDestroyed()) {
       this.showOnCurrentDesktop(chatWindow);
+      this.activeWindow = 'chat';
       logger.debug('Chat window shown');
     }
   }
 
   hideChatWindow() {
-    const chatWindow = this.windows.get('chat');
+    const chatWindow = this.getWindow('chat');
     if (chatWindow && !chatWindow.isDestroyed()) {
       chatWindow.hide();
+      if (this.activeWindow === 'chat') this.activeWindow = 'main';
       logger.debug('Chat window hidden');
     }
   }
