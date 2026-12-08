@@ -58,10 +58,6 @@ Every build is produced automatically on GitHub Actions and ships with SHA-256 c
 
 The website at [interview-helper.siddhant-raj756.workers.dev](https://interview-helper.siddhant-raj756.workers.dev) detects your operating system and offers the right installer directly.
 
-### Website release deployment
-
-Tagged releases deploy the `webapp/` static assets to the Cloudflare Worker named `interview-helper` after the GitHub release is created. The workflow also syncs the release version into the site's metadata. To enable deployment, add the repository secrets `CLOUDFLARE_API_TOKEN` (Workers Scripts Edit permission) and `CLOUDFLARE_ACCOUNT_ID`. You can manually deploy from the **Deploy Webapp** workflow by supplying a release tag. The branded `opencluely.techycsr.dev` domain remains a separate Vercel deployment.
-
 ## Quick start
 
 If you would rather build from source, three steps are all it takes.
