@@ -26,7 +26,7 @@ a strict BYOK model so the user keeps control of their API key and their data.
 - **Tagline:** The invisible AI interview copilot - and the free open-source Cluely alternative
 - **Repository:** https://github.com/siddhantraj756-ui/interview-helper
 - **License:** MIT - https://opensource.org/licenses/MIT
-- **Website:** https://opencluely.techycsr.dev/
+- **Website:** https://interview-helper.siddhant-raj756.workers.dev/
 - **Author:** TechyCSR (https://techycsr.dev, https://github.com/TechyCSR)
 - **Platforms:** Windows (NSIS .exe installer), Linux (.deb, .AppImage), macOS (run from source via ./setup.sh)
 - **Tech stack:** Electron, Google Gemini API (Flash-Lite and Flash), OpenAI Whisper (local) and Azure Speech, PrismJS, WDA_EXCLUDEFROMCAPTURE / SetWindowDisplayAffinity (Windows), NSWindowSharingNone (macOS)
@@ -57,7 +57,7 @@ a strict BYOK model so the user keeps control of their API key and their data.
 
 ```sh
 git clone https://github.com/siddhantraj756-ui/interview-helper.git
-cd OpenCluely
+cd interview-helper
 ./setup.sh
 ```
 
@@ -97,6 +97,6 @@ or add Azure Speech credentials in Settings.
 - Releases feed (Atom): https://github.com/siddhantraj756-ui/interview-helper/releases.atom
 - Issue tracker: https://github.com/siddhantraj756-ui/interview-helper/issues
 - Developer site: https://techycsr.dev
-- llms-full.txt: https://opencluely.techycsr.dev/llms-full.txt
-- sitemap: https://opencluely.techycsr.dev/sitemap.xml
-- robots: https://opencluely.techycsr.dev/robots.txt
+- llms-full.txt: https://interview-helper.siddhant-raj756.workers.dev/llms-full.txt
+- sitemap: https://interview-helper.siddhant-raj756.workers.dev/sitemap.xml
+- robots: https://interview-helper.siddhant-raj756.workers.dev/robots.txt

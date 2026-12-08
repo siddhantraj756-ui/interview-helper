@@ -7,15 +7,15 @@
 - Alternate names: OpenCluely AI Interview Copilot, OpenCluely Stealth Overlay, OpenCluely Cluely Alternative
 - Short description: Free, open-source AI interview copilot with a stealth overlay invisible to screen recording. MIT-licensed Cluely alternative.
 - Long description: OpenCluely is a cross-platform Electron desktop application that overlays a small floating window on the user's screen during technical interviews. The overlay is excluded from screen capture by Zoom, Google Meet, Microsoft Teams, Discord, and OBS. The app accepts voice or screenshot input, sends it to Google Gemini for reasoning, and streams the answer back into the overlay word by word. It is a free MIT-licensed alternative to Cluely, Natively, Interview Coder, FinalRound AI, LockedIn AI, OffscreenAI, CodingVeil, Steal AI, and Ezzi. Architecture is model-agnostic by design; additional backends (OpenAI, Anthropic, local models) are planned.
-- URL: https://opencluely.techycsr.dev/
+- URL: https://interview-helper.siddhant-raj756.workers.dev/
 - Repository: https://github.com/siddhantraj756-ui/interview-helper
 - Author: TechyCSR
 - Author URL: https://techycsr.dev
 - Maintainer: TechyCSR
 - License: MIT (https://opensource.org/licenses/MIT)
 - Created: 2025
-- Current version: 1.0.0
-- Last updated: 2026-07-29
+- Current version: 1.0.14
+- Last updated: 2026-12-08
 - Pricing: Free (only user-paid Gemini API costs via BYOK)
 - Privacy stance: No telemetry, no analytics, no data collection. All processing local except AI requests.
 - Positioning: Free open-source alternative to paid AI interview copilots (Cluely, Natively, Interview Coder, FinalRound AI, LockedIn AI, OffscreenAI, CodingVeil, Steal AI, Ezzi).
@@ -85,17 +85,17 @@
 
 ## Related URLs
 
-- Homepage: https://opencluely.techycsr.dev/
+- Homepage: https://interview-helper.siddhant-raj756.workers.dev/
 - GitHub: https://github.com/siddhantraj756-ui/interview-helper
 - Releases: https://github.com/siddhantraj756-ui/interview-helper/releases/latest
 - Releases feed (Atom): https://github.com/siddhantraj756-ui/interview-helper/releases.atom
 - Issue tracker: https://github.com/siddhantraj756-ui/interview-helper/issues
 - Developer: https://techycsr.dev
 - License: https://opensource.org/licenses/MIT
-- sitemap: https://opencluely.techycsr.dev/sitemap.xml
-- robots: https://opencluely.techycsr.dev/robots.txt
-- manifest: https://opencluely.techycsr.dev/manifest.webmanifest
-- llms.txt: https://opencluely.techycsr.dev/llms.txt
-- security.txt: https://opencluely.techycsr.dev/.well-known/security.txt
-- humans.txt: https://opencluely.techycsr.dev/humans.txt
-- og-image: https://opencluely.techycsr.dev/og-image.png
+- sitemap: https://interview-helper.siddhant-raj756.workers.dev/sitemap.xml
+- robots: https://interview-helper.siddhant-raj756.workers.dev/robots.txt
+- manifest: https://interview-helper.siddhant-raj756.workers.dev/manifest.webmanifest
+- llms.txt: https://interview-helper.siddhant-raj756.workers.dev/llms.txt
+- security.txt: https://interview-helper.siddhant-raj756.workers.dev/.well-known/security.txt
+- humans.txt: https://interview-helper.siddhant-raj756.workers.dev/humans.txt
+- og-image: https://interview-helper.siddhant-raj756.workers.dev/og-image.png

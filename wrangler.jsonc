@@ -1,0 +1,9 @@
+{
+  "name": "interview-helper",
+  "compatibility_date": "2026-12-08",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./webapp",
+    "not_found_handling": "404-page"
+  }
+}

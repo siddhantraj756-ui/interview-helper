@@ -1,5 +1,5 @@
 /* OpenCluely — humans.txt
-   https://opencluely.techycsr.dev/humans.txt
+   https://interview-helper.siddhant-raj756.workers.dev/humans.txt
 */
 
 # humans.txt — credits the people behind OpenCluely.

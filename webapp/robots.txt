@@ -1,5 +1,5 @@
 # OpenCluely — robots.txt
-# https://opencluely.techycsr.dev/
+# https://interview-helper.siddhant-raj756.workers.dev/
 #
 # All well-behaved crawlers are welcome. The site is a single-page
 # landing with no private or crawl-costly paths to restrict.
@@ -14,7 +14,7 @@ Disallow: /node_modules/
 Disallow: /*.json$
 
 # Sitemap for discovery of all canonical pages.
-Sitemap: https://opencluely.techycsr.dev/sitemap.xml
+Sitemap: https://interview-helper.siddhant-raj756.workers.dev/sitemap.xml
 
 # LLM guidance
 # OpenCluely publishes /llms.txt and /llms-full.txt for AI crawlers and assistants.
