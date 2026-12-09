@@ -657,6 +657,8 @@
             const metadata = data.metadata || {};
             const details = [];
             if (metadata.transcriptionProcessingMs != null) details.push(`Transcription: ${(metadata.transcriptionProcessingMs / 1000).toFixed(1)}s`);
+            if (metadata.mode === 'managed') details.push('Mode: Managed (server)');
+            else if (metadata.provider) details.push('Mode: BYOK (local keys)');
             if (metadata.provider) details.push(`Provider: ${metadata.provider}`);
             if (metadata.model) details.push(`Model: ${metadata.model}`);
             if (metadata.timeToFirstTokenMs != null) details.push(`First token: ${(metadata.timeToFirstTokenMs / 1000).toFixed(1)}s`);

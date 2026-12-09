@@ -102,10 +102,40 @@ const speechService = require("./src/services/speech.service");
 const llmService = require("./src/services/llm.service");
 const CredentialStore = require("./src/services/credential-store");
 const ProviderManager = require("./src/services/provider-manager");
+const AuthService = require("./src/services/auth.service");
+const ManagedAiClient = require("./src/services/managed-ai.client");
+const CloudSpeechClient = require("./src/services/cloud-speech.client");
 const { normalizeCodingLanguage, normalizeActiveSkill, SETTING_SELECT_OPTIONS, isValidSettingSelection } = require("./src/services/selection-validator");
 const { sumTranscriptionProcessingMs } = require("./src/services/timing");
 const { AudioPerformanceTracker } = require("./src/services/audio-performance");
 const credentialStore = new CredentialStore();
+const authService = new AuthService({
+  credentialStore,
+  getApiBaseUrl: () => process.env.OPENCLUELY_API_URL || "http://127.0.0.1:8787",
+});
+function handleManagedAuthExpired(message) {
+  authService.clearSession();
+  authService.clearEntitlementCache();
+  try {
+    windowManager.broadcastToAllWindows("auth-changed", {
+      success: false,
+      user: null,
+      error: message || "Session expired. Please log in again.",
+    });
+  } catch (_) {}
+  logger.warn("Cleared expired managed auth session", { message });
+}
+
+const managedAiClient = new ManagedAiClient({
+  getApiBaseUrl: () => authService.getApiBaseUrlValue(),
+  getAccessToken: () => authService.getAccessToken(),
+  onUnauthorized: handleManagedAuthExpired,
+});
+const cloudSpeechClient = new CloudSpeechClient({
+  getApiBaseUrl: () => authService.getApiBaseUrlValue(),
+  getAccessToken: () => authService.getAccessToken(),
+  onUnauthorized: handleManagedAuthExpired,
+});
 const providerManager = new ProviderManager({
   geminiService: llmService,
   credentialStore,
@@ -113,7 +143,9 @@ const providerManager = new ProviderManager({
     candidateContext: process.env.PERSONAL_DETAILS || '',
     resume: process.env.CANDIDATE_RESUME || '',
     jobDescription: process.env.JOB_DESCRIPTION || ''
-  })
+  }),
+  getManagedAccess: () => authService.getManagedAccess(),
+  managedAiClient,
 });
 
 // Managers
@@ -131,6 +163,9 @@ class ApplicationController {
     sessionManager.setActiveSkill(this.activeSkill);
     this.speechAvailable = false;
     this._systemAudioCaptureArmed = false;
+    this._usingCloudSpeech = false;
+    this._cloudSpeechAutoRespond = false;
+    this._cloudLlmMessageId = null;
     this._audioChunkDiagnostic = { startedAt: 0, chunks: 0, bytes: 0, peakRms: 0 };
     this._speechTranscriptSequence = 0;
     this._pendingSpeechTranscripts = [];
@@ -193,13 +228,25 @@ class ApplicationController {
     app.on("window-all-closed", () => this.onWindowAllClosed());
     app.on("activate", () => this.onActivate());
     app.on("will-quit", () => this.onWillQuit());
+    app.on("open-url", (event, url) => {
+      event.preventDefault();
+      this.handleAuthCallbackUrl(url).catch((error) => {
+        logger.warn("Failed to handle open-url auth callback", { error: error.message });
+      });
+    });
 
     this.setupIPCHandlers();
     this.setupServiceEventHandlers();
   }
 
-  handleSecondInstance() {
+  handleSecondInstance(argv = []) {
     logger.info("Second instance launch detected; focusing existing windows");
+    const deepLink = (argv || []).find((arg) => typeof arg === "string" && arg.startsWith("opencluely://"));
+    if (deepLink) {
+      this.handleAuthCallbackUrl(deepLink).catch((error) => {
+        logger.warn("Failed to handle auth deep link from second instance", { error: error.message });
+      });
+    }
 
     const focusExistingWindows = () => {
       try {
@@ -231,16 +278,81 @@ class ApplicationController {
     }
   }
 
+  broadcastAuthChanged(payload) {
+    BrowserWindow.getAllWindows().forEach((win) => {
+      if (!win.isDestroyed()) {
+        win.webContents.send("auth-changed", payload);
+      }
+    });
+  }
+
+  async handleAuthCallbackUrl(rawUrl) {
+    try {
+      const params = authService.extractCallbackParams(rawUrl);
+      logger.info("Auth callback received", {
+        url: String(rawUrl || "").split("?")[0],
+        hasCode: !!params.code,
+        hasToken: !!params.token,
+      });
+      const me = await authService.completeCallback(rawUrl);
+      const payload = {
+        success: !!me.ok,
+        user: me.ok ? me.user : null,
+        error: me.ok ? null : me.message,
+      };
+      this.broadcastAuthChanged(payload);
+      if (me.ok) {
+        try {
+          windowManager.showSettings();
+        } catch (_) {
+          // Settings focus is best-effort after login.
+        }
+      }
+      logger.info("Auth callback stored session", {
+        loggedIn: !!me.ok,
+        email: me.user?.email || null,
+        error: me.ok ? null : me.message,
+      });
+      return payload;
+    } catch (error) {
+      logger.error("Auth callback failed", { error: error.message });
+      this.broadcastAuthChanged({ success: false, user: null, error: error.message });
+      return { success: false, error: error.message };
+    }
+  }
+
+  registerAuthProtocol() {
+    try {
+      if (process.defaultApp) {
+        if (process.argv.length >= 2) {
+          app.setAsDefaultProtocolClient("opencluely", process.execPath, [path.resolve(process.argv[1])]);
+        }
+      } else {
+        app.setAsDefaultProtocolClient("opencluely");
+      }
+    } catch (error) {
+      logger.warn("Failed to register opencluely:// protocol", { error: error.message });
+    }
+  }
+
   async onAppReady() {
     if (this.starting || this.isReady) {
       logger.debug("onAppReady skipped: already starting or ready");
       return;
     }
     this.starting = true;
+    this.registerAuthProtocol();
 
     // Force stealth mode IMMEDIATELY when app is ready
     app.setName("Terminal ");
     process.title = "Terminal ";
+
+    const startupDeepLink = process.argv.find((arg) => typeof arg === "string" && arg.startsWith("opencluely://"));
+    if (startupDeepLink) {
+      this.handleAuthCallbackUrl(startupDeepLink).catch((error) => {
+        logger.warn("Failed to handle startup auth deep link", { error: error.message });
+      });
+    }
 
     logger.info("Application starting", {
       version: config.get("app.version"),
@@ -541,8 +653,10 @@ class ApplicationController {
       } catch (_) {
         framePathMatchesMain = false;
       }
-      const captureRequestActive = this._systemAudioCaptureArmed
-        && speechService.getStatus().isRecording;
+      const speechCaptureActive = this._usingCloudSpeech
+        ? cloudSpeechClient.getStatus().isRecording
+        : speechService.getStatus().isRecording;
+      const captureRequestActive = this._systemAudioCaptureArmed && speechCaptureActive;
       const frameIdentityFallbackAllowed = (!requestFrame || !requestFrameUrl)
         && captureRequestActive
         && originMatches;
@@ -551,7 +665,7 @@ class ApplicationController {
         : (framePathMatchesMain || frameIdentityFallbackAllowed) && captureRequestActive;
       const isTrustedRequester = isMainAppWindowTrusted
         && this._systemAudioCaptureArmed
-        && speechService.getStatus().isRecording
+        && speechCaptureActive
         && originMatches
         && frameMatchesMain;
 
@@ -659,25 +773,32 @@ class ApplicationController {
   }
 
   setupServiceEventHandlers() {
-    speechService.on("recording-started", () => {
-      windowManager.handleRecordingStarted();
-    });
-
-    speechService.on("capture-requested", () => {
+    const onCaptureRequested = () => {
       const mainWindow = windowManager.getWindow("main");
       if (!mainWindow || mainWindow.isDestroyed() || !this.isTrustedAppContents(mainWindow.webContents)) {
         this._systemAudioCaptureArmed = false;
         logger.error("Cannot start system audio capture: trusted main window is unavailable");
-        speechService.stopRecording();
+        if (this._usingCloudSpeech) {
+          cloudSpeechClient.stopSession().catch(() => {});
+        } else {
+          speechService.stopRecording();
+        }
         return;
       }
       logger.info("Requesting system audio capture in trusted main window", {
         webContentsId: mainWindow.webContents.id,
         frameUrl: mainWindow.webContents.getURL(),
-        origin: mainWindow.webContents.mainFrame.origin
+        origin: mainWindow.webContents.mainFrame.origin,
+        mode: this._usingCloudSpeech ? "cloud" : "local"
       });
       mainWindow.webContents.send("system-audio-capture-requested");
+    };
+
+    speechService.on("recording-started", () => {
+      windowManager.handleRecordingStarted();
     });
+
+    speechService.on("capture-requested", onCaptureRequested);
 
     speechService.on("recording-stopped", () => {
       this._systemAudioCaptureArmed = false;
@@ -699,23 +820,217 @@ class ApplicationController {
     });
 
     speechService.on("status", (status) => {
-      this.speechAvailable = speechService.isAvailable ? speechService.isAvailable() : false;
-      BrowserWindow.getAllWindows().forEach((window) => {
-        window.webContents.send("speech-status", { status, available: this.speechAvailable });
-      });
-      // Also broadcast availability specifically
-      BrowserWindow.getAllWindows().forEach((window) => {
-        window.webContents.send("speech-availability", { available: this.speechAvailable });
+      this.refreshSpeechAvailability().then((available) => {
+        BrowserWindow.getAllWindows().forEach((window) => {
+          window.webContents.send("speech-status", { status, available });
+          window.webContents.send("speech-availability", { available });
+        });
       });
     });
 
     speechService.on("error", (error) => {
-      // In error, still compute availability
-      this.speechAvailable = speechService.isAvailable ? speechService.isAvailable() : false;
-      BrowserWindow.getAllWindows().forEach((window) => {
-        window.webContents.send("speech-error", { error, available: this.speechAvailable });
+      this.refreshSpeechAvailability().then((available) => {
+        BrowserWindow.getAllWindows().forEach((window) => {
+          window.webContents.send("speech-error", { error, available });
+        });
       });
     });
+
+    cloudSpeechClient.on("capture-requested", onCaptureRequested);
+    cloudSpeechClient.on("recording-started", () => {
+      windowManager.handleRecordingStarted();
+    });
+    cloudSpeechClient.on("recording-stopped", () => {
+      this._systemAudioCaptureArmed = false;
+      this._usingCloudSpeech = false;
+      if (windowManager.isRecording) {
+        windowManager.handleRecordingStopped();
+      }
+    });
+    cloudSpeechClient.on("transcription", (text) => {
+      this.handleTranscriptionFragment(text);
+    });
+    cloudSpeechClient.on("interim-transcription", (text, details = {}) => {
+      BrowserWindow.getAllWindows().forEach((window) => {
+        window.webContents.send("interim-transcription", { text, ...details, mode: "cloud" });
+      });
+    });
+    cloudSpeechClient.on("status", (status) => {
+      this.refreshSpeechAvailability().then((available) => {
+        BrowserWindow.getAllWindows().forEach((window) => {
+          window.webContents.send("speech-status", { status, available, mode: "cloud" });
+          window.webContents.send("speech-availability", { available });
+        });
+      });
+    });
+    cloudSpeechClient.on("error", (error) => {
+      this.refreshSpeechAvailability().then((available) => {
+        BrowserWindow.getAllWindows().forEach((window) => {
+          window.webContents.send("speech-error", { error, available, mode: "cloud" });
+        });
+      });
+    });
+    cloudSpeechClient.on("llm-start", (msg) => this.handleCloudLlmStart(msg));
+    cloudSpeechClient.on("llm-delta", (delta) => this.handleCloudLlmDelta(delta));
+    cloudSpeechClient.on("llm-done", (msg) => this.handleCloudLlmDone(msg));
+    cloudSpeechClient.on("llm-error", (msg) => this.handleCloudLlmError(msg));
+  }
+
+  async refreshSpeechAvailability() {
+    const localAvailable = speechService.isAvailable ? speechService.isAvailable() : false;
+    let cloudAvailable = false;
+    try {
+      cloudAvailable = await cloudSpeechClient.isAvailable();
+    } catch (_) {
+      cloudAvailable = false;
+    }
+    this.speechAvailable = !!(localAvailable || cloudAvailable);
+    return this.speechAvailable;
+  }
+
+  async shouldUseCloudSpeech() {
+    if (process.env.OPENCLUELY_CLOUD_SPEECH === "0") return false;
+    const access = await authService.getManagedAccess();
+    if (!access.entitled) return false;
+    const status = await cloudSpeechClient.fetchStatus({ force: true });
+    return !!status.available;
+  }
+
+  buildCloudSpeechPrompt() {
+    try {
+      const { promptLoader } = require("./prompt-loader");
+      const skillPrompt = promptLoader.getSkillPrompt(this.activeSkill, this.codingLanguage) || "";
+      const context = providerManager.getCandidateContext?.() || {};
+      const extras = [
+        context.candidateContext ? `CANDIDATE CONTEXT:\n${context.candidateContext}` : "",
+        context.resume ? `RESUME:\n${context.resume}` : "",
+        context.jobDescription ? `JOB DESCRIPTION:\n${context.jobDescription}` : "",
+      ].filter(Boolean);
+      return [skillPrompt, ...extras].filter(Boolean).join("\n\n");
+    } catch (err) {
+      logger.warn("Could not build cloud speech prompt", { error: err.message });
+      return "";
+    }
+  }
+
+  async startSpeechCapture() {
+    const useCloud = await this.shouldUseCloudSpeech();
+    this._systemAudioCaptureArmed = true;
+    this._audioChunkDiagnostic = { startedAt: Date.now(), chunks: 0, bytes: 0, peakRms: 0 };
+
+    if (useCloud) {
+      try {
+        this._usingCloudSpeech = true;
+        this._cloudSpeechAutoRespond = process.env.OPENCLUELY_CLOUD_SPEECH_AUTO_LLM !== "0";
+        const history = sessionManager.getConversationHistory(15).map((entry) => ({
+          role: entry.role === "model" || entry.role === "assistant" ? "assistant" : "user",
+          content: entry.content,
+        }));
+        const status = await cloudSpeechClient.startSession({
+          prompt: this.buildCloudSpeechPrompt(),
+          history,
+          skill: this.activeSkill,
+          autoRespond: this._cloudSpeechAutoRespond,
+        });
+        logger.info("Cloud speech session started", {
+          sessionId: status.sessionId,
+          skill: this.activeSkill,
+          autoRespond: this._cloudSpeechAutoRespond,
+        });
+        if (!status.isRecording) this._systemAudioCaptureArmed = false;
+        return { ...status, mode: "cloud", autoRespond: this._cloudSpeechAutoRespond };
+      } catch (err) {
+        this._usingCloudSpeech = false;
+        this._cloudSpeechAutoRespond = false;
+        logger.warn("Cloud speech unavailable, falling back to local speech", {
+          error: err.message,
+          code: err.code,
+        });
+        windowManager.broadcastToAllWindows("speech-error", {
+          error: `Cloud speech unavailable (${err.code || "FALLBACK"}): ${err.message}. Using local speech.`,
+          available: true,
+          mode: "local-fallback",
+        });
+      }
+    }
+
+    this._usingCloudSpeech = false;
+    this._cloudSpeechAutoRespond = false;
+    speechService.startRecording();
+    const status = speechService.getStatus();
+    if (!status.isRecording) this._systemAudioCaptureArmed = false;
+    return { ...status, mode: "local" };
+  }
+
+  async stopSpeechCapture() {
+    this._systemAudioCaptureArmed = false;
+    windowManager.handleRecordingStopped();
+    if (this._usingCloudSpeech || cloudSpeechClient.getStatus().isRecording) {
+      this._usingCloudSpeech = false;
+      this._cloudSpeechAutoRespond = false;
+      return { ...(await cloudSpeechClient.stopSession()), mode: "cloud" };
+    }
+    this._cloudSpeechAutoRespond = false;
+    speechService.stopRecording();
+    return { ...speechService.getStatus(), mode: "local" };
+  }
+
+  handleCloudLlmStart(msg = {}) {
+    this._responseSeq = (this._responseSeq || 0) + 1;
+    this._cloudLlmMessageId = `cloud-${Date.now()}-${this._responseSeq}`;
+    const messageId = this._cloudLlmMessageId;
+    if (msg.text) {
+      sessionManager.addUserInput(msg.text, "cloud_speech");
+    }
+    if (this.remoteService) {
+      this.remoteService.onLLMResponseStart(messageId, this.activeSkill);
+    }
+    windowManager.broadcastToAllWindows("transcription-llm-response-start", {
+      messageId,
+      skill: this.activeSkill,
+      mode: "managed-cloud-speech",
+    });
+    windowManager.showLLMLoading();
+  }
+
+  handleCloudLlmDelta(delta) {
+    const messageId = this._cloudLlmMessageId;
+    if (!messageId || !delta) return;
+    if (this.remoteService) this.remoteService.onLLMResponseChunk(messageId, delta);
+    windowManager.broadcastToAllWindows("transcription-llm-response-chunk", {
+      messageId,
+      delta,
+      mode: "managed-cloud-speech",
+    });
+  }
+
+  handleCloudLlmDone(msg = {}) {
+    const messageId = this._cloudLlmMessageId;
+    const response = String(msg.response || "");
+    const metadata = {
+      ...(msg.metadata || {}),
+      messageId,
+      skill: this.activeSkill,
+      mode: "managed-cloud-speech",
+    };
+    if (this.remoteService && messageId) {
+      this.remoteService.onLLMResponseDone(messageId, response, metadata);
+    }
+    sessionManager.addModelResponse(response, {
+      skill: this.activeSkill,
+      mode: "managed-cloud-speech",
+    });
+    this.broadcastTranscriptionLLMResponse({ response, metadata });
+    windowManager.showLLMResponse(response, metadata);
+    this._cloudLlmMessageId = null;
+  }
+
+  handleCloudLlmError(msg = {}) {
+    const message = msg.message || "Cloud speech AI failed";
+    logger.error("Cloud speech LLM failed", { error: message, code: msg.error });
+    windowManager.hideLLMResponse();
+    this.broadcastLLMError(message, { mode: "managed-cloud-speech" });
+    this._cloudLlmMessageId = null;
   }
 
   setupIPCHandlers() {
@@ -735,11 +1050,11 @@ class ApplicationController {
       }
     });
     
-    ipcMain.handle("get-speech-availability", () => {
-      return speechService.isAvailable ? speechService.isAvailable() : false;
+    ipcMain.handle("get-speech-availability", async () => {
+      return this.refreshSpeechAvailability();
     });
 
-    ipcMain.handle("start-speech-recognition", (event) => {
+    ipcMain.handle("start-speech-recognition", async (event) => {
       const sourceWindow = this.getApplicationWindowType(event.sender);
       if (!this.isTrustedAppContents(event.sender) || !["main", "chat"].includes(sourceWindow)) {
         logger.warn("Rejected speech toggle from untrusted window", {
@@ -748,19 +1063,14 @@ class ApplicationController {
         });
         throw new Error("Speech capture can only be started from the app audio toggle.");
       }
-      this._systemAudioCaptureArmed = true;
-      this._audioChunkDiagnostic = { startedAt: Date.now(), chunks: 0, bytes: 0, peakRms: 0 };
       logger.info("System audio capture armed by app toggle", {
         sourceWindow,
         senderId: event.sender.id
       });
-      speechService.startRecording();
-      const status = speechService.getStatus();
-      if (!status.isRecording) this._systemAudioCaptureArmed = false;
-      return status;
+      return this.startSpeechCapture();
     });
 
-    ipcMain.handle("stop-speech-recognition", (event) => {
+    ipcMain.handle("stop-speech-recognition", async (event) => {
       const sourceWindow = this.getApplicationWindowType(event.sender);
       if (!this.isTrustedAppContents(event.sender) || !["main", "chat"].includes(sourceWindow)) {
         logger.warn("Rejected speech stop from untrusted window", {
@@ -769,12 +1079,7 @@ class ApplicationController {
         });
         throw new Error("Speech capture can only be stopped from the app audio toggle.");
       }
-      this._systemAudioCaptureArmed = false;
-      // Stop renderer loopback immediately; final speech recognition can then
-      // finish against the already captured audio without accepting more.
-      windowManager.handleRecordingStopped();
-      speechService.stopRecording();
-      return speechService.getStatus();
+      return this.stopSpeechCapture();
     });
 
     ipcMain.handle("flush-speech-for-submit", async (event) => {
@@ -786,11 +1091,28 @@ class ApplicationController {
         });
         throw new Error("Only the chat window can finalize captured speech for submission.");
       }
+      const usingCloud = this._usingCloudSpeech || cloudSpeechClient.getStatus().isRecording;
       logger.info("Finalizing buffered speech at chat submission boundary", {
-        captureActive: speechService.getStatus().isRecording,
-        provider: speechService.getStatus().provider
+        captureActive: usingCloud ? cloudSpeechClient.getStatus().isRecording : speechService.getStatus().isRecording,
+        provider: usingCloud ? "cloud-azure" : speechService.getStatus().provider,
+        autoRespond: !!this._cloudSpeechAutoRespond,
       });
-      await speechService.flushCurrentAudioForSubmit();
+      // Cloud auto-LLM already answered finals on the server — do not hand
+      // the same speech text back to Submit or we double-call managed AI.
+      if (usingCloud && this._cloudSpeechAutoRespond) {
+        this._pendingSpeechTranscripts = [];
+        return {
+          success: true,
+          transcripts: [],
+          throughId: 0,
+          autoResponded: true,
+        };
+      }
+      if (usingCloud) {
+        await cloudSpeechClient.flushCurrentAudioForSubmit();
+      } else {
+        await speechService.flushCurrentAudioForSubmit();
+      }
       const transcripts = this._pendingSpeechTranscripts.slice();
       return {
         success: true,
@@ -816,14 +1138,17 @@ class ApplicationController {
       return { success: true, discardedCount };
     });
 
-    // Raw PCM audio captured by the renderer's Web Audio API (Windows Whisper path)
+    // Raw PCM audio captured by the renderer's Web Audio API (Windows Whisper / cloud path)
     ipcMain.on("audio-chunk", (event, data) => {
       const mainWindow = windowManager.getWindow("main");
+      const captureActive = this._usingCloudSpeech
+        ? cloudSpeechClient.getStatus().isRecording
+        : speechService.getStatus().isRecording;
       if (this._systemAudioCaptureArmed
         && mainWindow
         && !mainWindow.isDestroyed()
         && event.sender === mainWindow.webContents
-        && speechService.getStatus().isRecording
+        && captureActive
         && data
         && data.buffer) {
         const chunk = Buffer.from(data.buffer);
@@ -845,6 +1170,7 @@ class ApplicationController {
             bytes: diagnostic.bytes,
             peakRms: Number(diagnostic.peakRms.toFixed(5)),
             latestRms: Number(rms.toFixed(5)),
+            mode: this._usingCloudSpeech ? "cloud" : "local",
             source: "Windows system loopback; no microphone device requested"
           });
           diagnostic.startedAt = now;
@@ -852,7 +1178,11 @@ class ApplicationController {
           diagnostic.bytes = 0;
           diagnostic.peakRms = 0;
         }
-        speechService.handleAudioChunkFromRenderer(chunk);
+        if (this._usingCloudSpeech) {
+          cloudSpeechClient.handleAudioChunkFromRenderer(chunk);
+        } else {
+          speechService.handleAudioChunkFromRenderer(chunk);
+        }
       }
     });
 
@@ -873,15 +1203,25 @@ class ApplicationController {
 
     ipcMain.on("system-audio-capture-ready", (event, details = {}) => {
       const mainWindow = windowManager.getWindow("main");
+      const captureActive = this._usingCloudSpeech
+        ? cloudSpeechClient.getStatus().isRecording
+        : speechService.getStatus().isRecording;
       if (!this._systemAudioCaptureArmed || !mainWindow || mainWindow.isDestroyed()
-        || event.sender !== mainWindow.webContents || !speechService.getStatus().isRecording) {
+        || event.sender !== mainWindow.webContents || !captureActive) {
         logger.warn("Ignored system audio ready event from an unexpected renderer", {
           senderId: event.sender && event.sender.id
         });
         return;
       }
-      logger.info("Renderer system audio stream initialized", details);
-      speechService.markSystemAudioCaptureReady();
+      logger.info("Renderer system audio stream initialized", {
+        ...details,
+        mode: this._usingCloudSpeech ? "cloud" : "local",
+      });
+      if (this._usingCloudSpeech) {
+        cloudSpeechClient.markSystemAudioCaptureReady();
+      } else {
+        speechService.markSystemAudioCaptureReady();
+      }
     });
 
     ipcMain.on("chat-window-ready", () => {
@@ -893,16 +1233,14 @@ class ApplicationController {
       }, 1000);
     });
 
-    ipcMain.on("main-window-ready", () => {
+    ipcMain.on("main-window-ready", async () => {
       // Re-check availability whenever the main overlay finishes loading;
       // this covers first-run where the window was hidden during onboarding.
-      this.speechAvailable = speechService.isAvailable
-        ? speechService.isAvailable()
-        : false;
+      const available = await this.refreshSpeechAvailability();
       const { BrowserWindow } = require("electron");
       BrowserWindow.getAllWindows().forEach((win) => {
         if (!win.isDestroyed()) {
-          win.webContents.send("speech-availability", { available: this.speechAvailable });
+          win.webContents.send("speech-availability", { available });
         }
       });
     });
@@ -1156,6 +1494,122 @@ class ApplicationController {
       return this.getSettings();
     });
 
+    ipcMain.handle("auth-get-status", async () => {
+      try {
+        return await authService.getStatus();
+      } catch (error) {
+        return {
+          loggedIn: false,
+          apiBaseUrl: authService.getApiBaseUrlValue(),
+          loginUrl: authService.getLoginUrl(),
+          user: null,
+          error: error.message,
+        };
+      }
+    });
+
+    ipcMain.handle("auth-login", async () => {
+      if (this._authLoginInFlight) {
+        return {
+          success: false,
+          error: "Login already in progress. Finish sign-in in the browser tab that just opened, or wait a moment.",
+        };
+      }
+
+      this._authLoginInFlight = true;
+      try {
+        const ping = await authService.pingApi();
+        if (!ping.ok) {
+          return {
+            success: false,
+            error: `API not reachable at ${authService.getApiBaseUrlValue()} (${ping.error || ping.status}). Start the server with: cd server && npm run dev`,
+          };
+        }
+
+        const { shell } = require("electron");
+        const state = authService.createLoginState();
+        const loginUrl = authService.getLoginUrl(state);
+        logger.info("Starting desktop login poll", { loginUrl: loginUrl.split("?")[0], state });
+        this.broadcastAuthChanged({
+          success: false,
+          pending: true,
+          user: null,
+          error: "Waiting for browser sign-in… keep the new browser tab open.",
+        });
+        await shell.openExternal(loginUrl);
+
+        const me = await authService.pollLogin(state, { timeoutMs: 180000, intervalMs: 1200 });
+        const payload = {
+          success: !!me.ok,
+          user: me.ok ? me.user : null,
+          error: me.ok ? null : me.message,
+          loginUrl,
+        };
+        this.broadcastAuthChanged(payload);
+        if (me.ok) {
+          try {
+            windowManager.showSettings();
+          } catch (_) {}
+        }
+        authService.clearEntitlementCache();
+        logger.info("Desktop login poll finished", {
+          loggedIn: !!me.ok,
+          email: me.user?.email || null,
+          error: me.ok ? null : me.message,
+        });
+        return payload;
+      } catch (error) {
+        logger.warn("Login failed", { error: error.message });
+        this.broadcastAuthChanged({ success: false, user: null, error: error.message });
+        return { success: false, error: error.message };
+      } finally {
+        this._authLoginInFlight = false;
+      }
+    });
+
+    ipcMain.handle("auth-logout", async () => {
+      try {
+        authService.clearSession();
+        authService.clearEntitlementCache();
+        const payload = { success: true, user: null };
+        this.broadcastAuthChanged(payload);
+        return payload;
+      } catch (error) {
+        return { success: false, error: error.message };
+      }
+    });
+
+    ipcMain.handle("auth-get-me", async () => {
+      try {
+        authService.clearEntitlementCache();
+        return await authService.fetchMe();
+      } catch (error) {
+        return { ok: false, error: "AUTH_REQUIRED", message: error.message };
+      }
+    });
+
+    ipcMain.handle("auth-clear-entitlement-cache", async () => {
+      authService.clearEntitlementCache();
+      try {
+        await cloudSpeechClient.fetchStatus({ force: true });
+      } catch (_) {}
+      return { ok: true };
+    });
+
+    ipcMain.handle("auth-start-checkout", async () => {
+      try {
+        authService.clearEntitlementCache();
+        const result = await authService.startCheckout();
+        if (result?.checkoutUrl) {
+          const { shell } = require("electron");
+          await shell.openExternal(result.checkoutUrl);
+        }
+        return result;
+      } catch (error) {
+        return { ok: false, error: "CHECKOUT_FAILED", message: error.message };
+      }
+    });
+
     // First-run onboarding status — renderer can query to know whether
     // to show the welcome banner / prompt for API-key entry.
     ipcMain.handle("get-first-run-status", () => {
@@ -1372,8 +1826,8 @@ class ApplicationController {
     });
   }
 
-  toggleSpeechRecognition() {
-    const isAvailable = typeof speechService.isAvailable === 'function' ? speechService.isAvailable() : !!speechService.getStatus?.().isInitialized;
+  async toggleSpeechRecognition() {
+    const isAvailable = await this.refreshSpeechAvailability();
     if (!isAvailable) {
       logger.warn("Speech recognition unavailable; toggle ignored");
       try {
@@ -1382,23 +1836,22 @@ class ApplicationController {
       } catch (e) {}
       return;
     }
-    const currentStatus = speechService.getStatus();
-    if (currentStatus.isRecording) {
+    const recording = this._usingCloudSpeech
+      ? cloudSpeechClient.getStatus().isRecording
+      : speechService.getStatus().isRecording;
+    if (recording) {
       try {
-        this._systemAudioCaptureArmed = false;
-        windowManager.handleRecordingStopped();
-        speechService.stopRecording();
+        await this.stopSpeechCapture();
         logger.info("Speech recognition stopped via global shortcut");
       } catch (error) {
         logger.error("Error stopping speech recognition:", error);
       }
     } else {
       try {
-        this._systemAudioCaptureArmed = true;
-        speechService.startRecording();
-        if (!speechService.getStatus().isRecording) this._systemAudioCaptureArmed = false;
+        const status = await this.startSpeechCapture();
+        if (!status.isRecording) this._systemAudioCaptureArmed = false;
         windowManager.showChatWindow();
-        logger.info("Speech recognition started via global shortcut");
+        logger.info("Speech recognition started via global shortcut", { mode: status.mode });
       } catch (error) {
         logger.error("Error starting speech recognition:", error);
       }
@@ -1732,6 +2185,17 @@ class ApplicationController {
     }
 
     const data = { text: fragment };
+    // Cloud auto-LLM answers on the server; still show the transcript, but do
+    // not buffer it for Submit (avoids a second managed AI call).
+    if (this._usingCloudSpeech && this._cloudSpeechAutoRespond) {
+      logger.info("Cloud speech transcript shown; skipped Submit buffer (autoRespond)", {
+        requestId,
+        textLength: fragment.length,
+      });
+      this.sendToVoiceResponseWindows("transcription-received", data);
+      return;
+    }
+
     // Keep unsubmitted speech out of session memory and away from the LLM.
     // Retain it in main so Submit can retrieve one consistent text snapshot,
     // even when the response target hides live transcript bubbles in chat.
@@ -2398,5 +2862,13 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   const controller = new ApplicationController();
-  app.on("second-instance", () => controller.handleSecondInstance());
+  // Register early on macOS so open-url works before ready.
+  if (process.defaultApp) {
+    if (process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient("opencluely", process.execPath, [path.resolve(process.argv[1])]);
+    }
+  } else {
+    app.setAsDefaultProtocolClient("opencluely");
+  }
+  app.on("second-instance", (_event, argv) => controller.handleSecondInstance(argv));
 }

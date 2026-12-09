@@ -62,11 +62,20 @@ function languageDisplayName(programmingLanguage) {
 }
 
 class ProviderManager {
-  constructor({ geminiService, credentialStore, openaiProvider = new OpenAIProvider(), getCandidateContext = () => ({}) } = {}) {
+  constructor({
+    geminiService,
+    credentialStore,
+    openaiProvider = new OpenAIProvider(),
+    getCandidateContext = () => ({}),
+    getManagedAccess = async () => ({ entitled: false, mode: 'byok' }),
+    managedAiClient = null,
+  } = {}) {
     this.gemini = geminiService;
     this.credentials = credentialStore;
     this.openai = openaiProvider;
     this.getCandidateContext = getCandidateContext;
+    this.getManagedAccess = getManagedAccess;
+    this.managedAiClient = managedAiClient;
     this.geminiQueue = Promise.resolve();
   }
 
@@ -75,6 +84,34 @@ class ProviderManager {
     const openai = !!(usableKey(this.credentials?.get('openai')) || usableKey(process.env.OPENAI_API_KEY));
     const free = !!(usableKey(this.credentials?.get('geminiFree')) || usableKey(process.env.GEMINI_FREE_API_KEY));
     return { configured: { openai, geminiPaid: paid, geminiFree: free }, preferredProvider: openai ? 'OpenAI' : paid ? 'Gemini (paid)' : free ? 'Gemini (free)' : 'Not configured', model: this.openai.model || DEFAULT_MODEL };
+  }
+
+  async _tryManaged(textRequest, options) {
+    if (!this.managedAiClient || !this.getManagedAccess) return null;
+    // Image screenshot path still uses local BYOK providers for now.
+    if (!textRequest?.prompt && textRequest?.instructions) return null;
+
+    const access = await this.getManagedAccess();
+    if (!access?.entitled) return null;
+
+    options.onRequestStart?.('OpenCluely Managed');
+    const result = await this.managedAiClient.generateText({
+      prompt: textRequest.prompt,
+      history: textRequest.history,
+      text: textRequest.text,
+      skill: options.activeSkill,
+      onDelta: options.onDelta,
+    });
+    options.onFirstToken?.('OpenCluely Managed');
+    return {
+      ...result,
+      metadata: {
+        ...result.metadata,
+        provider: result.metadata?.provider || 'OpenCluely Managed',
+        mode: 'managed',
+        requestId: options.requestId,
+      },
+    };
   }
 
   _geminiKey(tier) {
@@ -129,6 +166,15 @@ class ProviderManager {
   }
 
   async _run(textRequest, options) {
+    try {
+      const managed = await this._tryManaged(textRequest, options);
+      if (managed) return managed;
+    } catch (error) {
+      const code = error?.code || '';
+      // Fall through to BYOK only for auth/entitlement problems; provider failures stay visible.
+      if (!['AUTH_REQUIRED', 'ENTITLEMENT_REQUIRED'].includes(code)) throw error;
+    }
+
     const providers = [];
     const openaiKey = usableKey(this.credentials?.get('openai')) || usableKey(process.env.OPENAI_API_KEY);
     const paidKey = this._geminiKey('paid');
@@ -136,7 +182,9 @@ class ProviderManager {
     if (openaiKey) providers.push({ name: 'OpenAI', apiKey: openaiKey });
     if (paidKey) providers.push({ name: 'Gemini (paid)', apiKey: paidKey });
     if (freeKey && freeKey !== paidKey) providers.push({ name: 'Gemini (free)', apiKey: freeKey });
-    if (!providers.length) throw new Error('No LLM provider is configured. Add an OpenAI or Gemini API key in Settings.');
+    if (!providers.length) {
+      throw new Error('No LLM provider is configured. Log in with managed access, or add an OpenAI/Gemini API key in Settings.');
+    }
 
     const startedAt = performance.now();
     const attempts = [];

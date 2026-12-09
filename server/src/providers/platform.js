@@ -1,0 +1,198 @@
+function getPlatformOpenAiKey() {
+  return String(process.env.OPENAI_API_KEY || '').trim();
+}
+
+function getPlatformGeminiKey() {
+  return String(
+    process.env.GEMINI_PAID_API_KEY
+      || process.env.GEMINI_API_KEY
+      || process.env.GEMINI_FREE_API_KEY
+      || ''
+  ).trim();
+}
+
+function isPlatformAiConfigured() {
+  return !!(getPlatformOpenAiKey() || getPlatformGeminiKey());
+}
+
+function getPreferredPlatformProvider() {
+  if (getPlatformOpenAiKey()) return 'openai';
+  if (getPlatformGeminiKey()) return 'gemini';
+  return null;
+}
+
+async function streamOpenAiText({ prompt, history = [], text, onDelta }) {
+  const apiKey = getPlatformOpenAiKey();
+  if (!apiKey) throw Object.assign(new Error('OPENAI_API_KEY is not configured on the server'), { status: 503, code: 'PROVIDER_UNAVAILABLE', expose: true });
+
+  const model = process.env.OPENAI_MODEL || 'gpt-4.1-mini';
+  const input = (history || [])
+    .filter((turn) => turn?.content)
+    .map((turn) => ({
+      role: turn.role === 'model' || turn.role === 'assistant' ? 'assistant' : 'user',
+      content: turn.content,
+    }));
+  input.push({ role: 'user', content: text });
+
+  const response = await fetch('https://api.openai.com/v1/responses', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model,
+      instructions: prompt || '',
+      input,
+      max_output_tokens: 4096,
+      stream: true,
+      store: false,
+    }),
+    signal: AbortSignal.timeout(Number(process.env.AI_TIMEOUT_MS || 60000)),
+  });
+
+  if (!response.ok) {
+    let body = {};
+    try { body = await response.json(); } catch (_) {}
+    throw Object.assign(new Error(body?.error?.message || `OpenAI HTTP ${response.status}`), {
+      status: response.status,
+      code: 'PROVIDER_ERROR',
+      expose: true,
+    });
+  }
+
+  let answer = '';
+  let buffer = '';
+  const consume = (eventText) => {
+    const data = eventText
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trim())
+      .join('\n');
+    if (!data || data === '[DONE]') return;
+    let event;
+    try { event = JSON.parse(data); } catch (_) { return; }
+    if (event.type === 'response.output_text.delta' && event.delta) {
+      answer += event.delta;
+      onDelta?.(event.delta);
+    }
+  };
+
+  for await (const chunk of response.body) {
+    buffer += Buffer.from(chunk).toString('utf8');
+    let boundary;
+    while ((boundary = /\r?\n\r?\n/.exec(buffer)) !== null) {
+      consume(buffer.slice(0, boundary.index));
+      buffer = buffer.slice(boundary.index + boundary[0].length);
+    }
+  }
+  if (buffer.trim()) consume(buffer);
+  if (!answer.trim()) throw Object.assign(new Error('OpenAI returned an empty response'), { status: 502, code: 'PROVIDER_ERROR', expose: true });
+
+  return {
+    response: answer.trim(),
+    metadata: { provider: 'OpenAI', model, mode: 'managed' },
+  };
+}
+
+async function streamGeminiText({ prompt, history = [], text, onDelta }) {
+  const apiKey = getPlatformGeminiKey();
+  if (!apiKey) throw Object.assign(new Error('GEMINI_API_KEY is not configured on the server'), { status: 503, code: 'PROVIDER_UNAVAILABLE', expose: true });
+
+  const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+  const contents = [];
+  for (const turn of history || []) {
+    if (!turn?.content) continue;
+    contents.push({
+      role: turn.role === 'assistant' || turn.role === 'model' ? 'model' : 'user',
+      parts: [{ text: turn.content }],
+    });
+  }
+  contents.push({ role: 'user', parts: [{ text }] });
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: prompt ? { parts: [{ text: prompt }] } : undefined,
+      contents,
+      generationConfig: { maxOutputTokens: 4096 },
+    }),
+    signal: AbortSignal.timeout(Number(process.env.AI_TIMEOUT_MS || 60000)),
+  });
+
+  if (!response.ok) {
+    let body = {};
+    try { body = await response.json(); } catch (_) {}
+    throw Object.assign(new Error(body?.error?.message || `Gemini HTTP ${response.status}`), {
+      status: response.status,
+      code: 'PROVIDER_ERROR',
+      expose: true,
+    });
+  }
+
+  let answer = '';
+  let buffer = '';
+  const consume = (eventText) => {
+    const data = eventText
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trim())
+      .join('\n');
+    if (!data || data === '[DONE]') return;
+    let event;
+    try { event = JSON.parse(data); } catch (_) { return; }
+    const pieces = event?.candidates?.[0]?.content?.parts || [];
+    for (const part of pieces) {
+      if (part.text) {
+        answer += part.text;
+        onDelta?.(part.text);
+      }
+    }
+  };
+
+  for await (const chunk of response.body) {
+    buffer += Buffer.from(chunk).toString('utf8');
+    let boundary;
+    while ((boundary = /\r?\n\r?\n/.exec(buffer)) !== null) {
+      consume(buffer.slice(0, boundary.index));
+      buffer = buffer.slice(boundary.index + boundary[0].length);
+    }
+  }
+  if (buffer.trim()) consume(buffer);
+  if (!answer.trim()) throw Object.assign(new Error('Gemini returned an empty response'), { status: 502, code: 'PROVIDER_ERROR', expose: true });
+
+  return {
+    response: answer.trim(),
+    metadata: { provider: 'Gemini', model, mode: 'managed' },
+  };
+}
+
+async function generateManagedText(payload, onDelta) {
+  const preferred = getPreferredPlatformProvider();
+  if (!preferred) {
+    throw Object.assign(new Error('No platform AI key configured. Set OPENAI_API_KEY or GEMINI_API_KEY on the server.'), {
+      status: 503,
+      code: 'PROVIDER_UNAVAILABLE',
+      expose: true,
+    });
+  }
+
+  if (preferred === 'openai') {
+    try {
+      return await streamOpenAiText({ ...payload, onDelta });
+    } catch (err) {
+      console.error('[managed-ai] OpenAI failed, trying Gemini fallback:', err.message);
+      if (getPlatformGeminiKey()) return streamGeminiText({ ...payload, onDelta });
+      throw err;
+    }
+  }
+  return streamGeminiText({ ...payload, onDelta });
+}
+
+module.exports = {
+  isPlatformAiConfigured,
+  getPreferredPlatformProvider,
+  generateManagedText,
+};

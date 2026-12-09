@@ -1,0 +1,105 @@
+# OpenCluely Phase 2 API
+
+Minimal Node.js backend for accounts, subscriptions, and (later) managed AI.
+
+## Setup
+
+```bash
+cd server
+cp .env.example .env
+# Put Neon DATABASE_URL + Clerk keys in .env
+npm install
+npm run migrate
+npm run db:ping
+npm run dev
+```
+
+API: `http://localhost:8787`  
+Health: `http://localhost:8787/health`  
+Desktop login page: `http://localhost:8787/auth/desktop`
+
+## Clerk login
+
+1. Create an application at [dashboard.clerk.com](https://dashboard.clerk.com).
+2. Copy **Publishable key** and **Secret key** into `server/.env`.
+3. Restart the API, open Settings in Electron → **Log in**.
+4. Finish Google sign-in in the browser tab opened by the app.
+
+## Free tester access
+
+```env
+FREE_ACCESS_EMAILS=siddhant.raj756@gmail.com
+```
+
+That email gets managed-AI entitlement without Razorpay.
+
+## Razorpay billing
+
+1. Create keys in Razorpay Dashboard (test mode is fine).
+2. Add to `server/.env`:
+
+```env
+RAZORPAY_KEY_ID=rzp_test_...
+RAZORPAY_KEY_SECRET=...
+RAZORPAY_WEBHOOK_SECRET=...
+PLAN_PRICE_PAISE=49900
+```
+
+3. Webhook URL (for local use ngrok/cloudflared): `https://YOUR_HOST/v1/webhooks/razorpay`
+   Subscribe to `payment.captured` (and optionally `order.paid`).
+4. In the app: **Subscribe** opens `/billing/pay/:id`. After payment, click **Refresh**.
+
+Electron API base (optional):
+
+```env
+OPENCLUELY_API_URL=http://127.0.0.1:8787
+```
+
+## Managed AI proxy
+
+For subscribed / tester users, Electron calls:
+
+`POST /v1/ai/responses` (SSE)
+
+Add at least one platform key in `server/.env`:
+
+```env
+OPENAI_API_KEY=sk-...
+# or
+GEMINI_API_KEY=...
+MANAGED_MONTHLY_REQUEST_LIMIT=500
+```
+
+- Entitled users → managed proxy  
+- Everyone else → existing BYOK local keys
+
+## Managed cloud speech (Azure STT → LLM)
+
+Entitled users can stream 16 kHz mono PCM over WebSocket. The server runs Azure Speech, then (by default) managed LLM with the skill system prompt.
+
+```env
+AZURE_SPEECH_KEY=...
+AZURE_SPEECH_REGION=eastus
+```
+
+API:
+
+- `GET /v1/speech/status` — entitlement + Azure configured?
+- `POST /v1/speech/sessions` — create session (`prompt`, `history`, `skill`, `autoRespond`)
+- `WS /v1/speech/ws?sessionId=...&token=...` — binary PCM in; JSON events out (`interim`, `final`, `llm_delta`, `llm_done`)
+
+Electron: logged-in entitled accounts use cloud speech automatically; otherwise local Whisper / BYOK Azure. Set `OPENCLUELY_CLOUD_SPEECH=0` to force local. Set `OPENCLUELY_CLOUD_SPEECH_AUTO_LLM=0` for STT-only (Submit still uses managed AI).
+
+## Scripts
+
+| Command | Purpose |
+|---------|---------|
+| `npm run migrate` | Apply SQL migrations |
+| `npm run db:ping` | Test database connection |
+| `npm run dev` | Start API with file watch |
+| `npm start` | Start API |
+
+## Notes
+
+- Electron and the marketing site never connect to Postgres.
+- Razorpay and managed AI come after login works end to end.

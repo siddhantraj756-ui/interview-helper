@@ -133,6 +133,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getSettings: () => ipcRenderer.invoke('get-settings'),
   saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
 
+  // Account / Clerk login (Phase 2)
+  authGetStatus: () => ipcRenderer.invoke('auth-get-status'),
+  authLogin: () => ipcRenderer.invoke('auth-login'),
+  authLogout: () => ipcRenderer.invoke('auth-logout'),
+  authGetMe: () => ipcRenderer.invoke('auth-get-me'),
+  authClearEntitlementCache: () => ipcRenderer.invoke('auth-clear-entitlement-cache'),
+  authStartCheckout: () => ipcRenderer.invoke('auth-start-checkout'),
+  onAuthChanged: (callback) => {
+    const wrapped = (_event, payload) => {
+      try { callback(payload); } catch (e) { console.error('onAuthChanged error:', e); }
+    };
+    ipcRenderer.on('auth-changed', wrapped);
+    return () => ipcRenderer.removeListener('auth-changed', wrapped);
+  },
+
   // First-run onboarding
   getFirstRunStatus: () => ipcRenderer.invoke('get-first-run-status'),
   completeFirstRun: () => ipcRenderer.invoke('complete-first-run'),

@@ -161,6 +161,14 @@ class ChatWindowUI {
                     this.hideThinkingIndicator();
                     const metadata = data.metadata || {};
                     const timing = [];
+                    if (metadata.mode === 'managed' || metadata.mode === 'managed-cloud-speech' || data.mode === 'managed-cloud-speech') {
+                        timing.push('Mode: Managed');
+                    } else if (metadata.mode === 'byok') {
+                        timing.push('Mode: BYOK');
+                    }
+                    if (metadata.source === 'cloud-speech' || metadata.mode === 'managed-cloud-speech') {
+                        timing.push('Speech: Cloud');
+                    }
                     if (metadata.transcriptionProcessingMs != null) timing.push(`Transcription ${(metadata.transcriptionProcessingMs / 1000).toFixed(1)}s`);
                     if (metadata.provider) timing.push(metadata.provider);
                     if (metadata.model) timing.push(metadata.model);

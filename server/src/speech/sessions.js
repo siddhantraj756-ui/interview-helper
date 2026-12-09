@@ -1,0 +1,67 @@
+const crypto = require('crypto');
+
+const SESSION_TTL_MS = Number(process.env.SPEECH_SESSION_TTL_MS || 15 * 60 * 1000);
+const sessions = new Map();
+
+function createSpeechSession({ userId, email, prompt = '', history = [], skill = 'interview', autoRespond = true, language = 'en-US' }) {
+  const id = crypto.randomBytes(16).toString('hex');
+  const session = {
+    id,
+    userId,
+    email,
+    prompt: String(prompt || ''),
+    history: Array.isArray(history) ? history.slice(-20) : [],
+    skill: String(skill || 'interview'),
+    autoRespond: autoRespond !== false,
+    language: language || 'en-US',
+    createdAt: Date.now(),
+    expiresAt: Date.now() + SESSION_TTL_MS,
+    lastTranscript: '',
+    llmBusy: false,
+    closed: false,
+    recognizer: null,
+    send: null,
+  };
+  sessions.set(id, session);
+  return session;
+}
+
+function getSpeechSession(id) {
+  const session = sessions.get(id);
+  if (!session) return null;
+  if (session.closed || Date.now() > session.expiresAt) {
+    destroySpeechSession(id);
+    return null;
+  }
+  return session;
+}
+
+function destroySpeechSession(id) {
+  const session = sessions.get(id);
+  if (!session) return;
+  session.closed = true;
+  const recognizer = session.recognizer;
+  session.recognizer = null;
+  session.send = null;
+  sessions.delete(id);
+  if (recognizer) {
+    Promise.resolve(recognizer.stop()).catch(() => {});
+  }
+}
+
+function pruneSpeechSessions() {
+  const now = Date.now();
+  for (const [id, session] of sessions.entries()) {
+    if (session.closed || now > session.expiresAt) {
+      destroySpeechSession(id);
+    }
+  }
+}
+
+setInterval(pruneSpeechSessions, 60_000).unref?.();
+
+module.exports = {
+  createSpeechSession,
+  getSpeechSession,
+  destroySpeechSession,
+};

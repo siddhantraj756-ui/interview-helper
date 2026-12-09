@@ -1,0 +1,27 @@
+{
+  "name": "opencluely-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenCluely Phase 2 API — auth, subscriptions, managed AI proxy",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "migrate": "node scripts/migrate.js",
+    "db:ping": "node scripts/ping.js",
+    "users:list": "node scripts/list-users.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@clerk/backend": "^3.37.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "microsoft-cognitiveservices-speech-sdk": "^1.53.0",
+    "pg": "^8.13.3",
+    "razorpay": "^2.9.8",
+    "ws": "^8.23.1"
+  }
+}

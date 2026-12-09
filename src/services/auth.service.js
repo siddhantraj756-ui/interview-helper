@@ -1,0 +1,334 @@
+const http = require('http');
+const https = require('https');
+const crypto = require('crypto');
+const { URL } = require('url');
+
+const TOKEN_KEY = 'clerkAccessToken';
+
+function requestJson(method, urlString, { headers = {}, bodyObj } = {}) {
+  const body = bodyObj === undefined ? null : JSON.stringify(bodyObj);
+  const url = new URL(urlString);
+  const lib = url.protocol === 'https:' ? https : http;
+
+  return new Promise((resolve, reject) => {
+    const req = lib.request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port || (url.protocol === 'https:' ? 443 : 80),
+        path: `${url.pathname}${url.search}`,
+        method,
+        headers: {
+          Accept: 'application/json',
+          ...(body
+            ? {
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(body),
+              }
+            : {}),
+          ...headers,
+        },
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const raw = Buffer.concat(chunks).toString('utf8');
+          let json = {};
+          try {
+            json = raw ? JSON.parse(raw) : {};
+          } catch (_) {
+            json = { raw };
+          }
+          resolve({
+            ok: res.statusCode >= 200 && res.statusCode < 300,
+            status: res.statusCode,
+            body: json,
+          });
+        });
+      }
+    );
+
+    req.setTimeout(15000, () => {
+      req.destroy(new Error('API request timed out'));
+    });
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+class AuthService {
+  constructor({ credentialStore, getApiBaseUrl } = {}) {
+    this.credentials = credentialStore;
+    this.getApiBaseUrl = getApiBaseUrl || (() => process.env.OPENCLUELY_API_URL || 'http://127.0.0.1:8787');
+    this._loginAbort = null;
+  }
+
+  getApiBaseUrlValue() {
+    return String(this.getApiBaseUrl() || 'http://127.0.0.1:8787')
+      .replace(/\/$/, '')
+      .replace('://localhost', '://127.0.0.1');
+  }
+
+  getAccessToken() {
+    return this.credentials?.get(TOKEN_KEY) || '';
+  }
+
+  isLoggedIn() {
+    return !!this.getAccessToken();
+  }
+
+  saveAccessToken(token) {
+    if (!token || typeof token !== 'string') {
+      throw new Error('Missing access token');
+    }
+    this.credentials.save({ [TOKEN_KEY]: token.trim() });
+  }
+
+  clearSession() {
+    this.credentials.save({ [TOKEN_KEY]: null });
+  }
+
+  getLoginUrl(state) {
+    const base = `${this.getApiBaseUrlValue()}/auth/desktop`;
+    // Unique path per attempt so the browser cannot reuse an old tab/session page.
+    if (state) {
+      return `${base}/start/${encodeURIComponent(state)}?t=${Date.now()}`;
+    }
+    return base;
+  }
+
+  createLoginState() {
+    return crypto.randomUUID();
+  }
+
+  extractCallbackParams(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return { code: '', token: '' };
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'opencluely:') return { code: '', token: '' };
+      return {
+        code: parsed.searchParams.get('code') || '',
+        token: parsed.searchParams.get('token') || '',
+      };
+    } catch (_) {
+      const codeMatch = String(rawUrl).match(/[?&#]code=([^&#]+)/);
+      const tokenMatch = String(rawUrl).match(/[?&#]token=([^&#]+)/);
+      return {
+        code: codeMatch ? decodeURIComponent(codeMatch[1]) : '',
+        token: tokenMatch ? decodeURIComponent(tokenMatch[1]) : '',
+      };
+    }
+  }
+
+  async pingApi() {
+    const url = `${this.getApiBaseUrlValue()}/health`;
+    try {
+      const response = await requestJson('GET', url);
+      return {
+        ok: !!response.ok,
+        url,
+        status: response.status,
+        body: response.body,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        url,
+        error: err.code || err.message,
+      };
+    }
+  }
+
+  async exchangeHandoffCode(code) {
+    const url = `${this.getApiBaseUrlValue()}/auth/desktop/exchange`;
+    let response;
+    try {
+      response = await requestJson('POST', url, { bodyObj: { code } });
+    } catch (err) {
+      throw new Error(
+        `Cannot reach API at ${url} (${err.code || err.message}). Is the server running?`
+      );
+    }
+    if (!response.ok || !response.body.token) {
+      throw new Error(response.body.message || 'Could not exchange login code');
+    }
+    return response.body.token;
+  }
+
+  async pollLogin(state, { timeoutMs = 180000, intervalMs = 1500, signal } = {}) {
+    const started = Date.now();
+    const urlBase = `${this.getApiBaseUrlValue()}/auth/desktop/poll/${encodeURIComponent(state)}`;
+
+    while (Date.now() - started < timeoutMs) {
+      if (signal?.aborted) {
+        throw new Error('Login cancelled');
+      }
+
+      let response;
+      try {
+        response = await requestJson('GET', urlBase);
+      } catch (err) {
+        throw new Error(
+          `Cannot reach API at ${urlBase} (${err.code || err.message}). Is the server running on 127.0.0.1:8787?`
+        );
+      }
+
+      if (response.ok && response.body.status === 'ready' && response.body.token) {
+        this.saveAccessToken(response.body.token);
+        return this.fetchMe();
+      }
+
+      if (response.body.status === 'expired') {
+        throw new Error('Login timed out in browser. Click Log in again.');
+      }
+
+      await sleep(intervalMs);
+    }
+
+    throw new Error('Timed out waiting for browser sign-in. Keep the browser tab open and try again.');
+  }
+
+  async completeCallback(rawUrl) {
+    const { code, token: directToken } = this.extractCallbackParams(rawUrl);
+    let token = directToken;
+    if (code) {
+      token = await this.exchangeHandoffCode(code);
+    }
+    if (!token) {
+      return { ok: false, error: 'AUTH_REQUIRED', message: 'Missing login code in callback' };
+    }
+
+    this.saveAccessToken(token);
+    return this.fetchMe();
+  }
+
+  async fetchMe() {
+    const token = this.getAccessToken();
+    if (!token) {
+      return { ok: false, error: 'AUTH_REQUIRED', message: 'Not logged in' };
+    }
+
+    const url = `${this.getApiBaseUrlValue()}/v1/me`;
+    let response;
+    try {
+      response = await requestJson('GET', url, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        error: 'API_UNREACHABLE',
+        message: `Cannot reach API at ${url} (${err.code || err.message})`,
+      };
+    }
+
+    if (!response.ok) {
+      if (response.status === 401) this.clearSession();
+      return {
+        ok: false,
+        status: response.status,
+        error: response.body.error || 'AUTH_REQUIRED',
+        message: response.body.message || 'Could not load account',
+      };
+    }
+
+    return { ok: true, user: response.body };
+  }
+
+  async getStatus() {
+    // Settings Refresh / status polls should not serve a stale entitlement decision.
+    this.clearEntitlementCache();
+    const ping = await this.pingApi();
+    if (!this.isLoggedIn()) {
+      return {
+        loggedIn: false,
+        apiBaseUrl: this.getApiBaseUrlValue(),
+        loginUrl: this.getLoginUrl(),
+        apiReachable: ping.ok,
+        user: null,
+        error: ping.ok ? null : `API unreachable (${ping.error || ping.status})`,
+      };
+    }
+
+    const me = await this.fetchMe();
+    return {
+      loggedIn: !!me.ok,
+      apiBaseUrl: this.getApiBaseUrlValue(),
+      loginUrl: this.getLoginUrl(),
+      apiReachable: ping.ok,
+      user: me.ok ? me.user : null,
+      error: me.ok ? null : me.message,
+    };
+  }
+
+  async getManagedAccess({ force = false } = {}) {
+    if (!this.isLoggedIn()) {
+      return { entitled: false, mode: 'byok', user: null };
+    }
+
+    const now = Date.now();
+    if (!force && this._entitlementCache && now - this._entitlementCache.at < 60_000) {
+      return this._entitlementCache.value;
+    }
+
+    const me = await this.fetchMe();
+    if (!me.ok) {
+      const value = { entitled: false, mode: 'byok', user: null, error: me.message };
+      this._entitlementCache = { at: now, value };
+      return value;
+    }
+
+    const entitled = !!me.user?.entitlements?.managedAi;
+    const value = {
+      entitled,
+      mode: entitled ? 'managed' : 'byok',
+      user: me.user,
+    };
+    this._entitlementCache = { at: now, value };
+    return value;
+  }
+
+  clearEntitlementCache() {
+    this._entitlementCache = null;
+  }
+
+  async startCheckout() {
+    const token = this.getAccessToken();
+    if (!token) {
+      return { ok: false, error: 'AUTH_REQUIRED', message: 'Log in first' };
+    }
+
+    const url = `${this.getApiBaseUrlValue()}/v1/billing/checkout`;
+    let response;
+    try {
+      response = await requestJson('POST', url, {
+        headers: { Authorization: `Bearer ${token}` },
+        bodyObj: {},
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        error: 'API_UNREACHABLE',
+        message: `Cannot reach API at ${url} (${err.code || err.message})`,
+      };
+    }
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        error: response.body.error || 'CHECKOUT_FAILED',
+        message: response.body.message || 'Checkout failed',
+      };
+    }
+
+    return { ok: true, ...response.body };
+  }
+}
+
+module.exports = AuthService;

@@ -40,7 +40,7 @@
     "prismjs": "^1.30.0",
     "winston": "^3.17.0",
     "winston-daily-rotate-file": "^4.7.1",
-    "ws": "^7.5.10"
+    "ws": "^7.5.14"
   },
   "devDependencies": {
     "electron": "^29.4.6",
@@ -58,6 +58,7 @@
       "!*.md",
       "!.git/**/*",
       "!.env*",
+      "!server/**/*",
       "!.venv-whisper/**/*",
       "!.whisper-models/**/*",
       "!bin/**/*",
@@ -65,6 +66,12 @@
       "!**/*.pyc",
       "!eng.traineddata"
     ],
+    "protocols": {
+      "name": "OpenCluely Auth",
+      "schemes": [
+        "opencluely"
+      ]
+    },
     "asarUnpack": [
       "assests/icons/**/*",
       "prompts/**/*",

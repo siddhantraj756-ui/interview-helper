@@ -300,6 +300,39 @@
         <div class="settings-content">
             <div class="settings-section">
                 <div class="settings-section-title">
+                    <i class="fas fa-user"></i>
+                    Account
+                </div>
+                <div class="settings-section-content">
+                    <div class="settings-item" style="flex-direction: column; align-items: stretch; gap: 10px;">
+                        <div>
+                            <div class="settings-item-label">Subscription login</div>
+                            <div class="settings-item-description">
+                                Optional. Log in only if you want OpenCluely-managed AI. You can keep using your own API keys without an account.
+                            </div>
+                        </div>
+                        <div id="authStatus" class="settings-note">Checking account…</div>
+                        <div id="planStatus" class="settings-note" style="display:none;"></div>
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                            <button type="button" class="btn btn-primary" id="authLoginButton" style="width: auto; padding: 8px 14px;">
+                                Log in
+                            </button>
+                            <button type="button" class="btn" id="authLogoutButton" style="width: auto; padding: 8px 14px; display: none;">
+                                Sign out
+                            </button>
+                            <button type="button" class="btn btn-primary" id="authSubscribeButton" style="width: auto; padding: 8px 14px; display: none;">
+                                Subscribe
+                            </button>
+                            <button type="button" class="btn" id="authRefreshButton" style="width: auto; padding: 8px 14px;">
+                                Refresh
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="settings-section">
+                <div class="settings-section-title">
                     <i class="fas fa-code"></i>
                     Language & Skills
                 </div>

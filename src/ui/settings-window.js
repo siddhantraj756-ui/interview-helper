@@ -426,9 +426,168 @@ document.addEventListener('DOMContentLoaded', () => {
     // Initialize icon grid
     initializeIconGrid();
 
+    const authStatusEl = document.getElementById('authStatus');
+    const planStatusEl = document.getElementById('planStatus');
+    const authLoginButton = document.getElementById('authLoginButton');
+    const authLogoutButton = document.getElementById('authLogoutButton');
+    const authSubscribeButton = document.getElementById('authSubscribeButton');
+    const authRefreshButton = document.getElementById('authRefreshButton');
+
+    const renderAuthStatus = (status) => {
+        if (!authStatusEl) return;
+        if (!status) {
+            authStatusEl.textContent = 'Could not load account status.';
+            return;
+        }
+        if (status.loggedIn && status.user) {
+            const sub = status.user.subscription;
+            const entitlements = status.user.entitlements || {};
+            authStatusEl.textContent = `Signed in as ${status.user.email || status.user.id}`;
+            if (planStatusEl) {
+                planStatusEl.style.display = 'block';
+                if (entitlements.complimentary) {
+                    planStatusEl.textContent = 'AI + Speech: Managed · Plan: tester (full access, no payment)';
+                } else if (sub?.status === 'active') {
+                    planStatusEl.textContent = `AI + Speech: Managed · Plan: ${sub.planCode || 'pro'} · active`;
+                } else {
+                    planStatusEl.textContent = 'AI mode: Your keys (BYOK) · subscribe for OpenCluely-managed AI + speech';
+                }
+            }
+            if (authLoginButton) authLoginButton.style.display = 'none';
+            if (authLogoutButton) authLogoutButton.style.display = 'inline-flex';
+            if (authSubscribeButton) {
+                const needsSubscribe = !entitlements.managedAi;
+                authSubscribeButton.style.display = needsSubscribe ? 'inline-flex' : 'none';
+            }
+        } else {
+            const apiNote = status.apiReachable === false
+                ? ' API is offline — run: cd server && npm run dev'
+                : '';
+            authStatusEl.textContent = status.error
+                ? `Not signed in (${status.error}).${apiNote}`
+                : `Not signed in. Use your own keys, or log in for a subscription.${apiNote}`;
+            if (planStatusEl) {
+                planStatusEl.style.display = 'none';
+                planStatusEl.textContent = '';
+            }
+            if (authLoginButton) authLoginButton.style.display = 'inline-flex';
+            if (authLogoutButton) authLogoutButton.style.display = 'none';
+            if (authSubscribeButton) authSubscribeButton.style.display = 'none';
+        }
+    };
+
+    const refreshAuthStatus = async () => {
+        if (!window.electronAPI?.authGetStatus) return;
+        try {
+            if (authStatusEl) authStatusEl.textContent = 'Checking account…';
+            if (window.electronAPI.authClearEntitlementCache) {
+                await window.electronAPI.authClearEntitlementCache();
+            }
+            const status = await window.electronAPI.authGetStatus();
+            renderAuthStatus(status);
+        } catch (error) {
+            console.error('Failed to load auth status', error);
+            if (authStatusEl) authStatusEl.textContent = error.message || 'Could not load account status.';
+        }
+    };
+
+    if (authLoginButton) {
+        authLoginButton.addEventListener('click', async () => {
+            try {
+                authLoginButton.disabled = true;
+                if (authStatusEl) {
+                    authStatusEl.textContent = 'Opening browser… finish Google sign-in there. Waiting for session…';
+                }
+                const result = await window.electronAPI.authLogin();
+                if (!result?.success) throw new Error(result?.error || 'Could not complete login');
+                if (result.user) {
+                    renderAuthStatus({
+                        loggedIn: true,
+                        user: result.user,
+                        apiReachable: true,
+                    });
+                } else {
+                    await refreshAuthStatus();
+                }
+            } catch (error) {
+                if (authStatusEl) authStatusEl.textContent = error.message || 'Login failed.';
+                if (authLoginButton) authLoginButton.style.display = 'inline-flex';
+                if (authLogoutButton) authLogoutButton.style.display = 'none';
+            } finally {
+                authLoginButton.disabled = false;
+            }
+        });
+    }
+
+    if (authLogoutButton) {
+        authLogoutButton.addEventListener('click', async () => {
+            try {
+                await window.electronAPI.authLogout();
+                await refreshAuthStatus();
+            } catch (error) {
+                if (authStatusEl) authStatusEl.textContent = error.message || 'Logout failed.';
+            }
+        });
+    }
+
+    if (authSubscribeButton) {
+        authSubscribeButton.addEventListener('click', async () => {
+            try {
+                authSubscribeButton.disabled = true;
+                if (planStatusEl) {
+                    planStatusEl.style.display = 'block';
+                    planStatusEl.textContent = 'Opening checkout…';
+                }
+                const result = await window.electronAPI.authStartCheckout();
+                if (!result?.ok) throw new Error(result?.message || 'Checkout failed');
+                if (result.complimentary) {
+                    await refreshAuthStatus();
+                    return;
+                }
+                if (planStatusEl) {
+                    planStatusEl.textContent = 'Complete payment in the browser, then click Refresh.';
+                }
+            } catch (error) {
+                if (planStatusEl) {
+                    planStatusEl.style.display = 'block';
+                    planStatusEl.textContent = error.message || 'Checkout failed.';
+                }
+            } finally {
+                authSubscribeButton.disabled = false;
+            }
+        });
+    }
+
+    if (authRefreshButton) {
+        authRefreshButton.addEventListener('click', () => refreshAuthStatus());
+    }
+
+    if (window.electronAPI?.onAuthChanged) {
+        window.electronAPI.onAuthChanged((payload) => {
+            if (payload?.pending && authStatusEl) {
+                authStatusEl.textContent = payload.error || 'Waiting for browser sign-in…';
+                if (authLoginButton) authLoginButton.style.display = 'inline-flex';
+                if (authLogoutButton) authLogoutButton.style.display = 'none';
+                return;
+            }
+            if (payload?.success && payload.user) {
+                renderAuthStatus({ loggedIn: true, user: payload.user, apiReachable: true });
+                return;
+            }
+            if (payload?.error && !payload.success) {
+                if (authStatusEl) authStatusEl.textContent = `Not signed in (${payload.error})`;
+                if (authLoginButton) authLoginButton.style.display = 'inline-flex';
+                if (authLogoutButton) authLogoutButton.style.display = 'none';
+                return;
+            }
+            refreshAuthStatus();
+        });
+    }
+
     // Request settings on load
     setTimeout(() => {
         requestCurrentSettings();
+        refreshAuthStatus();
     }, 200);
 
     // ESC key to close
