@@ -36,10 +36,10 @@ async function ping() {
 }
 
 async function close() {
-  if (pool) {
-    await pool.end();
-    pool = null;
-  }
+  if (!pool) return;
+  const current = pool;
+  pool = null;
+  await current.end();
 }
 
 module.exports = { getPool, query, ping, close };

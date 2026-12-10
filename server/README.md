@@ -98,6 +98,8 @@ Electron: logged-in entitled accounts use cloud speech automatically; otherwise 
 | `npm run db:ping` | Test database connection |
 | `npm run dev` | Start API with file watch |
 | `npm start` | Start API |
+| `npm test` | Sprint B automated API tests |
+| `npm run smoke` | Unauthenticated contract smoke check |
 
 ## Notes
 

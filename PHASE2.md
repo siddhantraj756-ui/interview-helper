@@ -399,16 +399,37 @@ Run with API up (`cd server && npm run dev`) and Electron (`npm run dev`). Tick 
 
 | # | Scenario | Expect | Pass? |
 |---|----------|--------|-------|
-| A1 | **BYOK only** — Sign out; local Whisper/keys configured; mic + typed chat | Audio + LLM work **without** login; Settings shows Not signed in | [ ] |
-| A2 | **API down** — Stop server; open Settings → Refresh / try Log in | Clear “API offline / not reachable” message; no hang | [ ] |
-| A3 | **Login** — Start server; Log in as tester `siddhant.raj756@gmail.com` | Settings: Signed in + `AI + Speech: Managed · Plan: tester` | [ ] |
-| A4 | **Managed text** — Typed chat while signed in | Answer streams; chat system line includes `Mode: Managed` | [ ] |
-| A5 | **Managed speech** — Mic while signed in | Electron log `mode: "cloud"`; transcript + auto answer; `Mode: Managed` + `Speech: Cloud` | [ ] |
-| A6 | **Sign out → in** — Log out, confirm BYOK path, log in again | Status flips correctly each time; managed returns after login | [ ] |
+| A1 | **BYOK only** — Sign out; local Whisper/keys configured; mic + typed chat | Audio + LLM work **without** login; Settings shows Not signed in | [x] |
+| A2 | **API down** — Stop server; open Settings → Refresh / try Log in | Clear “API offline / not reachable” message; no hang | [x] |
+| A3 | **Login** — Start server; Log in as tester `siddhant.raj756@gmail.com` | Settings: Signed in + `AI + Speech: Managed · Plan: tester` | [x] |
+| A4 | **Managed text** — Typed chat while signed in | Answer streams; chat system line includes `Mode: Managed` | [x] |
+| A5 | **Managed speech** — Mic while signed in | Electron log `mode: "cloud"`; transcript + auto answer; `Mode: Managed` + `Speech: Cloud` | [x] |
+| A6 | **Sign out → in** — Log out, confirm BYOK path, log in again | Status flips correctly each time; managed returns after login | [x] |
 | A7 | **Expired JWT** — Leave app ~1h (or wait for Clerk expiry), then mic/chat | Session cleared; Settings asks to log in again (no silent hang) | [ ] |
 | A8 | **Non-tester logged in, no plan** *(if you have a second account)* | Managed blocked; Subscribe visible; BYOK still works | [ ] |
 
 **Already verified in logs (2026-12-09):** A5 cloud speech + managed LLM path worked (`mode: cloud`, streamed response). Re-tick after UI label changes.
+
+---
+
+## 16b. Sprint B — Automated server tests
+
+```bash
+cd server
+npm test
+```
+
+Coverage:
+
+| Test | File |
+|------|------|
+| Free-access entitlement + managed flags | `test/access.test.js` |
+| Non-entitled → `ENTITLEMENT_REQUIRED` | `test/ai-entitlement.test.js` |
+| Usage limit → `CREDITS_INSUFFICIENT` / 429 | `test/usage.test.js` |
+| Handoff poll create → ready → consumed | `test/handoff.test.js` |
+| Webhook signature + duplicate event | `test/webhook.test.js` |
+
+Uses `NODE_ENV=test` auth bypass: `Authorization: Bearer test:email@example.com` (not available outside test).
 
 ---
 
