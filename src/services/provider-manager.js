@@ -238,7 +238,8 @@ class ProviderManager {
             processingTime: performance.now() - startedAt,
             usedFallback: i > 0,
             fallbackProviders: attempts,
-            requestId: options.requestId
+            requestId: options.requestId,
+            mode: 'byok',
           }
         };
       } catch (error) {

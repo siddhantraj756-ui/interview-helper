@@ -1,80 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
-function installAppLocalCursor() {
-  if (!document.body || document.getElementById('app-local-cursor')) return;
-
-  const style = document.createElement('style');
-  style.textContent = `
-    html, body, body * {
-      cursor: none !important;
-    }
-
-    #app-local-cursor {
-      position: fixed;
-      top: 0;
-      left: 0;
-      z-index: 2147483647;
-      width: 24px;
-      height: 24px;
-      display: none;
-      pointer-events: none;
-      will-change: transform;
-    }
-  `;
-  document.head.appendChild(style);
-
-  const cursor = document.createElement('div');
-  cursor.id = 'app-local-cursor';
-  cursor.setAttribute('aria-hidden', 'true');
-
-  const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  arrow.setAttribute('width', '24');
-  arrow.setAttribute('height', '24');
-  arrow.setAttribute('viewBox', '0 0 24 24');
-
-  const arrowShape = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  arrowShape.setAttribute('d', 'M3 2v19l5-5 4 7 3-2-4-7h7L3 2z');
-  arrowShape.setAttribute('fill', '#fff');
-  arrowShape.setAttribute('stroke', '#111');
-  arrowShape.setAttribute('stroke-width', '1.5');
-  arrowShape.setAttribute('stroke-linejoin', 'round');
-  arrow.appendChild(arrowShape);
-  cursor.appendChild(arrow);
-  document.body.appendChild(cursor);
-
-  let cursorX = 0;
-  let cursorY = 0;
-  let pendingFrame = null;
-  const updateCursorPosition = (event) => {
-    cursorX = event.clientX;
-    cursorY = event.clientY;
-    if (pendingFrame !== null) return;
-
-    pendingFrame = window.requestAnimationFrame(() => {
-      pendingFrame = null;
-      cursor.style.transform = `translate3d(${cursorX}px, ${cursorY}px, 0)`;
-      if (cursor.style.display !== 'block') cursor.style.display = 'block';
-    });
-  };
-  const hideCursor = () => {
-    if (pendingFrame !== null) {
-      window.cancelAnimationFrame(pendingFrame);
-      pendingFrame = null;
-    }
-    cursor.style.display = 'none';
-  };
-
-  window.addEventListener('mousemove', updateCursorPosition, { capture: true, passive: true });
-  window.addEventListener('mouseenter', updateCursorPosition, { capture: true, passive: true });
-  document.addEventListener('mouseleave', hideCursor, true);
-  window.addEventListener('blur', hideCursor);
-}
-
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', installAppLocalCursor, { once: true });
-} else {
-  installAppLocalCursor();
-}
+// Custom soft-follow cursor removed: it hid the OS cursor and interpolated a
+// fake one on every mousemove, which felt laggy across overlay windows.
 
 // Expose protected methods that allow the renderer process to use
 // the ipcRenderer without exposing the entire object
@@ -218,6 +145,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onOpenGeminiConfig: (callback) => ipcRenderer.on('open-gemini-config', callback),
   onDisplayLlmResponse: (callback) => ipcRenderer.on('display-llm-response', callback),
   onShowLoading: (callback) => ipcRenderer.on('show-loading', callback),
+  onHideLoading: (callback) => ipcRenderer.on('hide-loading', callback),
   onSkillChanged: (callback) => ipcRenderer.on('skill-changed', callback),
   onInteractionModeChanged: (callback) => ipcRenderer.on('interaction-mode-changed', callback),
   onRecordingStarted: (callback) => ipcRenderer.on('recording-started', callback),

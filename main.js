@@ -191,8 +191,8 @@ class ApplicationController {
     // Window configurations for reference
     this.windowConfigs = {
       main: { title: "OpenCluely" },
-      chat: { title: "Chat" },
-      llmResponse: { title: "AI Response" },
+      chat: { title: "Conversation" },
+      llmResponse: { title: "Conversation" },
       settings: { title: "Settings" },
     };
 
@@ -2076,10 +2076,12 @@ class ApplicationController {
         this.remoteService.onLLMResponseStart(messageId, this.activeSkill);
       }
 
+      const managedAccess = await authService.getManagedAccess().catch(() => ({ entitled: false }));
       windowManager.broadcastToAllWindows("transcription-llm-response-start", {
         messageId,
         requestId,
-        skill: this.activeSkill
+        skill: this.activeSkill,
+        mode: managedAccess?.entitled ? "managed" : "byok",
       });
       windowManager.showLLMLoading();
 
@@ -2320,11 +2322,20 @@ class ApplicationController {
       return; // No windows to send to on Linux
     }
 
+    const chatWindow = windowManager.getWindow("chat");
+    const responseWindow = windowManager.getWindow("llmResponse");
+
+    if (chatWindow && responseWindow === chatWindow) {
+      if (!chatWindow.isDestroyed()) {
+        chatWindow.webContents.send(channel, data);
+      }
+      return;
+    }
+
     if (target === 'chat' || target === 'both') {
       this.sendToChatWindow(channel, data);
     }
     if (target === 'overlay' || target === 'both') {
-      const responseWindow = windowManager.getWindow("llmResponse");
       if (responseWindow && !responseWindow.isDestroyed()) {
         responseWindow.webContents.send(channel, data);
       }
