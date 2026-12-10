@@ -2,7 +2,7 @@
 <html>
   <head>
     <meta charset="UTF-8" />
-    <title>Chat</title>
+    <title>Conversation</title>
     <link href="./src/styles/common.css" rel="stylesheet" />
     <!-- PrismJS theme for syntax highlighting -->
     <link rel="stylesheet" href="./node_modules/prismjs/themes/prism-tomorrow.min.css" />
@@ -61,6 +61,38 @@
         display: flex;
         align-items: center;
         gap: 8px;
+      }
+      .activity-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 28px;
+        padding: 0 9px;
+        border: 1px solid currentColor;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1;
+        white-space: nowrap;
+      }
+      .activity-status::before {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: currentColor;
+        content: "";
+      }
+      .activity-status[data-state="stopped"] {
+        color: rgba(210, 216, 226, 0.8);
+        background: rgba(255, 255, 255, 0.08);
+      }
+      .activity-status[data-state="listening"] {
+        color: #ff7b86;
+        background: rgba(255, 71, 87, 0.12);
+      }
+      .activity-status[data-state="processing"] {
+        color: #f2cc60;
+        background: rgba(242, 204, 96, 0.12);
       }
       .icon-button {
         background: rgba(255, 255, 255, 0.12);
@@ -720,10 +752,11 @@
       <div class="chat-header">
         <div class="header-title">
           <i class="fas fa-microphone"></i>
-          Live Transcription & Chat
+          Conversation
           <div class="recording-indicator" id="recordingIndicator"></div>
         </div>
         <div class="header-actions">
+          <span class="activity-status" id="activityStatus" data-state="stopped" role="status" aria-live="polite">Stopped</span>
           <button class="icon-button" id="clearHistoryBtn" title="Clear chat history">
             <i class="fas fa-trash"></i>
           </button>
@@ -783,11 +816,13 @@
       const listeningDuration = document.getElementById('listeningDuration');
       const interimOverlay = document.getElementById('interimOverlay');
       const clearHistoryBtn = document.getElementById('clearHistoryBtn');
+      const activityStatus = document.getElementById('activityStatus');
       const clearHistoryDialog = document.getElementById('clearHistoryDialog');
       const cancelClearHistoryBtn = document.getElementById('cancelClearHistoryBtn');
       const confirmClearHistoryBtn = document.getElementById('confirmClearHistoryBtn');
 
       let isRecording = false;
+      let isProcessing = false;
       let isCaptureStarting = false;
       let isCaptureStopping = false;
       let isCapturePreparing = false;
@@ -884,10 +919,22 @@
         });
       }
       
+      if (whysperAPI && whysperAPI.onShowLoading) {
+        whysperAPI.onShowLoading(showThinkingIndicator);
+      }
+
+      if (whysperAPI && whysperAPI.onHideLoading) {
+        whysperAPI.onHideLoading(() => {
+          hideThinkingIndicator();
+          setProcessing(false);
+        });
+      }
+
       // Also capture generic LLM responses (from OCR/screenshot flows)
       if (whysperAPI && whysperAPI.onLlmResponse) {
         whysperAPI.onLlmResponse((event, data) => {
           try { hideThinkingIndicator(); } catch (_) {}
+          setProcessing(false);
           if (data && data.response) {
             lastSubmittedQuestion = '';
             removeStreamingMessage(data.metadata && data.metadata.messageId);
@@ -915,6 +962,20 @@
       // Initialize availability and history
       loadHistory();
       initSpeechAvailability();
+
+      function preserveChatScrollPosition(update) {
+        const scrollTop = chatMessages.scrollTop;
+        update();
+        chatMessages.scrollTop = scrollTop;
+      }
+
+      function placeChatMessagesAtTop(messages) {
+        if (!chatMessages) return;
+        for (let index = messages.length - 1; index >= 0; index--) {
+          if (messages[index]) chatMessages.prepend(messages[index]);
+        }
+        chatMessages.scrollTop = 0;
+      }
 
       // Basic message function with markdown support for assistant messages
       function addMessage(text, type = 'user', skipPersist = false) {
@@ -944,13 +1005,13 @@
         messageDiv.appendChild(timeDiv);
         messageDiv.appendChild(textDiv);
 
-        chatMessages.appendChild(messageDiv);
-        chatMessages.scrollTop = chatMessages.scrollHeight;
+        preserveChatScrollPosition(() => chatMessages.appendChild(messageDiv));
 
         if (!skipPersist) {
           chatHistory.push({ kind: 'message', type, text });
           saveHistory();
         }
+        return messageDiv;
       }
 
       // Markdown formatter using markdown.js library
@@ -976,6 +1037,8 @@
 
       // Show thinking indicator
       function showThinkingIndicator() {
+        setProcessing(true);
+        if (document.getElementById('thinking-indicator')) return;
         const thinkingDiv = document.createElement('div');
         thinkingDiv.className = 'message assistant thinking';
         thinkingDiv.id = 'thinking-indicator';
@@ -991,15 +1054,14 @@
         thinkingDiv.appendChild(timeDiv);
         thinkingDiv.appendChild(textDiv);
 
-        chatMessages.appendChild(thinkingDiv);
-        chatMessages.scrollTop = chatMessages.scrollHeight;
+        placeChatMessagesAtTop([thinkingDiv]);
       }
 
       // Hide thinking indicator
       function hideThinkingIndicator() {
         const thinkingIndicator = document.getElementById('thinking-indicator');
         if (thinkingIndicator) {
-          thinkingIndicator.remove();
+          preserveChatScrollPosition(() => thinkingIndicator.remove());
         }
       }
 
@@ -1038,6 +1100,23 @@
         listeningStartTime = null;
       }
 
+      function updateActivityStatus() {
+        if (!activityStatus) return;
+        const state = isRecording ? 'listening' : isProcessing ? 'processing' : 'stopped';
+        const labels = {
+          listening: 'Listening',
+          processing: 'Processing',
+          stopped: 'Stopped'
+        };
+        activityStatus.dataset.state = state;
+        activityStatus.textContent = labels[state];
+      }
+
+      function setProcessing(active) {
+        isProcessing = active;
+        updateActivityStatus();
+      }
+
       function showInterimText(text) {
         if (!interimOverlay) return;
 
@@ -1053,6 +1132,7 @@
       function handleRecordingStarted() {
         isRecording = true;
         isCaptureStarting = false;
+        updateActivityStatus();
 
         if (recordingIndicator) {
           recordingIndicator.style.display = 'block';
@@ -1066,11 +1146,9 @@
       }
 
       function handleRecordingStopped() {
-        const wasRecording = isRecording
-          || isCaptureStarting
-          || (micButton && micButton.classList.contains('recording'));
         isRecording = false;
         isCaptureStarting = false;
+        updateActivityStatus();
 
         if (recordingIndicator) {
           recordingIndicator.style.display = 'none';
@@ -1081,7 +1159,6 @@
         }
 
         hideListeningAnimation();
-        if (wasRecording) addMessage('Stopped Listening', 'system');
       }
 
       async function stopCapture() {
@@ -1226,8 +1303,7 @@
 
         messageDiv.appendChild(timeDiv);
         messageDiv.appendChild(textDiv);
-        chatMessages.appendChild(messageDiv);
-        chatMessages.scrollTop = chatMessages.scrollHeight;
+        preserveChatScrollPosition(() => chatMessages.appendChild(messageDiv));
 
         try { if (window.Prism && Prism.highlightElement) { Prism.highlightElement(codeEl); } } catch (_) {}
 
@@ -1235,6 +1311,7 @@
           chatHistory.push({ kind: 'snippet', language: lang, code: code || '' });
           saveHistory();
         }
+        return messageDiv;
       }
       function renderAssistantResponse(response, metadata = {}) {
         if (!response || typeof response !== 'string') return;
@@ -1254,16 +1331,19 @@
         if (metadata.model) timing.push(metadata.model);
         if (metadata.processingTime != null) timing.push(`LLM ${(metadata.processingTime / 1000).toFixed(1)}s`);
         if (metadata.timeToFirstTokenMs != null) timing.push(`First token ${(metadata.timeToFirstTokenMs / 1000).toFixed(1)}s`);
-        if (timing.length) addMessage(timing.join(' · '), 'system');
+        const timingMessage = timing.length ? addMessage(timing.join(' · '), 'system') : null;
 
         const blocks = extractCodeBlocks(response);
         const textOnly = stripCodeBlocks(response, blocks);
+        const responseMessages = [];
         // Add text response first (if any)
         if (textOnly && textOnly.trim().length) {
-          addMessage(textOnly, 'assistant');
+          responseMessages.push(addMessage(textOnly, 'assistant'));
         }
         // Add each code snippet separately
-        blocks.forEach(b => addCodeSnippet(b.language, b.code));
+        blocks.forEach(b => responseMessages.push(addCodeSnippet(b.language, b.code)));
+        if (timingMessage) responseMessages.push(timingMessage);
+        placeChatMessagesAtTop(responseMessages);
       }
 
       // Basic IPC Event Listeners - simplified
@@ -1289,13 +1369,15 @@
         // Listen for speech status
         whysperAPI.onSpeechStatus((event, data) => {
           if (data && data.status) {
-            addMessage(data.status, 'system');
-
             const status = data.status.toLowerCase();
             if (status.includes('stopped') || status.includes('ended')) {
               handleRecordingStopped();
             } else if (status.includes('started') || status === 'recording' || status === 'system audio listening') {
               handleRecordingStarted();
+            } else if (status.includes('processing') || status.includes('transcribing')) {
+              setProcessing(true);
+            } else {
+              addMessage(data.status, 'system');
             }
           }
         });
@@ -1303,6 +1385,7 @@
         // Listen for speech errors
         whysperAPI.onSpeechError((event, data) => {
           if (data && data.error) {
+            setProcessing(false);
             addMessage(data.error, 'error');
             isCaptureStarting = false;
             isCaptureStopping = false;
@@ -1313,6 +1396,7 @@
         if (whysperAPI.onLlmError) {
           whysperAPI.onLlmError((event, data) => {
             hideThinkingIndicator();
+            setProcessing(false);
             if (data && data.error) {
               addMessage(`LLM Error: ${data.error}`, 'error');
               removeStreamingMessagesForRequest(data.requestId);
@@ -1346,6 +1430,7 @@
 
         // Replace transcription LLM handler to store text + snippets
         whysperAPI.onTranscriptionLlmResponse((event, data) => {
+          setProcessing(false);
           if (data && data.response) {
             try { hideThinkingIndicator(); } catch (_) {}
             lastSubmittedQuestion = '';
@@ -1358,6 +1443,7 @@
         if (whysperAPI.onTranscriptionLlmResponseStart) {
           whysperAPI.onTranscriptionLlmResponseStart((_event, data) => {
             if (!data || !data.messageId) return;
+              setProcessing(true);
             hideThinkingIndicator();
             const bubble = document.createElement('div');
             bubble.className = 'message assistant streaming-response';
@@ -1368,8 +1454,7 @@
             body.className = 'message-text';
             body.textContent = '';
             bubble.append(time, body);
-            chatMessages.appendChild(bubble);
-            chatMessages.scrollTop = chatMessages.scrollHeight;
+            placeChatMessagesAtTop([bubble]);
             streamingMessages.set(data.messageId, { bubble, body, requestId: data.requestId, firstDelta: false });
           });
         }
@@ -1379,14 +1464,17 @@
             const stream = data && streamingMessages.get(data.messageId);
             if (!stream) return;
             if (data.reset) {
-              stream.body.textContent = '';
-              stream.firstDelta = false;
+              preserveChatScrollPosition(() => {
+                stream.body.textContent = '';
+                stream.firstDelta = false;
+              });
               return;
             }
             const delta = typeof data.delta === 'string' ? data.delta : '';
             if (!delta) return;
-            stream.body.textContent += delta;
-            chatMessages.scrollTop = chatMessages.scrollHeight;
+            preserveChatScrollPosition(() => {
+              stream.body.textContent += delta;
+            });
             if (!stream.firstDelta) {
               stream.firstDelta = true;
               reportFirstResponseRendered(stream.requestId);
@@ -1398,7 +1486,7 @@
       function removeStreamingMessage(messageId) {
         if (!messageId) return;
         const stream = streamingMessages.get(messageId);
-        if (stream) stream.bubble.remove();
+        if (stream) preserveChatScrollPosition(() => stream.bubble.remove());
         streamingMessages.delete(messageId);
       }
 
@@ -1505,6 +1593,7 @@
           }
           if (result && result.success === false) {
             hideThinkingIndicator();
+            setProcessing(false);
             addMessage('The message could not be submitted. Please try again.', 'error');
             if (!messageInput.value.trim()) messageInput.value = text;
             autoGrow(messageInput);
@@ -1513,6 +1602,7 @@
         } catch (error) {
           console.error('Failed to send chat message to main process:', error);
           hideThinkingIndicator();
+          setProcessing(false);
           addMessage(`Message submission failed: ${error.message || error}`, 'error');
           if (!messageInput.value.trim()) messageInput.value = text;
           autoGrow(messageInput);
