@@ -2076,10 +2076,12 @@ class ApplicationController {
         this.remoteService.onLLMResponseStart(messageId, this.activeSkill);
       }
 
+      const managedAccess = await authService.getManagedAccess().catch(() => ({ entitled: false }));
       windowManager.broadcastToAllWindows("transcription-llm-response-start", {
         messageId,
         requestId,
-        skill: this.activeSkill
+        skill: this.activeSkill,
+        mode: managedAccess?.entitled ? "managed" : "byok",
       });
       windowManager.showLLMLoading();
 

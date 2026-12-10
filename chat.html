@@ -94,6 +94,52 @@
         color: #f2cc60;
         background: rgba(242, 204, 96, 0.12);
       }
+      .mode-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-height: 28px;
+        padding: 0 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        border: 1px solid transparent;
+        white-space: nowrap;
+      }
+      .mode-badge[data-mode="managed"] {
+        color: #7dd3a7;
+        background: rgba(45, 180, 120, 0.14);
+        border-color: rgba(125, 211, 167, 0.35);
+      }
+      .mode-badge[data-mode="byok"] {
+        color: #9ec1ff;
+        background: rgba(80, 130, 220, 0.14);
+        border-color: rgba(158, 193, 255, 0.35);
+      }
+      .mode-badge[data-mode="unknown"] {
+        color: rgba(210, 216, 226, 0.75);
+        background: rgba(255, 255, 255, 0.06);
+        border-color: rgba(255, 255, 255, 0.12);
+      }
+      .message-mode-chip {
+        display: inline-flex;
+        align-items: center;
+        margin-left: 8px;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 700;
+        vertical-align: middle;
+      }
+      .message-mode-chip.managed {
+        color: #7dd3a7;
+        background: rgba(45, 180, 120, 0.16);
+      }
+      .message-mode-chip.byok {
+        color: #9ec1ff;
+        background: rgba(80, 130, 220, 0.16);
+      }
       .icon-button {
         background: rgba(255, 255, 255, 0.12);
         border: 1px solid rgba(255, 255, 255, 0.18);
@@ -756,6 +802,7 @@
           <div class="recording-indicator" id="recordingIndicator"></div>
         </div>
         <div class="header-actions">
+          <span class="mode-badge" id="connectionModeBadge" data-mode="unknown" title="AI / speech route">BYOK</span>
           <span class="activity-status" id="activityStatus" data-state="stopped" role="status" aria-live="polite">Stopped</span>
           <button class="icon-button" id="clearHistoryBtn" title="Clear chat history">
             <i class="fas fa-trash"></i>
@@ -817,12 +864,16 @@
       const interimOverlay = document.getElementById('interimOverlay');
       const clearHistoryBtn = document.getElementById('clearHistoryBtn');
       const activityStatus = document.getElementById('activityStatus');
+      const connectionModeBadge = document.getElementById('connectionModeBadge');
       const clearHistoryDialog = document.getElementById('clearHistoryDialog');
       const cancelClearHistoryBtn = document.getElementById('cancelClearHistoryBtn');
       const confirmClearHistoryBtn = document.getElementById('confirmClearHistoryBtn');
 
       let isRecording = false;
       let isProcessing = false;
+      let accountManaged = false;
+      let activeSpeechMode = 'local'; // cloud | local
+      let activeResponseMode = 'byok'; // managed | byok
       let isCaptureStarting = false;
       let isCaptureStopping = false;
       let isCapturePreparing = false;
@@ -962,19 +1013,73 @@
       // Initialize availability and history
       loadHistory();
       initSpeechAvailability();
+      void refreshAccountMode();
 
+      // Keep scroll pinned while content grows (ChatGPT-style: stay on the
+      // first lines of the answer instead of chasing the bottom).
       function preserveChatScrollPosition(update) {
+        if (!chatMessages) {
+          update();
+          return;
+        }
         const scrollTop = chatMessages.scrollTop;
         update();
         chatMessages.scrollTop = scrollTop;
       }
 
-      function placeChatMessagesAtTop(messages) {
-        if (!chatMessages) return;
-        for (let index = messages.length - 1; index >= 0; index--) {
-          if (messages[index]) chatMessages.prepend(messages[index]);
+      function revealMessageStart(el) {
+        if (!chatMessages || !el) return;
+        // Show the start of the new message (question/answer), then stay there
+        // while the answer streams — do not keep auto-scrolling.
+        const containerRect = chatMessages.getBoundingClientRect();
+        const elRect = el.getBoundingClientRect();
+        const delta = elRect.top - containerRect.top - 12;
+        chatMessages.scrollTop += delta;
+      }
+
+      function resolveModeLabel(mode) {
+        if (mode === 'managed' || mode === 'managed-cloud-speech' || mode === 'cloud') return 'managed';
+        if (mode === 'byok' || mode === 'local' || mode === 'local-fallback') return 'byok';
+        return accountManaged ? 'managed' : 'byok';
+      }
+
+      function modeChipHtml(mode) {
+        const resolved = resolveModeLabel(mode);
+        const label = resolved === 'managed' ? 'Managed' : 'BYOK';
+        return `<span class="message-mode-chip ${resolved}">${label}</span>`;
+      }
+
+      function setConnectionModeBadge(mode, { speech = false } = {}) {
+        if (!connectionModeBadge) return;
+        const resolved = resolveModeLabel(mode);
+        connectionModeBadge.dataset.mode = resolved;
+        if (speech && isRecording) {
+          connectionModeBadge.textContent = resolved === 'managed' ? 'Managed · Cloud mic' : 'BYOK · Local mic';
+        } else if (isProcessing) {
+          connectionModeBadge.textContent = resolved === 'managed' ? 'Managed · Answering' : 'BYOK · Answering';
+        } else {
+          connectionModeBadge.textContent = resolved === 'managed' ? 'Managed' : 'BYOK';
         }
-        chatMessages.scrollTop = 0;
+        connectionModeBadge.title = resolved === 'managed'
+          ? 'Using OpenCluely server (managed AI / cloud speech)'
+          : 'Using your local keys / Whisper (BYOK)';
+      }
+
+      async function refreshAccountMode() {
+        try {
+          if (!whysperAPI?.authGetStatus) {
+            accountManaged = false;
+            setConnectionModeBadge('byok');
+            return;
+          }
+          const status = await whysperAPI.authGetStatus();
+          accountManaged = !!(status?.loggedIn && status?.user?.entitlements?.managedAi);
+          activeResponseMode = accountManaged ? 'managed' : 'byok';
+          setConnectionModeBadge(activeResponseMode, { speech: isRecording });
+        } catch (_) {
+          accountManaged = false;
+          setConnectionModeBadge('byok');
+        }
       }
 
       // Basic message function with markdown support for assistant messages
@@ -1005,7 +1110,8 @@
         messageDiv.appendChild(timeDiv);
         messageDiv.appendChild(textDiv);
 
-        preserveChatScrollPosition(() => chatMessages.appendChild(messageDiv));
+        // Chronological feed (question then answer), like ChatGPT.
+        chatMessages.appendChild(messageDiv);
 
         if (!skipPersist) {
           chatHistory.push({ kind: 'message', type, text });
@@ -1054,7 +1160,8 @@
         thinkingDiv.appendChild(timeDiv);
         thinkingDiv.appendChild(textDiv);
 
-        placeChatMessagesAtTop([thinkingDiv]);
+        chatMessages.appendChild(thinkingDiv);
+        revealMessageStart(thinkingDiv);
       }
 
       // Hide thinking indicator
@@ -1103,13 +1210,20 @@
       function updateActivityStatus() {
         if (!activityStatus) return;
         const state = isRecording ? 'listening' : isProcessing ? 'processing' : 'stopped';
+        const speechLabel = activeSpeechMode === 'cloud' ? 'Cloud' : 'Local';
         const labels = {
-          listening: 'Listening',
+          listening: `Listening · ${speechLabel}`,
           processing: 'Processing',
           stopped: 'Stopped'
         };
         activityStatus.dataset.state = state;
         activityStatus.textContent = labels[state];
+        setConnectionModeBadge(
+          isRecording
+            ? (activeSpeechMode === 'cloud' ? 'managed' : 'byok')
+            : activeResponseMode,
+          { speech: isRecording }
+        );
       }
 
       function setProcessing(active) {
@@ -1189,6 +1303,14 @@
           micButton.classList.add('recording');
           micButton.setAttribute('aria-pressed', 'true');
           const status = await whysperAPI.startSpeechRecognition(activeRequestId);
+          if (status?.mode === 'cloud') {
+            activeSpeechMode = 'cloud';
+            activeResponseMode = 'managed';
+          } else {
+            activeSpeechMode = 'local';
+            activeResponseMode = accountManaged ? 'managed' : 'byok';
+          }
+          updateActivityStatus();
           if (status && !status.isRecording) {
             isCaptureStarting = false;
             handleRecordingStopped();
@@ -1325,25 +1447,33 @@
           recentResponseHashes.delete(first);
         }
 
+        const mode = resolveModeLabel(metadata.mode || metadata.source || activeResponseMode);
+        activeResponseMode = mode;
+        setConnectionModeBadge(mode);
+
         const timing = [];
+        timing.push(mode === 'managed' ? 'Mode: Managed' : 'Mode: BYOK');
+        if (metadata.source === 'cloud-speech' || metadata.mode === 'managed-cloud-speech') {
+          timing.push('Speech: Cloud');
+        }
         if (metadata.transcriptionProcessingMs != null) timing.push(`Transcription ${(metadata.transcriptionProcessingMs / 1000).toFixed(1)}s`);
         if (metadata.provider) timing.push(metadata.provider);
         if (metadata.model) timing.push(metadata.model);
         if (metadata.processingTime != null) timing.push(`LLM ${(metadata.processingTime / 1000).toFixed(1)}s`);
         if (metadata.timeToFirstTokenMs != null) timing.push(`First token ${(metadata.timeToFirstTokenMs / 1000).toFixed(1)}s`);
-        const timingMessage = timing.length ? addMessage(timing.join(' · '), 'system') : null;
+        if (timing.length) addMessage(timing.join(' · '), 'system');
 
         const blocks = extractCodeBlocks(response);
         const textOnly = stripCodeBlocks(response, blocks);
-        const responseMessages = [];
-        // Add text response first (if any)
-        if (textOnly && textOnly.trim().length) {
-          responseMessages.push(addMessage(textOnly, 'assistant'));
-        }
-        // Add each code snippet separately
-        blocks.forEach(b => responseMessages.push(addCodeSnippet(b.language, b.code)));
-        if (timingMessage) responseMessages.push(timingMessage);
-        placeChatMessagesAtTop(responseMessages);
+        // Keep chronological order; do not jump scroll while finalizing.
+        preserveChatScrollPosition(() => {
+          if (textOnly && textOnly.trim().length) {
+            const msg = addMessage(textOnly, 'assistant');
+            const timeEl = msg?.querySelector('.message-time');
+            if (timeEl) timeEl.insertAdjacentHTML('beforeend', modeChipHtml(mode));
+          }
+          blocks.forEach(b => addCodeSnippet(b.language, b.code));
+        });
       }
 
       // Basic IPC Event Listeners - simplified
@@ -1369,16 +1499,29 @@
         // Listen for speech status
         whysperAPI.onSpeechStatus((event, data) => {
           if (data && data.status) {
+            if (data.mode === 'cloud' || data.mode === 'managed-cloud') {
+              activeSpeechMode = 'cloud';
+              activeResponseMode = 'managed';
+            } else if (data.mode === 'local' || data.mode === 'local-fallback') {
+              activeSpeechMode = 'local';
+            }
             const status = data.status.toLowerCase();
             if (status.includes('stopped') || status.includes('ended')) {
               handleRecordingStopped();
-            } else if (status.includes('started') || status === 'recording' || status === 'system audio listening') {
+            } else if (
+              status.includes('started')
+              || status === 'recording'
+              || status.includes('system audio listening')
+              || status.includes('cloud')
+              || status.includes('listening')
+            ) {
               handleRecordingStarted();
             } else if (status.includes('processing') || status.includes('transcribing')) {
               setProcessing(true);
-            } else {
+            } else if (!status.includes('waiting for system audio')) {
               addMessage(data.status, 'system');
             }
+            updateActivityStatus();
           }
         });
 
@@ -1386,10 +1529,16 @@
         whysperAPI.onSpeechError((event, data) => {
           if (data && data.error) {
             setProcessing(false);
-            addMessage(data.error, 'error');
+            if (data.mode === 'local-fallback') {
+              activeSpeechMode = 'local';
+              addMessage(`${data.error}`, 'system');
+            } else {
+              addMessage(data.error, 'error');
+            }
             isCaptureStarting = false;
             isCaptureStopping = false;
             handleRecordingStopped();
+            updateActivityStatus();
           }
         });
 
@@ -1443,18 +1592,24 @@
         if (whysperAPI.onTranscriptionLlmResponseStart) {
           whysperAPI.onTranscriptionLlmResponseStart((_event, data) => {
             if (!data || !data.messageId) return;
-              setProcessing(true);
+            setProcessing(true);
             hideThinkingIndicator();
+            const mode = resolveModeLabel(data.mode || activeResponseMode);
+            activeResponseMode = mode;
+            setConnectionModeBadge(mode);
             const bubble = document.createElement('div');
             bubble.className = 'message assistant streaming-response';
             const time = document.createElement('div');
             time.className = 'message-time';
             time.textContent = new Date().toLocaleTimeString();
+            time.insertAdjacentHTML('beforeend', modeChipHtml(mode));
             const body = document.createElement('div');
             body.className = 'message-text';
             body.textContent = '';
             bubble.append(time, body);
-            placeChatMessagesAtTop([bubble]);
+            chatMessages.appendChild(bubble);
+            // Pin to the start of this answer; later chunks must not scroll away.
+            revealMessageStart(bubble);
             streamingMessages.set(data.messageId, { bubble, body, requestId: data.requestId, firstDelta: false });
           });
         }
@@ -1472,6 +1627,7 @@
             }
             const delta = typeof data.delta === 'string' ? data.delta : '';
             if (!delta) return;
+            // Intentionally do not auto-scroll as tokens arrive.
             preserveChatScrollPosition(() => {
               stream.body.textContent += delta;
             });
@@ -1479,6 +1635,12 @@
               stream.firstDelta = true;
               reportFirstResponseRendered(stream.requestId);
             }
+          });
+        }
+
+        if (whysperAPI.onAuthChanged) {
+          whysperAPI.onAuthChanged(() => {
+            void refreshAccountMode();
           });
         }
       }
