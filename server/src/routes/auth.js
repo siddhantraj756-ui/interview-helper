@@ -115,7 +115,17 @@ function renderDesktopLoginPage(res, { state = '' } = {}) {
     const pathState = pathParts[0] === 'auth' && pathParts[1] === 'desktop' && pathParts[2] === 'start'
       ? (pathParts[3] || '')
       : '';
-    const DESKTOP_STATE = ${JSON.stringify(state)} || params.get('state') || pathState || '';
+    const STATE_STORAGE_KEY = 'opencluely_desktop_login_state';
+    // Clerk OAuth often returns to /auth/desktop (no /start/:state). Persist the
+    // Electron poll id so the handoff still matches after Google/redirect.
+    let DESKTOP_STATE = ${JSON.stringify(state)} || params.get('state') || pathState || '';
+    try {
+      if (DESKTOP_STATE) {
+        sessionStorage.setItem(STATE_STORAGE_KEY, DESKTOP_STATE);
+      } else {
+        DESKTOP_STATE = sessionStorage.getItem(STATE_STORAGE_KEY) || '';
+      }
+    } catch (_) {}
     let handoffStarted = false;
 
     function showStatus(message, isError) {
@@ -170,9 +180,12 @@ function renderDesktopLoginPage(res, { state = '' } = {}) {
         || window.Clerk?.user?.emailAddresses?.[0]?.emailAddress
         || '';
       showDoneUi(email);
-      showStatus(DESKTOP_STATE
-        ? 'Session sent. Check OpenCluely Settings for your email and Sign out.'
-        : 'Open Settings → Account → Log in from the app next time (needed for desktop handoff).');
+      if (DESKTOP_STATE) {
+        try { sessionStorage.removeItem(STATE_STORAGE_KEY); } catch (_) {}
+        showStatus('Session sent. Check OpenCluely Settings for your email and Sign out.');
+      } else {
+        showStatus('Open Settings → Account → Log in from the app next time (needed for desktop handoff).');
+      }
     }
 
     async function finishIfSignedIn(clerk) {
@@ -211,7 +224,16 @@ function renderDesktopLoginPage(res, { state = '' } = {}) {
 
         if (await finishIfSignedIn(clerk)) return;
 
-        clerk.mountSignIn(document.getElementById('clerk'), { routing: 'hash' });
+        const returnUrl = DESKTOP_STATE
+          ? (DESKTOP_AUTH_URL + '/start/' + encodeURIComponent(DESKTOP_STATE))
+          : DESKTOP_AUTH_URL;
+        clerk.mountSignIn(document.getElementById('clerk'), {
+          routing: 'hash',
+          forceRedirectUrl: returnUrl,
+          fallbackRedirectUrl: returnUrl,
+          signInForceRedirectUrl: returnUrl,
+          signInFallbackRedirectUrl: returnUrl,
+        });
         clerk.addListener(async ({ session }) => {
           if (!session) return;
           try { await finishIfSignedIn(clerk); }

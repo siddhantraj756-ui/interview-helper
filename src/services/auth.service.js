@@ -164,6 +164,7 @@ class AuthService {
   async pollLogin(state, { timeoutMs = 180000, intervalMs = 1500, signal } = {}) {
     const started = Date.now();
     const urlBase = `${this.getApiBaseUrlValue()}/auth/desktop/poll/${encodeURIComponent(state)}`;
+    let lastNetworkError = null;
 
     while (Date.now() - started < timeoutMs) {
       if (signal?.aborted) {
@@ -173,10 +174,12 @@ class AuthService {
       let response;
       try {
         response = await requestJson('GET', urlBase);
+        lastNetworkError = null;
       } catch (err) {
-        throw new Error(
-          `Cannot reach API at ${urlBase} (${err.code || err.message}). Is the server running on 127.0.0.1:8787?`
-        );
+        // API restarts (nodemon) briefly drop the connection; keep polling.
+        lastNetworkError = err;
+        await sleep(intervalMs);
+        continue;
       }
 
       if (response.ok && response.body.status === 'ready' && response.body.token) {
@@ -189,6 +192,12 @@ class AuthService {
       }
 
       await sleep(intervalMs);
+    }
+
+    if (lastNetworkError) {
+      throw new Error(
+        `Cannot reach API at ${urlBase} (${lastNetworkError.code || lastNetworkError.message}). Is the server running on 127.0.0.1:8787?`
+      );
     }
 
     throw new Error('Timed out waiting for browser sign-in. Keep the browser tab open and try again.');
