@@ -6,15 +6,16 @@ const { attachSpeechWebSocket } = require('./speech/ws');
 const { isAzureSpeechConfigured } = require('./speech/azure-recognizer');
 
 const PORT = Number(process.env.PORT || 8787);
+// Local Electron uses 127.0.0.1; Railway/public hosts need 0.0.0.0 (still reachable via 127.0.0.1 locally).
+const HOST = process.env.HOST || '0.0.0.0';
 
 async function main() {
   const dbInfo = await ping();
   console.log(`[db] connected to "${dbInfo.database}" at ${dbInfo.now.toISOString?.() || dbInfo.now}`);
 
   const app = createApp();
-  // Bind explicitly so Electron on Windows can always reach 127.0.0.1
-  const server = app.listen(PORT, '127.0.0.1', () => {
-    console.log(`[api] OpenCluely Phase 2 API listening on http://127.0.0.1:${PORT}`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`[api] OpenCluely Phase 2 API listening on http://${HOST}:${PORT}`);
     console.log(`[speech] Azure STT ${isAzureSpeechConfigured() ? 'configured' : 'not configured (set AZURE_SPEECH_KEY + AZURE_SPEECH_REGION)'}`);
   });
 
