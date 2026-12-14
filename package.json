@@ -174,7 +174,7 @@
       "artifactName": "OpenCluely-Setup-${version}.${ext}"
     },
     "dmg": {
-      "title": "OpenCluely Interview Assistant",
+      "title": "OpenCluely",
       "backgroundColor": "#000000",
       "window": {
         "width": 600,

@@ -104,7 +104,8 @@ jobs:
         shell: pwsh
         run: git config --system core.longpaths true
 
-      - name: Build
+      - name: Build (Windows / Linux)
+        if: matrix.os != 'macos-latest'
         shell: bash
         env:
           # Intentionally do NOT set CSC_LINK / WIN_CSC_LINK etc.
@@ -115,6 +116,22 @@ jobs:
           # only when you have real certificates.
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run build:${{ matrix.script }} -- --publish never
+
+      # Parallel x64+arm64 DMG mounts collide on a single macOS runner
+      # (/Volumes/.../.DS_Store). Build each arch sequentially instead.
+      - name: Build macOS arm64
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --mac --arm64 --publish never
+
+      - name: Build macOS x64
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --mac --x64 --publish never
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
