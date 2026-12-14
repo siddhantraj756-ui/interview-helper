@@ -1,6 +1,6 @@
 {
   "name": "opencluely",
-  "version": "1.0.14",
+  "version": "1.0.15",
   "description": "AI Problem Solving Assistant",
   "main": "main.js",
   "scripts": {
@@ -124,7 +124,8 @@
           ]
         }
       ],
-      "sign": null
+      "sign": null,
+      "signAndEditExecutable": false
     },
     "linux": {
       "target": [
