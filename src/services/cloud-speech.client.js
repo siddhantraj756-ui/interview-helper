@@ -194,7 +194,12 @@ class CloudSpeechClient extends EventEmitter {
         if (!settled && msg.type === 'ready') {
           settled = true;
           this.isRecording = true;
-          this.emit('status', 'Waiting for system audio loopback…');
+          this.emit(
+            'status',
+            process.platform === 'win32'
+              ? 'Waiting for system audio loopback…'
+              : 'Waiting for microphone…'
+          );
           this.emit('capture-requested');
           resolve(this.getStatus());
         }
@@ -259,7 +264,12 @@ class CloudSpeechClient extends EventEmitter {
   markSystemAudioCaptureReady() {
     if (!this.isRecording) return;
     this.emit('recording-started');
-    this.emit('status', 'Cloud system audio listening');
+    this.emit(
+      'status',
+      process.platform === 'win32'
+        ? 'Cloud system audio listening'
+        : 'Cloud microphone listening'
+    );
   }
 
   async flushCurrentAudioForSubmit() {

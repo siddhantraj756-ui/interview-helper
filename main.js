@@ -553,6 +553,8 @@ class ApplicationController {
 
     // Electron exposes camera/microphone access as the single `media`
     // permission. The requested device type is provided separately in details.
+    // Windows speech uses display-media loopback (no mic). macOS/Linux speech
+    // uses getUserMedia microphone only while capture is armed.
     appSession.setPermissionCheckHandler(
       (webContents, permission, _requestingOrigin, details = {}) => {
         if (!this.isTrustedAppContents(webContents)) {
@@ -564,10 +566,17 @@ class ApplicationController {
         const isLegacyDisplayCaptureCheck = permission === "media"
           && details.mediaType !== "audio"
           && details.mediaType !== "video";
-        const granted = permission === "display-capture" || isLegacyDisplayCaptureCheck;
+        const isArmedMicCheck = permission === "media"
+          && details.mediaType === "audio"
+          && process.platform !== "win32"
+          && !!this._systemAudioCaptureArmed;
+        const granted = permission === "display-capture"
+          || isLegacyDisplayCaptureCheck
+          || isArmedMicCheck;
         logger.info("Permission check", {
           permission,
           mediaType: details.mediaType || "not provided",
+          captureArmed: !!this._systemAudioCaptureArmed,
           granted
         });
         return granted;
@@ -580,16 +589,26 @@ class ApplicationController {
         if (this.isTrustedAppContents(webContents)) {
           // Before Electron 42, getDisplayMedia was reported as a `media`
           // request with no mediaTypes. Keep that narrowly scoped legacy case
-          // working; microphone requests include `audio` and remain denied.
+          // working on Windows. On macOS/Linux, allow microphone only while
+          // speech capture is armed.
           const isLegacyDisplayCapture = permission === "media"
             && Array.isArray(details.mediaTypes)
             && details.mediaTypes.length === 0;
-          granted = permission === "display-capture" || isLegacyDisplayCapture;
+          const mediaTypes = Array.isArray(details.mediaTypes) ? details.mediaTypes : [];
+          const isArmedMicRequest = permission === "media"
+            && mediaTypes.includes("audio")
+            && !mediaTypes.includes("video")
+            && process.platform !== "win32"
+            && !!this._systemAudioCaptureArmed;
+          granted = permission === "display-capture"
+            || isLegacyDisplayCapture
+            || isArmedMicRequest;
         }
 
         logger.info("Permission request", {
           permission,
           mediaTypes: details.mediaTypes || [],
+          captureArmed: !!this._systemAudioCaptureArmed,
           granted
         });
         callback(granted);
@@ -785,7 +804,9 @@ class ApplicationController {
         }
         return;
       }
-      logger.info("Requesting system audio capture in trusted main window", {
+      logger.info("Requesting speech audio capture in trusted main window", {
+        platform: process.platform,
+        route: process.platform === "win32" ? "display-media-loopback" : "microphone",
         webContentsId: mainWindow.webContents.id,
         frameUrl: mainWindow.webContents.getURL(),
         origin: mainWindow.webContents.mainFrame.origin,
@@ -1171,7 +1192,9 @@ class ApplicationController {
             peakRms: Number(diagnostic.peakRms.toFixed(5)),
             latestRms: Number(rms.toFixed(5)),
             mode: this._usingCloudSpeech ? "cloud" : "local",
-            source: "Windows system loopback; no microphone device requested"
+            source: process.platform === "win32"
+              ? "Windows system loopback; no microphone device requested"
+              : "Platform microphone capture"
           });
           diagnostic.startedAt = now;
           diagnostic.chunks = 0;
@@ -1197,7 +1220,7 @@ class ApplicationController {
       this._systemAudioCaptureArmed = false;
       logger.error("Renderer system audio capture failed", { error: String(message || "unknown error") });
       windowManager.broadcastToAllWindows("speech-error", {
-        error: `System audio capture failed: ${String(message || 'unknown error')}`
+        error: `Audio capture failed: ${String(message || 'unknown error')}`
       });
     });
 

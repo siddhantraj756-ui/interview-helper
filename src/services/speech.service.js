@@ -525,10 +525,22 @@ class SpeechService extends EventEmitter {
     }
   }
 
+  _getCaptureWaitingStatus() {
+    return process.platform === 'win32'
+      ? 'Waiting for system audio loopback…'
+      : 'Waiting for microphone…';
+  }
+
+  _getCaptureListeningStatus() {
+    return process.platform === 'win32'
+      ? 'System audio listening'
+      : 'Microphone listening';
+  }
+
   startRecording(requestId = null) {
     try {
-      if (process.platform !== 'win32') {
-        const errorMsg = 'System-wide audio loopback is unavailable on this platform in the current Electron version. Microphone capture is disabled.';
+      if (!['win32', 'darwin', 'linux'].includes(process.platform)) {
+        const errorMsg = `Audio capture is not supported on ${process.platform}.`;
         this.emit('error', errorMsg);
         return;
       }
@@ -659,6 +671,7 @@ class SpeechService extends EventEmitter {
       this.stopRecording();
     }, 10000);
 
+    this.emit('status', this._getCaptureWaitingStatus());
     this.emit('capture-requested');
 
     this.recognizer.startContinuousRecognitionAsync(
@@ -686,7 +699,7 @@ class SpeechService extends EventEmitter {
     this.interimLastScheduledSpeechMs = 0;
     this.manualStopRequested = false;
     this._resetVadState();
-    this.emit('status', 'Waiting for system audio loopback…');
+    this.emit('status', this._getCaptureWaitingStatus());
 
     if (this.whisperWorker.isConfigured()) {
       this.whisperWorker.warmup({
@@ -706,10 +719,10 @@ class SpeechService extends EventEmitter {
       });
     }
 
-    // All audio comes from explicit system loopback capture in the renderer.
-    // No native recorder or microphone fallback is permitted.
+    // Audio comes from the renderer: Windows uses display-media loopback;
+    // macOS/Linux use getUserMedia microphone capture.
     this.useRendererCapture = true;
-    this.emit('status', 'Waiting for system audio loopback…');
+    this.emit('status', this._getCaptureWaitingStatus());
     this.emit('capture-requested');
 
   }
@@ -804,7 +817,7 @@ class SpeechService extends EventEmitter {
     if (!this.isRecording || this.systemAudioCaptureReady) return;
     this.systemAudioCaptureReady = true;
     this.emit('recording-started');
-    this.emit('status', 'System audio listening');
+    this.emit('status', this._getCaptureListeningStatus());
   }
 
   /**

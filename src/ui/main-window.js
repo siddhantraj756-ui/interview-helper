@@ -696,10 +696,52 @@ class MainWindowUI {
         }
     }
 
+    _usesWindowsLoopback() {
+        return navigator.platform.toLowerCase().includes('win');
+    }
+
     /**
-     * Capture system-wide output loopback. This intentionally never calls
-     * getUserMedia or requests a physical microphone.
+     * Acquire audio for speech: Windows uses system-wide display-media loopback;
+     * macOS/Linux use the microphone via getUserMedia (Electron has no loopback).
      */
+    async _acquireSpeechAudioStream() {
+        if (this._usesWindowsLoopback()) {
+            logger.info('Requesting Windows display audio loopback', {
+                component: 'MainWindowUI',
+                audioRoute: 'system loopback',
+                microphoneRequested: false
+            });
+            const stream = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
+            return {
+                stream,
+                audioRoute: 'Windows system loopback',
+                microphoneRequested: false,
+                stopVideoTracks: true
+            };
+        }
+
+        logger.info('Requesting microphone for speech capture', {
+            component: 'MainWindowUI',
+            audioRoute: 'microphone',
+            microphoneRequested: true,
+            platform: navigator.platform
+        });
+        const stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true
+            },
+            video: false
+        });
+        return {
+            stream,
+            audioRoute: 'Microphone',
+            microphoneRequested: true,
+            stopVideoTracks: false
+        };
+    }
+
     async _startRendererAudioCapture(requestId = this._audioRequestId) {
         let generation = null;
         try {
@@ -710,44 +752,51 @@ class MainWindowUI {
             if (this._captureStarting || this._mediaStream) return;
             this._captureStarting = true;
             generation = ++this._captureGeneration;
-            if (!navigator.platform.toLowerCase().includes('win')) {
-                throw new Error('System audio loopback is unavailable on this platform. No microphone fallback is used.');
-            }
             this._captureRequestPending = true;
-            logger.info('Requesting Windows display audio loopback', {
-                component: 'MainWindowUI',
-                audioRoute: 'system loopback',
-                microphoneRequested: false
-            });
-            const stream = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
+
+            const { stream, audioRoute, microphoneRequested, stopVideoTracks } =
+                await this._acquireSpeechAudioStream();
             this._captureRequestPending = false;
+
             if (generation !== this._captureGeneration) {
-                logger.info('Discarding late system audio stream after toggle was turned off', {
-                    component: 'MainWindowUI'
+                logger.info('Discarding late audio stream after toggle was turned off', {
+                    component: 'MainWindowUI',
+                    audioRoute
                 });
                 stream.getTracks().forEach((track) => track.stop());
                 return;
             }
+
             const audioTracks = stream.getAudioTracks();
             if (!audioTracks.length || audioTracks.some((track) => track.readyState !== 'live')) {
                 stream.getTracks().forEach((track) => track.stop());
-                throw new Error('System audio loopback did not provide a live audio track. Check system audio capture permissions.');
+                throw new Error(
+                    microphoneRequested
+                        ? 'Microphone did not provide a live audio track. Check microphone permissions in System Settings.'
+                        : 'System audio loopback did not provide a live audio track. Check system audio capture permissions.'
+                );
             }
-            stream.getVideoTracks().forEach((track) => track.stop());
+            if (stopVideoTracks) {
+                stream.getVideoTracks().forEach((track) => track.stop());
+            }
+
             this._mediaStream = stream;
             const audioTrack = audioTracks[0];
             const trackSettings = typeof audioTrack.getSettings === 'function' ? audioTrack.getSettings() : {};
-            logger.info('Windows loopback audio track received', {
+            logger.info('Speech audio track received', {
                 component: 'MainWindowUI',
+                audioRoute,
                 trackLabel: audioTrack.label,
                 trackState: audioTrack.readyState,
                 trackSettings,
-                videoTracksStopped: stream.getVideoTracks().every((track) => track.readyState === 'ended'),
-                microphoneRequested: false
+                microphoneRequested
             });
             audioTrack.addEventListener('ended', () => {
                 if (generation === this._captureGeneration && this._captureActive) {
-                    logger.warn('System audio track ended unexpectedly', { component: 'MainWindowUI' });
+                    logger.warn('Speech audio track ended unexpectedly', {
+                        component: 'MainWindowUI',
+                        audioRoute
+                    });
                     window.electronAPI.stopSpeechRecognition();
                 }
             }, { once: true });
@@ -800,13 +849,17 @@ class MainWindowUI {
             silentOutput.connect(audioContext.destination);
 
             if (generation !== this._captureGeneration || audioTracks.some((track) => track.readyState !== 'live')) {
-                throw new Error('System audio loopback ended before capture was ready.');
+                throw new Error(
+                    microphoneRequested
+                        ? 'Microphone ended before capture was ready.'
+                        : 'System audio loopback ended before capture was ready.'
+                );
             }
             this._captureActive = true;
             window.electronAPI.reportSystemAudioCaptureReady({
                 requestId,
-                audioRoute: 'Windows system loopback',
-                microphoneRequested: false,
+                audioRoute,
+                microphoneRequested,
                 audioTrackLabel: audioTrack.label,
                 audioTrackSettings: trackSettings,
                 audioContextSampleRate: audioContext.sampleRate,
@@ -814,10 +867,10 @@ class MainWindowUI {
                 trackState: audioTrack.readyState
             });
 
-            logger.info('Renderer system audio capture started', {
+            logger.info('Renderer speech audio capture started', {
                 component: 'MainWindowUI',
-                audioRoute: 'Windows system loopback',
-                microphoneRequested: false,
+                audioRoute,
+                microphoneRequested,
                 audioContextSampleRate: audioContext.sampleRate,
                 outputSampleRate: 16000
             });
