@@ -58,8 +58,8 @@ class WindowManager {
         alwaysOnTop: true
       },
       settings: {
-        width: 400,
-        height: 380,
+        width: 720,
+        height: 560,
         file: 'settings.html',
         title: 'Settings',
         frame: false,

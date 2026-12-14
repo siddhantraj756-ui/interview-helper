@@ -1,9 +1,10 @@
-document.addEventListener('DOMContentLoaded', () => {    
+document.addEventListener('DOMContentLoaded', () => {
     const logger = {
         info: (...args) => console.log('[SettingsWindowUI]', ...args)
     };
 
-    // Get DOM elements
+    const CONTEXT_MAX_CHARS = 50000;
+
     const closeButton = document.getElementById('closeButton');
     const quitButton = document.getElementById('quitButton');
     const speechProviderSelect = document.getElementById('speechProvider');
@@ -30,11 +31,143 @@ document.addEventListener('DOMContentLoaded', () => {
     const personalDetailsInput = document.getElementById('personalDetails');
     const clearPersonalDataButton = document.getElementById('clearPersonalData');
     const clearPersonalDataStatus = document.getElementById('clearPersonalDataStatus');
+    const contextFileInput = document.getElementById('contextFileInput');
+    const speechAdvancedToggle = document.getElementById('speechAdvancedToggle');
+    const speechAdvancedBody = document.getElementById('speechAdvancedBody');
+    const speechAdvancedChevron = document.getElementById('speechAdvancedChevron');
 
-    // Check if window.api exists
+    const contextInputs = {
+        personalDetails: personalDetailsInput,
+        candidateResume: candidateResumeInput,
+        jobDescription: jobDescriptionInput,
+    };
+
+    let pendingContextTarget = null;
+    const contextFileNames = {
+        personalDetails: '',
+        candidateResume: '',
+        jobDescription: '',
+    };
+
     if (!window.api) {
         console.error('window.api not available');
         return;
+    }
+
+    // ── Tabs ──────────────────────────────────────────────────────────
+    const navButtons = Array.from(document.querySelectorAll('.settings-nav-btn'));
+    const panels = Array.from(document.querySelectorAll('.settings-panel'));
+
+    const showPanel = (panelId) => {
+        navButtons.forEach((btn) => {
+            btn.classList.toggle('active', btn.dataset.panel === panelId);
+        });
+        panels.forEach((panel) => {
+            panel.classList.toggle('active', panel.id === `panel-${panelId}`);
+        });
+    };
+
+    navButtons.forEach((btn) => {
+        btn.addEventListener('click', () => showPanel(btn.dataset.panel));
+    });
+
+    // ── Advanced speech collapse ──────────────────────────────────────
+    if (speechAdvancedToggle && speechAdvancedBody) {
+        speechAdvancedToggle.addEventListener('click', () => {
+            const open = speechAdvancedBody.classList.toggle('open');
+            if (speechAdvancedChevron) {
+                speechAdvancedChevron.className = open ? 'fas fa-chevron-up' : 'fas fa-chevron-down';
+            }
+        });
+    }
+
+    // ── Context file upload ───────────────────────────────────────────
+    const setContextStatus = (target, message, isError = false) => {
+        const el = document.getElementById(`status-${target}`);
+        if (!el) return;
+        el.textContent = message || '';
+        el.classList.toggle('error', !!isError);
+    };
+
+    const setFileChip = (target, fileName) => {
+        const chip = document.getElementById(`chip-${target}`);
+        const clearBtn = document.querySelector(`.context-clear-file[data-target="${target}"]`);
+        contextFileNames[target] = fileName || '';
+        if (chip) {
+            const span = chip.querySelector('span');
+            if (span) span.textContent = fileName || '';
+            chip.classList.toggle('visible', !!fileName);
+        }
+        if (clearBtn) clearBtn.style.display = fileName ? 'inline-flex' : 'none';
+    };
+
+    const applyContextText = (target, text, fileName = '') => {
+        const input = contextInputs[target];
+        if (!input) return;
+        let value = String(text || '');
+        let note = fileName ? `Loaded ${fileName}.` : 'Updated.';
+        if (value.length > CONTEXT_MAX_CHARS) {
+            value = value.slice(0, CONTEXT_MAX_CHARS);
+            note = `${note} Truncated to ${CONTEXT_MAX_CHARS.toLocaleString()} characters.`;
+        }
+        input.value = value;
+        setFileChip(target, fileName);
+        setContextStatus(target, note, false);
+        saveSettings();
+    };
+
+    document.querySelectorAll('.context-upload-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            pendingContextTarget = btn.dataset.target;
+            if (contextFileInput) {
+                contextFileInput.value = '';
+                contextFileInput.click();
+            }
+        });
+    });
+
+    document.querySelectorAll('.context-clear-file').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const target = btn.dataset.target;
+            setFileChip(target, '');
+            setContextStatus(target, 'File label cleared. Edit or clear the text as needed.');
+        });
+    });
+
+    if (contextFileInput) {
+        contextFileInput.addEventListener('change', async () => {
+            const target = pendingContextTarget;
+            const file = contextFileInput.files && contextFileInput.files[0];
+            pendingContextTarget = null;
+            if (!target || !file) return;
+
+            setContextStatus(target, `Reading ${file.name}…`);
+            try {
+                const buffer = await file.arrayBuffer();
+                if (!window.electronAPI?.parseContextFile) {
+                    throw new Error('File import is unavailable in this build.');
+                }
+                const result = await window.electronAPI.parseContextFile({
+                    name: file.name,
+                    mimeType: file.type,
+                    data: buffer,
+                });
+                if (!result?.ok) {
+                    throw new Error(result?.error || 'Could not read file.');
+                }
+                let noteExtra = '';
+                if (result.truncated) {
+                    noteExtra = ` Truncated to ${CONTEXT_MAX_CHARS.toLocaleString()} characters.`;
+                }
+                applyContextText(target, result.text, result.name || file.name);
+                if (noteExtra) {
+                    setContextStatus(target, `Loaded ${file.name}.${noteExtra}`);
+                }
+            } catch (error) {
+                console.error('Context file import failed', error);
+                setContextStatus(target, error.message || 'Could not import file.', true);
+            }
+        });
     }
 
     if (clearPersonalDataButton) {
@@ -50,6 +183,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (personalDetailsInput) personalDetailsInput.value = '';
                 if (candidateResumeInput) candidateResumeInput.value = '';
                 if (jobDescriptionInput) jobDescriptionInput.value = '';
+                ['personalDetails', 'candidateResume', 'jobDescription'].forEach((key) => {
+                    setFileChip(key, '');
+                    setContextStatus(key, '');
+                });
                 if (clearPersonalDataStatus) clearPersonalDataStatus.textContent = 'Chat and personal data cleared.';
             } catch (error) {
                 console.error('Failed to clear personal data:', error);
@@ -60,7 +197,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Request current settings when window opens
     const requestCurrentSettings = () => {
         if (window.electronAPI && window.electronAPI.getSettings) {
             window.electronAPI.getSettings().then(settings => {
@@ -71,32 +207,24 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    // Close button handler
     if (closeButton) {
         closeButton.addEventListener('click', () => {
             window.api.send('close-settings');
         });
     }
 
-    // Quit button handler with multiple attempts
     if (quitButton) {
         quitButton.addEventListener('click', () => {
             try {
-                // Try multiple ways to quit the app
                 if (window.api && window.api.send) {
                     window.api.send('quit-app');
                 }
-                
-                // Also try the electron API if available
                 if (window.electronAPI && window.electronAPI.quit) {
                     window.electronAPI.quit();
                 }
-                
-                // Fallback: close the window
                 setTimeout(() => {
                     window.close();
                 }, 500);
-                
             } catch (error) {
                 console.error('Error quitting app:', error);
                 window.close();
@@ -104,12 +232,8 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Function to load settings into UI
     const loadSettingsIntoUI = (settings) => {
         if (settings.speechProvider && speechProviderSelect) speechProviderSelect.value = settings.speechProvider;
-        // Always set the input value, even if empty, so the user sees what's
-        // currently configured (including env-derived defaults). Previously
-        // empty strings were skipped which left stale UI values.
         if (azureKeyInput) azureKeyInput.value = settings.azureKey || '';
         if (azureRegionInput) azureRegionInput.value = settings.azureRegion || '';
         if (whisperCommandInput) whisperCommandInput.value = settings.whisperCommand || '';
@@ -126,7 +250,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (openaiModelInput) openaiModelInput.value = settings.openaiModel || 'gpt-6.2-sol';
         if (windowGapInput) windowGapInput.value = settings.windowGap || '';
 
-        // Set C++ as default if no coding language is specified
         if (codingLanguageSelect) {
             codingLanguageSelect.value = settings.codingLanguage || 'cpp';
         }
@@ -140,7 +263,6 @@ document.addEventListener('DOMContentLoaded', () => {
         setConfiguredStatus('geminiFreeStatus', !!settings.geminiFreeConfigured);
         updateProviderSummary(settings.providerStatus);
 
-        // Handle icon selection
         const selectedIcon = settings.selectedIcon || settings.appIcon;
         if (selectedIcon && iconGrid) {
             const iconOptions = iconGrid.querySelectorAll('.icon-option');
@@ -157,28 +279,24 @@ document.addEventListener('DOMContentLoaded', () => {
         if (window.refreshCustomSelects) window.refreshCustomSelects();
     };
 
-    // Load settings when window opens
     window.api.receive('load-settings', (settings) => {
         loadSettingsIntoUI(settings);
     });
 
-    // Listen for settings window shown event
     if (window.electronAPI && window.electronAPI.receive) {
         window.electronAPI.receive('settings-window-shown', () => {
             requestCurrentSettings();
         });
 
-    // Listen for coding language changes from other windows via helper
-    window.electronAPI.onCodingLanguageChanged((event, data) => {
+        window.electronAPI.onCodingLanguageChanged((event, data) => {
             if (data && data.language && codingLanguageSelect) {
                 codingLanguageSelect.value = data.language;
                 if (window.refreshCustomSelect) window.refreshCustomSelect(codingLanguageSelect);
                 console.log('Language updated from overlay window:', data.language);
             }
-    });
+        });
     }
 
-    // Save settings helper function
     const saveSettings = () => {
         const settings = {};
         if (speechProviderSelect) settings.speechProvider = speechProviderSelect.value;
@@ -198,7 +316,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (personalDetailsInput) settings.personalDetails = personalDetailsInput.value;
         if (candidateResumeInput) settings.candidateResume = candidateResumeInput.value;
         if (jobDescriptionInput) settings.jobDescription = jobDescriptionInput.value;
-        
+
         window.api.send('save-settings', settings);
     };
 
@@ -213,12 +331,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const configured = Object.values(status?.configured || {}).some(Boolean);
         if (!configured) {
-            summary.textContent = 'AI answers are unavailable until you configure an OpenAI or Gemini API key.';
+            summary.textContent = 'Optional for managed login. Add an OpenAI or Gemini key for BYOK answers.';
             return;
         }
 
         const provider = status?.preferredProvider || 'AI provider';
-        summary.textContent = `${provider} key configured — ready to try. The app checks provider access when you request an answer.`;
+        summary.textContent = `${provider} key configured — ready for BYOK answers.`;
     }
 
     const providerInputs = { openai: openaiKeyInput, geminiPaid: geminiPaidKeyInput, geminiFree: geminiFreeKeyInput };
@@ -255,25 +373,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const updateSpeechFieldStates = () => {
         const provider = speechProviderSelect ? speechProviderSelect.value : 'azure';
-
-        // Show/hide provider-specific field groups instead of just disabling
-        // them. This keeps the settings UI clean — only the relevant fields
-        // for the selected provider are visible.
         const azureGroup = document.getElementById('azureFields');
         const whisperGroup = document.getElementById('whisperFields');
         const azureNote = document.getElementById('azureFieldsNote');
 
-        if (azureGroup) {
-            azureGroup.style.display = provider === 'azure' ? '' : 'none';
-        }
-        if (whisperGroup) {
-            whisperGroup.style.display = provider === 'whisper' ? '' : 'none';
-        }
-        if (azureNote) {
-            azureNote.style.display = provider === 'azure' ? '' : 'none';
-        }
+        if (azureGroup) azureGroup.style.display = provider === 'azure' ? '' : 'none';
+        if (whisperGroup) whisperGroup.style.display = provider === 'whisper' ? '' : 'none';
+        if (azureNote) azureNote.style.display = provider === 'azure' ? '' : 'none';
 
-        // Also toggle disabled attribute for any leftover direct field refs
         [azureKeyInput, azureRegionInput].forEach(input => {
             if (input) input.disabled = provider !== 'azure';
         });
@@ -284,7 +391,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (window.refreshCustomSelects) window.refreshCustomSelects();
     };
 
-    // Add event listeners for all inputs
     const inputs = [
         azureKeyInput,
         azureRegionInput,
@@ -317,32 +423,26 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Language selection handler
     if (codingLanguageSelect) {
         codingLanguageSelect.addEventListener('change', (e) => {
             const lang = e.target.value;
-            // use electronAPI so main broadcast is consistent
             if (window.electronAPI && window.electronAPI.saveSettings) {
                 window.electronAPI.saveSettings({ codingLanguage: lang });
             } else {
-                // fallback
                 saveSettings();
             }
         });
     }
 
-    // Skill selection handler
     if (activeSkillSelect) {
         activeSkillSelect.addEventListener('change', (e) => {
             saveSettings();
-            // Also update the main window
             window.api.send('update-skill', e.target.value);
         });
     }
 
     updateSpeechFieldStates();
 
-    // Initialize icon grid with correct paths
     const initializeIconGrid = () => {
         if (!iconGrid) return;
 
@@ -358,22 +458,16 @@ document.addEventListener('DOMContentLoaded', () => {
             const iconElement = document.createElement('div');
             iconElement.className = 'icon-option';
             iconElement.dataset.icon = icon.key;
-            
+
             const img = document.createElement('img');
             img.src = icon.src;
             img.alt = icon.name;
-            img.onload = () => {
-                logger.info('Icon loaded successfully:', icon.src);
-            };
             img.onerror = () => {
-                console.error('Failed to load icon:', icon.src);
-                // Try alternative paths
                 const altPaths = [
                     `./assests/${icon.key}.png`,
                     `./assets/icons/${icon.key}.png`,
                     `./assets/${icon.key}.png`
                 ];
-                
                 let pathIndex = 0;
                 const tryNextPath = () => {
                     if (pathIndex < altPaths.length) {
@@ -381,49 +475,30 @@ document.addEventListener('DOMContentLoaded', () => {
                         pathIndex++;
                     } else {
                         img.style.display = 'none';
-                        console.error('All icon paths failed for:', icon.key);
                     }
                 };
-                
-                img.onload = () => {
-                    logger.info('Icon loaded with alternative path:', img.src);
-                };
-                
                 img.onerror = tryNextPath;
                 tryNextPath();
             };
-            
+
             const label = document.createElement('div');
             label.textContent = icon.name;
-            
+
             iconElement.appendChild(img);
             iconElement.appendChild(label);
-            
-            // Click handler for icon selection
-            iconElement.addEventListener('click', () => {                
-                // Remove selection from all icons
+
+            iconElement.addEventListener('click', () => {
                 iconGrid.querySelectorAll('.icon-option').forEach(opt => {
                     opt.classList.remove('selected');
                 });
-                
-                // Add selection to clicked icon
                 iconElement.classList.add('selected');
-                
-                // Save the selection - this should trigger the app icon change
                 window.api.send('save-settings', { selectedIcon: icon.key });
-                
-                // Show visual feedback
-                iconElement.style.transform = 'scale(0.95)';
-                setTimeout(() => {
-                    iconElement.style.transform = 'scale(1)';
-                }, 100);
             });
-            
+
             iconGrid.appendChild(iconElement);
         });
     };
 
-    // Initialize icon grid
     initializeIconGrid();
 
     const authStatusEl = document.getElementById('authStatus');
@@ -446,11 +521,11 @@ document.addEventListener('DOMContentLoaded', () => {
             if (planStatusEl) {
                 planStatusEl.style.display = 'block';
                 if (entitlements.complimentary) {
-                    planStatusEl.textContent = 'AI + Speech: Managed · Plan: tester (full access, no payment)';
+                    planStatusEl.textContent = `AI + Speech: Managed · Plan: ${sub?.planCode || 'tester'} (full access)`;
                 } else if (sub?.status === 'active') {
                     planStatusEl.textContent = `AI + Speech: Managed · Plan: ${sub.planCode || 'pro'} · active`;
                 } else {
-                    planStatusEl.textContent = 'AI mode: Your keys (BYOK) · subscribe for OpenCluely-managed AI + speech';
+                    planStatusEl.textContent = 'AI mode: Your keys (BYOK) · managed access not active for this account';
                 }
             }
             if (authLoginButton) authLoginButton.style.display = 'none';
@@ -461,11 +536,11 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         } else {
             const apiNote = status.apiReachable === false
-                ? ' API is offline — run: cd server && npm run dev'
+                ? ' API offline — check Railway / local server.'
                 : '';
             authStatusEl.textContent = status.error
                 ? `Not signed in (${status.error}).${apiNote}`
-                : `Not signed in. Use your own keys, or log in for a subscription.${apiNote}`;
+                : `Not signed in. Log in for managed AI, or use your own API keys.${apiNote}`;
             if (planStatusEl) {
                 planStatusEl.style.display = 'none';
                 planStatusEl.textContent = '';
@@ -584,16 +659,16 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Request settings on load
     setTimeout(() => {
         requestCurrentSettings();
         refreshAuthStatus();
     }, 200);
 
-    // ESC key to close
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             window.api.send('close-settings');
         }
     });
-}); 
+
+    logger.info('Settings UI ready (tabbed layout)');
+});

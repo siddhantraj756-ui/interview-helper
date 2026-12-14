@@ -1529,6 +1529,62 @@ class ApplicationController {
       return this.getSettings();
     });
 
+    ipcMain.handle("parse-context-file", async (_event, payload = {}) => {
+      try {
+        const name = String(payload.name || "file");
+        const lower = name.toLowerCase();
+        const raw = payload.data;
+        if (!raw) {
+          return { ok: false, error: "No file data received." };
+        }
+        const buffer = Buffer.isBuffer(raw)
+          ? raw
+          : Buffer.from(raw instanceof ArrayBuffer ? raw : new Uint8Array(raw));
+
+        const MAX_CHARS = 50000;
+        let text = "";
+
+        if (lower.endsWith(".pdf") || payload.mimeType === "application/pdf") {
+          const pdfParse = require("pdf-parse");
+          const parsed = await pdfParse(buffer);
+          text = String(parsed?.text || "").replace(/\s+\n/g, "\n").trim();
+          if (!text) {
+            return {
+              ok: false,
+              error: "No readable text in this PDF (it may be scanned/image-only).",
+            };
+          }
+        } else if (
+          lower.endsWith(".txt")
+          || lower.endsWith(".md")
+          || lower.endsWith(".markdown")
+          || String(payload.mimeType || "").startsWith("text/")
+        ) {
+          text = buffer.toString("utf8").replace(/^\uFEFF/, "").trim();
+        } else {
+          return {
+            ok: false,
+            error: "Unsupported file type. Use .txt, .md, or .pdf.",
+          };
+        }
+
+        if (!text) {
+          return { ok: false, error: "File is empty." };
+        }
+
+        let truncated = false;
+        if (text.length > MAX_CHARS) {
+          text = text.slice(0, MAX_CHARS);
+          truncated = true;
+        }
+
+        return { ok: true, text, truncated, name };
+      } catch (error) {
+        logger.error("Failed to parse context file", { error: error.message });
+        return { ok: false, error: error.message || "Could not read file." };
+      }
+    });
+
     ipcMain.handle("auth-get-status", async () => {
       try {
         return await authService.getStatus();
