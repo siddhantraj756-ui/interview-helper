@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         include:
           - os: ubuntu-latest
             script: linux
@@ -32,6 +32,11 @@ jobs:
             script: win
             artifact_glob: |
               dist/*.exe
+          - os: macos-latest
+            script: mac
+            artifact_glob: |
+              dist/*.dmg
+              dist/*.zip
 
     steps:
       - name: Checkout
@@ -64,6 +69,22 @@ jobs:
             echo "Updated package.json to $VERSION"
           else
             echo "Version already matches tag"
+          fi
+
+      # Bake hosted API URL into the desktop build (Railway / prod).
+      # Prefer repo secret OPENCLUELY_API_URL; otherwise keep committed config/opencluely-api-url.json.
+      - name: Bake production API URL
+        shell: bash
+        env:
+          OPENCLUELY_API_URL: ${{ secrets.OPENCLUELY_API_URL }}
+        run: |
+          if [ -n "${OPENCLUELY_API_URL:-}" ]; then
+            node scripts/write-api-url.js "$OPENCLUELY_API_URL"
+          elif [ -f config/opencluely-api-url.json ]; then
+            echo "Using committed config/opencluely-api-url.json:"
+            cat config/opencluely-api-url.json
+          else
+            echo "No OPENCLUELY_API_URL secret and no config/opencluely-api-url.json — build will default to localhost."
           fi
 
       # Linux: install LinuxBuild dependencies so electron-builder can produce .deb / .AppImage
@@ -181,19 +202,22 @@ jobs:
           | Platform | File | Notes |
           |---|---|---|
           | **Windows** | `OpenCluely-Setup-*.exe` | NSIS installer — installs app + adds to Start Menu |
+          | **macOS** | `OpenCluely-*.dmg` | Drag to Applications. Unsigned: Right-click → Open the first time (Gatekeeper). |
           | **Linux** | `*.deb` | Debian/Ubuntu — auto-pulls system deps (Python, ffmpeg, GTK) |
           | **Linux** | `*.AppImage` | Universal — no install, just `chmod +x` and run |
 
-          > **macOS:** no pre-built build is shipped. The app is unsigned/un-notarized, so macOS Gatekeeper blocks it as "damaged". Run OpenCluely from source instead:
-          > ```bash
-          > git clone https://github.com/siddhantraj756-ui/interview-helper && cd interview-helper && ./setup.sh
-          > ```
-          > Requires Node.js 18+. See the [README](https://github.com/siddhantraj756-ui/interview-helper#quick-start) for details.
+          ### First-time macOS Gatekeeper note
+
+          This build is not Apple-notarized yet. If macOS says the app is damaged or can't be opened:
+
+          1. Right-click the app → **Open** → **Open**
+          2. Or: **System Settings → Privacy & Security** → allow OpenCluely
 
           ## First Run
 
-          On first launch, OpenCluely opens the **Settings** window automatically for your **Google Gemini API key**.
-          Get a free key from [Google AI Studio](https://aistudio.google.com/). You can also edit `.env` directly.
+          1. Open **Settings → Account → Log in** (Google).
+          2. Allowlisted emails get OpenCluely-managed AI + speech (no subscription).
+          3. Others can still use their own API keys (BYOK).
 
           ## Optional: Local Whisper (offline speech)
 
@@ -236,6 +260,8 @@ jobs:
           #
           # The order below is the order files appear in the release page.
           find artifacts -type f -name 'OpenCluely-Setup-*.exe' \
+            -exec cp -v {} release/ \;
+          find artifacts -type f -name '*.dmg' \
             -exec cp -v {} release/ \;
           find artifacts -type f -name 'opencluely_*_amd64.deb' \
             -exec cp -v {} release/ \;

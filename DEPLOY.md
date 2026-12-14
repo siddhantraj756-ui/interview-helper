@@ -132,3 +132,16 @@ No entitlement rewrite required. `FREE_ACCESS_EMAILS` keep complimentary access;
 - [ ] Electron built with `OPENCLUELY_API_URL` = same hosted URL
 - [ ] Login from Settings works against the hosted API
 - [ ] Allowlisted emails see managed AI without Subscribe
+
+## macOS builds (no Mac required)
+
+GitHub Actions builds macOS on `macos-latest` when you push a `v*` tag
+(see `.github/workflows/release.yml`). You do **not** need a Mac locally.
+
+1. Commit `config/opencluely-api-url.json` with your Railway URL (or set
+   repo secret `OPENCLUELY_API_URL`).
+2. Push tag `v1.0.15` (or next version) from `main`.
+3. Download `OpenCluely-*.dmg` from the GitHub Release.
+
+Unsigned DMGs need Right-click → Open the first time (Gatekeeper).
+Apple Developer signing + notarization removes that warning later.
