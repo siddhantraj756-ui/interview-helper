@@ -111,7 +111,19 @@ const { AudioPerformanceTracker } = require("./src/services/audio-performance");
 const credentialStore = new CredentialStore();
 const authService = new AuthService({
   credentialStore,
-  getApiBaseUrl: () => process.env.OPENCLUELY_API_URL || "http://127.0.0.1:8787",
+  getApiBaseUrl: () => {
+    if (process.env.OPENCLUELY_API_URL) {
+      return String(process.env.OPENCLUELY_API_URL).trim().replace(/\/$/, "");
+    }
+    // Packaged releases bake the URL via `npm run build:*:prod` → config/opencluely-api-url.json
+    try {
+      const baked = require("./config/opencluely-api-url.json");
+      if (baked && baked.apiUrl) {
+        return String(baked.apiUrl).trim().replace(/\/$/, "");
+      }
+    } catch (_) { /* use localhost default */ }
+    return "http://127.0.0.1:8787";
+  },
 });
 function handleManagedAuthExpired(message) {
   authService.clearSession();

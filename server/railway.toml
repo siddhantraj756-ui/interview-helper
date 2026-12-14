@@ -1,0 +1,9 @@
+# Railway config for the OpenCluely API (set Root Directory to `server` in the dashboard,
+# or deploy this folder as the service root).
+[build]
+builder = "NIXPACKS"
+
+[deploy]
+startCommand = "npm start"
+healthcheckPath = "/health"
+restartPolicyType = "ON_FAILURE"

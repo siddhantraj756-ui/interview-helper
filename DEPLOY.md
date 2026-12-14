@@ -1,0 +1,134 @@
+# Dev / Prod deploy guide
+
+Same codebase on every branch. **Do not commit real secrets.**  
+Dev vs prod differs by **where the app runs** and **which env values** that environment has.
+
+## Branches
+
+| Branch | Purpose |
+|--------|---------|
+| `dev` | Day-to-day development and PRs |
+| `main` | Stable releases; deploy backend and build installers from here |
+
+Workflow:
+
+1. Work on `dev` against a local API (`http://127.0.0.1:8787`).
+2. Merge `dev` → `main` when ready to release.
+3. Deploy the API from `main` to your host (set env in the host UI).
+4. Build the Electron installer with the **hosted** API URL baked in.
+
+```text
+dev  --merge PR-->  main  --deploy-->  Hosted API
+                     \--build:*:prod-->  Desktop installer
+```
+
+## Backend (API)
+
+### Local (dev)
+
+```bash
+cd server
+cp .env.example .env   # if needed
+# Edit server/.env — keep PUBLIC_API_URL=http://127.0.0.1:8787
+npm run dev
+```
+
+Templates: [server/.env.example](server/.env.example)
+
+### Hosted (prod)
+
+Set these in the **hosting dashboard** (Railway, Render, Fly, VPS, etc.). Never commit them.
+
+| Variable | Notes |
+|----------|--------|
+| `PORT` | Often set by the host |
+| `PUBLIC_API_URL` | `https://your-api.example.com` (no trailing slash) |
+| `DATABASE_URL` | Neon pooled connection string (prefer a prod DB) |
+| `CLERK_PUBLISHABLE_KEY` | Clerk Dashboard → API Keys |
+| `CLERK_SECRET_KEY` | Clerk Dashboard → API Keys |
+| `AUTH_CALLBACK_SCHEME` | `opencluely` |
+| `FREE_ACCESS_EMAILS` | Comma-separated allowlist (no payment needed) |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | Managed LLM |
+| `OPENAI_API_KEY` / `OPENAI_MODEL` | Optional managed LLM |
+| `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | Managed speech |
+| `MANAGED_MONTHLY_REQUEST_LIMIT` | Soft usage cap |
+| `RAZORPAY_*` | Fill later when payments resume; no code change required |
+
+Health check: `GET https://your-api.example.com/health`
+
+### Clerk redirects (required for desktop login)
+
+In [Clerk Dashboard](https://dashboard.clerk.com) → your application → **Paths / Redirect URLs**, allow:
+
+- `http://127.0.0.1:8787/auth/desktop` (local)
+- `http://127.0.0.1:8787/auth/desktop/start/*` (local handoff; if wildcards are unsupported, use the paths your app opens)
+- `https://your-api.example.com/auth/desktop` (prod)
+- `https://your-api.example.com/auth/desktop/start/*` (prod)
+
+Also ensure the hosted origin is allowed for the Clerk Frontend API / allowed origins list if your Clerk version requires it.
+
+## Desktop app (Electron)
+
+### Local (dev)
+
+Default API is localhost. Optional project `.env` (gitignored):
+
+```bash
+cp .env.example .env
+# OPENCLUELY_API_URL=http://127.0.0.1:8787
+npm start
+```
+
+LLM / Whisper keys still use [env.example](env.example) → userData `.env` via first-run.
+
+### Release build (prod API URL)
+
+Packaged installers **exclude** `.env*` files. Bake the hosted URL into `config/opencluely-api-url.json` at build time:
+
+**PowerShell (Windows):**
+
+```powershell
+$env:OPENCLUELY_API_URL = "https://your-api.example.com"
+npm run build:win:prod
+```
+
+**macOS / Linux:**
+
+```bash
+OPENCLUELY_API_URL=https://your-api.example.com npm run build:mac:prod
+# or
+OPENCLUELY_API_URL=https://your-api.example.com npm run build:linux:prod
+```
+
+Or pass the URL directly:
+
+```bash
+node scripts/write-api-url.js https://your-api.example.com
+npm run build:win
+```
+
+After a prod bake, reset the baked file for local work if needed:
+
+```bash
+node scripts/write-api-url.js http://127.0.0.1:8787
+```
+
+## Razorpay later
+
+When you have keys:
+
+1. Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` on the **prod** host.
+2. Point the Razorpay webhook to `https://your-api.example.com/v1/webhooks/razorpay`.
+3. Restart the API.
+
+No entitlement rewrite required. `FREE_ACCESS_EMAILS` keep complimentary access; everyone else can subscribe.
+
+## Checklist before first prod release
+
+- [ ] `dev` merged into `main`
+- [ ] API deployed; `/health` returns OK
+- [ ] Host env vars set (`PUBLIC_API_URL` = hosted URL)
+- [ ] Clerk redirect URLs include hosted `/auth/desktop`
+- [ ] Electron built with `OPENCLUELY_API_URL` = same hosted URL
+- [ ] Login from Settings works against the hosted API
+- [ ] Allowlisted emails see managed AI without Subscribe
