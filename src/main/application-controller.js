@@ -1865,11 +1865,15 @@ class ApplicationController {
           setTimeout(retryDockIcon, 500);
         }
       } else {
-        // Windows/Linux - update window icons
+        // Windows/Linux - update overlay/chat icons only. Applying setIcon to
+        // Settings/onboarding can force a visible taskbar entry that hangs the UI.
         windowManager.windows.forEach((window, type) => {
-          if (window && !window.isDestroyed()) {
+          if (!window || window.isDestroyed()) return;
+          if (type === "settings" || type === "onboarding") return;
+          try {
             window.setIcon(fullIconPath);
-          }
+            window.setSkipTaskbar(true);
+          } catch (_) { /* ignore */ }
         });
       }
 

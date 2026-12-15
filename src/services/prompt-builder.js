@@ -1,11 +1,13 @@
 function buildInterviewInstructions({ candidateContext = '', resume = '', jobDescription = '', existingInstructions = '', activeSkill = '', hasSpeechTranscript = false } = {}) {
-  // Skill prompts may already include PERSONAL_DETAILS. Avoid sending the same
-  // candidate facts twice while retaining context when no skill prompt exists.
+  // Skill prompts may already include PERSONAL_DETAILS / resume. Avoid sending the
+  // same candidate facts twice while retaining context when no skill prompt exists.
   const existing = String(existingInstructions || '');
   const candidate = [candidateContext, resume]
     .map(value => String(value || '').trim())
     .filter(value => value && !existing.includes(value))
     .join('\n\n');
+  const job = String(jobDescription || '').trim();
+  const jobFresh = job && !existing.includes(job) ? job : '';
   const isInterview = ['interview', 'behavioral'].includes(String(activeSkill).toLowerCase());
   const instructions = [];
 
@@ -23,11 +25,40 @@ function buildInterviewInstructions({ candidateContext = '', resume = '', jobDes
   }
 
   if (isInterview) {
-    instructions.push('Adapt the answer to the question type and technical domain. Treat candidate details and the resume as evidence only for personal-experience claims; use the job description to prioritize relevance, not as evidence of experience. Never invent candidate experience. For a technical question, answer the technical question directly even when the resume does not mention that topic.');
-    instructions.push('The selected programming language is only a fallback when code is requested and neither the question nor starter code specifies a language. Follow explicit requirements and starter code first.');
-    if (candidate) instructions.push(`CANDIDATE CONTEXT (factual source material; do not embellish):\n${candidate}`);
-    const job = String(jobDescription || '').trim();
-    if (job) instructions.push(`JOB DESCRIPTION (use to prioritize relevant skills):\n${job}`);
+    instructions.push(
+      'Adapt the answer to the question type and technical domain. Treat candidate details and the resume as evidence only for personal-experience claims; use the job description to prioritize relevance, not as evidence of experience. Never invent candidate experience. For a technical question, answer the technical question directly even when the resume does not mention that topic.'
+    );
+    instructions.push(
+      'The selected programming language is only a fallback when code is requested and neither the question nor starter code specifies a language. Follow explicit requirements and starter code first.'
+    );
+    instructions.push(
+      [
+        'PERSONAL / SELF-INTRO QUESTIONS (tell me about yourself, introduce yourself, walk me through your background, etc.):',
+        '- Answer in first person as the candidate, using only the resume/personal context below.',
+        '- Deliver a ready-to-speak pitch (about 60–90 seconds worth of content), not a coaching framework.',
+        '- Do not describe yourself as an AI, coach, or interview helper.',
+        '- Do not ask for the resume again when candidate context is present.',
+        '- Ignore any earlier assistant messages that spoke as an AI coach; stay in candidate voice for these questions.',
+      ].join('\n')
+    );
+    if (!candidate && !String(candidateContext || resume || '').trim()) {
+      instructions.push(
+        'No resume/personal context is loaded. For self-intro questions, give a short adaptable outline only — never invent a biography or claim to be an AI assistant.'
+      );
+    }
+  } else if (candidate || jobFresh) {
+    // Default skill is DSA, but users still ask self-intro / experience questions.
+    // Always attach profile context so answers can use the resume when relevant.
+    instructions.push(
+      'If the question is about the candidate\'s own background or experience, answer in first person using only the candidate context below — never as an AI coach. For pure DSA/coding questions, solve the problem normally and do not force resume details into the answer. Never invent candidate experience.'
+    );
+  }
+
+  if (candidate) {
+    instructions.push(`CANDIDATE CONTEXT (factual source material; do not embellish):\n${candidate}`);
+  }
+  if (jobFresh) {
+    instructions.push(`JOB DESCRIPTION (use to prioritize relevant skills):\n${jobFresh}`);
   }
 
   return instructions.join('\n\n');

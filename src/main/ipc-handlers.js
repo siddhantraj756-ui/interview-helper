@@ -1,5 +1,6 @@
 const { randomUUID } = require("crypto");
 const { ipcMain, globalShortcut, BrowserWindow } = require("electron");
+const { extractPdfText } = require("./pdf-text");
 
 /**
  * Register all Electron IPC handlers for the desktop app.
@@ -488,19 +489,30 @@ function registerIpcHandlers(ctrl, deps) {
         const name = String(payload.name || "file");
         const lower = name.toLowerCase();
         const raw = payload.data;
-        if (!raw) {
+        const base64 = typeof payload.base64 === "string" ? payload.base64 : null;
+        if (!raw && !base64) {
           return { ok: false, error: "No file data received." };
         }
-        const buffer = Buffer.isBuffer(raw)
-          ? raw
-          : Buffer.from(raw instanceof ArrayBuffer ? raw : new Uint8Array(raw));
+        let buffer;
+        if (base64) {
+          buffer = Buffer.from(base64, "base64");
+        } else if (Buffer.isBuffer(raw)) {
+          buffer = raw;
+        } else if (raw instanceof ArrayBuffer) {
+          buffer = Buffer.from(raw);
+        } else if (ArrayBuffer.isView(raw)) {
+          buffer = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
+        } else if (typeof raw === "string") {
+          buffer = Buffer.from(raw, "base64");
+        } else {
+          buffer = Buffer.from(new Uint8Array(raw));
+        }
 
         const MAX_CHARS = 50000;
         let text = "";
 
         if (lower.endsWith(".pdf") || payload.mimeType === "application/pdf") {
-          const pdfParse = require("pdf-parse");
-          const parsed = await pdfParse(buffer);
+          const parsed = await extractPdfText(buffer);
           text = String(parsed?.text || "").replace(/\s+\n/g, "\n").trim();
           if (!text) {
             return {
@@ -591,7 +603,10 @@ function registerIpcHandlers(ctrl, deps) {
           loginUrl,
         };
         ctrl.broadcastAuthChanged(payload);
-        if (me.ok) {
+        // Do not open Settings after login during first-run onboarding —
+        // the wizard already has a Sign-in path and Settings would steal focus
+        // (and can flash a taskbar icon on Windows).
+        if (me.ok && !ctrl.isFirstRun) {
           try {
             windowManager.showSettings();
           } catch (_) {}
@@ -663,8 +678,9 @@ function registerIpcHandlers(ctrl, deps) {
         const providers = providerManager.getStatus().configured;
         status.openaiConfigured = providers.openai;
         status.geminiConfigured = providers.geminiPaid;
-        status.needsOnboarding = !status.sentinelExists || !status.envExists
-          || !(providers.openai || providers.geminiPaid || providers.geminiFree);
+        // Sentinel / FirstRunManager is authoritative — managed-only users may
+        // finish onboarding with no local BYOK keys.
+        status.needsOnboarding = ctrl.firstRunManager.needsOnboarding();
         return status;
       } catch (e) {
         logger.warn("Failed to get first-run status", { error: e.message });

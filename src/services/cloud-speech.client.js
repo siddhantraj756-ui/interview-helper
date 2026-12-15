@@ -100,9 +100,8 @@ class CloudSpeechClient extends EventEmitter {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
-        if (res.status === 401) {
-          this._handleUnauthorized(res.body.message);
-        }
+        // Status polls must not wipe the desktop session on 401 (expired
+        // legacy Clerk JWT / brief API mismatch). Only session start/use does.
         this._statusCache = {
           available: false,
           reason: res.body.error || 'SPEECH_STATUS_FAILED',

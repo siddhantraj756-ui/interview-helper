@@ -28,7 +28,10 @@ class FirstRunManager {
    * sentinel file, or .env exists but has no LLM provider key.
    */
   needsOnboarding() {
-    if (!fs.existsSync(this.sentinelPath)) return true;
+    // Sentinel means the user finished (or skipped) the wizard — including
+    // managed-AI-only setups with no local BYOK keys. Do not re-open
+    // onboarding every launch just because .env has no Gemini/OpenAI key.
+    if (fs.existsSync(this.sentinelPath)) return false;
     if (!fs.existsSync(this.envPath)) return true;
     const content = this._readEnv();
     const gemini = (content.GEMINI_API_KEY || '').trim();

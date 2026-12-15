@@ -24,10 +24,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const openaiModelInput = document.getElementById('openaiModel');
     const candidateResumeInput = document.getElementById('candidateResume');
     const jobDescriptionInput = document.getElementById('jobDescription');
-    const windowGapInput = document.getElementById('windowGap');
     const codingLanguageSelect = document.getElementById('codingLanguage');
     const activeSkillSelect = document.getElementById('activeSkill');
-    const iconGrid = document.getElementById('iconGrid');
     const personalDetailsInput = document.getElementById('personalDetails');
     const clearPersonalDataButton = document.getElementById('clearPersonalData');
     const clearPersonalDataStatus = document.getElementById('clearPersonalDataStatus');
@@ -147,10 +145,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (!window.electronAPI?.parseContextFile) {
                     throw new Error('File import is unavailable in this build.');
                 }
+                // Prefer base64 over raw ArrayBuffer — more reliable across Electron IPC.
+                const bytes = new Uint8Array(buffer);
+                let binary = '';
+                const chunk = 0x8000;
+                for (let i = 0; i < bytes.length; i += chunk) {
+                    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+                }
                 const result = await window.electronAPI.parseContextFile({
                     name: file.name,
                     mimeType: file.type,
-                    data: buffer,
+                    base64: btoa(binary),
                 });
                 if (!result?.ok) {
                     throw new Error(result?.error || 'Could not read file.');
@@ -248,7 +253,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (geminiPaidKeyInput) geminiPaidKeyInput.value = '';
         if (geminiFreeKeyInput) geminiFreeKeyInput.value = '';
         if (openaiModelInput) openaiModelInput.value = settings.openaiModel || 'gpt-6.2-sol';
-        if (windowGapInput) windowGapInput.value = settings.windowGap || '';
 
         if (codingLanguageSelect) {
             codingLanguageSelect.value = settings.codingLanguage || 'cpp';
@@ -262,18 +266,6 @@ document.addEventListener('DOMContentLoaded', () => {
         setConfiguredStatus('geminiPaidStatus', !!settings.geminiPaidConfigured);
         setConfiguredStatus('geminiFreeStatus', !!settings.geminiFreeConfigured);
         updateProviderSummary(settings.providerStatus);
-
-        const selectedIcon = settings.selectedIcon || settings.appIcon;
-        if (selectedIcon && iconGrid) {
-            const iconOptions = iconGrid.querySelectorAll('.icon-option');
-            iconOptions.forEach(option => {
-                if (option.dataset.icon === selectedIcon) {
-                    option.classList.add('selected');
-                } else {
-                    option.classList.remove('selected');
-                }
-            });
-        }
 
         updateSpeechFieldStates();
         if (window.refreshCustomSelects) window.refreshCustomSelects();
@@ -310,7 +302,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (whisperResponseTargetSelect) settings.whisperResponseTarget = whisperResponseTargetSelect.value;
         if (whisperSegmentMsInput) settings.whisperSegmentMs = whisperSegmentMsInput.value;
         if (openaiModelInput) settings.openaiModel = openaiModelInput.value;
-        if (windowGapInput) settings.windowGap = windowGapInput.value;
         if (codingLanguageSelect) settings.codingLanguage = codingLanguageSelect.value;
         if (activeSkillSelect) settings.activeSkill = activeSkillSelect.value;
         if (personalDetailsInput) settings.personalDetails = personalDetailsInput.value;
@@ -403,7 +394,6 @@ document.addEventListener('DOMContentLoaded', () => {
         whisperSegmentMsInput,
         geminiKeyInput,
         openaiModelInput,
-        windowGapInput,
         personalDetailsInput,
         candidateResumeInput,
         jobDescriptionInput
@@ -443,64 +433,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     updateSpeechFieldStates();
 
-    const initializeIconGrid = () => {
-        if (!iconGrid) return;
-
-        const icons = [
-            { key: 'terminal', name: 'Terminal', src: './assests/icons/terminal.png' },
-            { key: 'activity', name: 'Activity', src: './assests/icons/activity.png' },
-            { key: 'settings', name: 'Settings', src: './assests/icons/settings.png' }
-        ];
-
-        iconGrid.innerHTML = '';
-
-        icons.forEach(icon => {
-            const iconElement = document.createElement('div');
-            iconElement.className = 'icon-option';
-            iconElement.dataset.icon = icon.key;
-
-            const img = document.createElement('img');
-            img.src = icon.src;
-            img.alt = icon.name;
-            img.onerror = () => {
-                const altPaths = [
-                    `./assests/${icon.key}.png`,
-                    `./assets/icons/${icon.key}.png`,
-                    `./assets/${icon.key}.png`
-                ];
-                let pathIndex = 0;
-                const tryNextPath = () => {
-                    if (pathIndex < altPaths.length) {
-                        img.src = altPaths[pathIndex];
-                        pathIndex++;
-                    } else {
-                        img.style.display = 'none';
-                    }
-                };
-                img.onerror = tryNextPath;
-                tryNextPath();
-            };
-
-            const label = document.createElement('div');
-            label.textContent = icon.name;
-
-            iconElement.appendChild(img);
-            iconElement.appendChild(label);
-
-            iconElement.addEventListener('click', () => {
-                iconGrid.querySelectorAll('.icon-option').forEach(opt => {
-                    opt.classList.remove('selected');
-                });
-                iconElement.classList.add('selected');
-                window.api.send('save-settings', { selectedIcon: icon.key });
-            });
-
-            iconGrid.appendChild(iconElement);
-        });
-    };
-
-    initializeIconGrid();
-
     const authStatusEl = document.getElementById('authStatus');
     const planStatusEl = document.getElementById('planStatus');
     const authLoginButton = document.getElementById('authLoginButton');
@@ -534,6 +466,20 @@ document.addEventListener('DOMContentLoaded', () => {
                 const needsSubscribe = !entitlements.managedAi;
                 authSubscribeButton.style.display = needsSubscribe ? 'inline-flex' : 'none';
             }
+        } else if (status.sessionPresent || status.loggedIn) {
+            // Token still on device; /v1/me just failed (API down / needs re-login for new session format).
+            authStatusEl.textContent = status.error
+                ? `Signed in (session saved). ${status.error}`
+                : 'Signed in (session saved). Could not refresh account details.';
+            if (planStatusEl) {
+                planStatusEl.style.display = 'block';
+                planStatusEl.textContent = status.apiReachable === false
+                    ? 'API offline — start local server or check OPENCLUELY_API_URL.'
+                    : 'If managed AI stopped working, Sign out and Log in once to refresh your session.';
+            }
+            if (authLoginButton) authLoginButton.style.display = 'inline-flex';
+            if (authLogoutButton) authLogoutButton.style.display = 'inline-flex';
+            if (authSubscribeButton) authSubscribeButton.style.display = 'none';
         } else {
             const apiNote = status.apiReachable === false
                 ? ' API offline — check Railway / local server.'

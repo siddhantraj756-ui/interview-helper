@@ -720,6 +720,46 @@
             background: var(--border);
             border-radius: 3px;
         }
+
+        .auth-box {
+            margin-bottom: 16px;
+            padding: 14px;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: var(--bg-card);
+        }
+        .auth-box .auth-title {
+            font-size: 13px;
+            font-weight: 600;
+            margin-bottom: 4px;
+        }
+        .auth-box .auth-desc {
+            font-size: 11.5px;
+            color: var(--text-faint);
+            margin-bottom: 10px;
+            line-height: 1.45;
+        }
+        .auth-box .auth-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .divider-or {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 14px 0 10px;
+            color: var(--text-faint);
+            font-size: 11px;
+        }
+        .divider-or::before,
+        .divider-or::after {
+            content: "";
+            flex: 1;
+            height: 1px;
+            background: var(--border);
+        }
     </style>
 </head>
 <body>
@@ -770,12 +810,30 @@
                 </div>
             </section>
 
-            <!-- SCREEN 2: API Key -->
+            <!-- SCREEN 2: Access (managed sign-in or optional BYOK) -->
             <section class="screen" data-screen="apikey">
-                <h1>Connect an AI provider</h1>
+                <h1>Connect AI access</h1>
                 <p class="subtitle">
-                    OpenAI is preferred when configured. Gemini remains available as a fallback; you can enter either provider now.
+                    Sign in for managed AI, or paste your own keys. Keys are optional — you can skip and configure later in Settings.
                 </p>
+
+                <div class="auth-box">
+                    <div class="auth-title">Managed AI (recommended)</div>
+                    <div class="auth-desc">
+                        Sign in with your OpenCluely account. Requires the local or hosted API to be reachable.
+                    </div>
+                    <div class="auth-row">
+                        <button class="btn primary" id="authLoginBtn" type="button">
+                            <i class="fas fa-right-to-bracket"></i> Sign in
+                        </button>
+                        <div id="authStatus" class="status-pill idle">
+                            <i class="fas fa-circle-info"></i>
+                            <span class="text">Not signed in</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="divider-or">or use your own keys (optional)</div>
 
                 <div class="field">
                     <label for="openaiKey">OpenAI API Key (optional)</label>
@@ -784,7 +842,7 @@
                 </div>
 
                 <div class="field">
-                    <label for="geminiKey">Gemini API Key</label>
+                    <label for="geminiKey">Gemini API Key (optional)</label>
                     <div class="input-wrap">
                         <i class="fas fa-key icon"></i>
                         <input
@@ -804,7 +862,7 @@
                         <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
                             aistudio.google.com/apikey
                         </a>.
-                            Existing Gemini <code>.env</code> keys continue to work. A new key entered here is stored using secure operating system storage. Provider access is checked when you request an answer.
+                        Existing Gemini <code>.env</code> keys continue to work. You can skip this step entirely.
                     </div>
                     <div id="keyStatus" class="status-pill idle" style="display:none;">
                         <i class="fas fa-circle-info"></i>

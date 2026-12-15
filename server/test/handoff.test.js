@@ -17,7 +17,8 @@ describe('auth handoff poll', () => {
 
   it('create → ready → consumed', async () => {
     const state = crypto.randomUUID();
-    const fakeToken = `handoff-token-${state}`;
+    // Test auth tokens are minted into long-lived desktop sessions on consume.
+    const fakeToken = 'test:handoff-poll@example.com';
 
     const pending = await request(ctx.port, 'GET', `/auth/desktop/poll/${state}`);
     assert.equal(pending.status, 200);
@@ -32,7 +33,7 @@ describe('auth handoff poll', () => {
     const ready = await request(ctx.port, 'GET', `/auth/desktop/poll/${state}`);
     assert.equal(ready.status, 200);
     assert.equal(ready.json.status, 'ready');
-    assert.equal(ready.json.token, fakeToken);
+    assert.match(String(ready.json.token || ''), /^ocd1\./);
 
     const again = await request(ctx.port, 'GET', `/auth/desktop/poll/${state}`);
     assert.equal(again.status, 200);

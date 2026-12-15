@@ -183,7 +183,9 @@ class ProviderManager {
     if (paidKey) providers.push({ name: 'Gemini (paid)', apiKey: paidKey });
     if (freeKey && freeKey !== paidKey) providers.push({ name: 'Gemini (free)', apiKey: freeKey });
     if (!providers.length) {
-      throw new Error('No LLM provider is configured. Log in with managed access, or add an OpenAI/Gemini API key in Settings.');
+      throw new Error(
+        'No LLM provider is configured. Log in with managed access (or Sign out + Log in again to refresh a short-lived session), or add an OpenAI/Gemini API key in Settings.'
+      );
     }
 
     const startedAt = performance.now();
