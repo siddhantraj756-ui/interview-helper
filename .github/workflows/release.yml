@@ -188,13 +188,38 @@ jobs:
             dist/*.zip
           if-no-files-found: warn
 
-  release:
-    name: Create GitHub Release
-    needs: [build, build-macos]
-    # Publish when Windows+Linux succeeded, even if macOS was cancelled/failed
-    # (common GitHub hosted mac runner capacity issue).
+  # Attach macOS artifacts after the release exists (optional; does not block publish).
+  release-macos:
+    name: Attach macOS to Release
+    needs: [build, build-macos, release]
     if: |
       always() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.release.result == 'success' &&
+      needs.build-macos.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: opencluely-macos-latest
+          path: macos-artifacts
+
+      - name: Upload DMGs to existing release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: |
+            macos-artifacts/*.dmg
+            macos-artifacts/*.zip
+          fail_on_unmatched_files: false
+
+  release:
+    name: Create GitHub Release
+    # Only wait on Windows+Linux. Do NOT need build-macos — a queued/cancelled
+    # mac runner would otherwise block the release for 15–45+ minutes.
+    needs: [build]
+    if: |
       startsWith(github.ref, 'refs/tags/v') &&
       inputs.dry_run != 'true' &&
       needs.build.result == 'success'
@@ -261,10 +286,8 @@ jobs:
               echo "First release of OpenCluely — **${COMMIT_COUNT} commits**."
             fi
             echo ""
-            if [ "${{ needs.build-macos.result }}" != "success" ]; then
-              echo "> **Note:** macOS installers were not included in this release (GitHub hosted macOS runners were unavailable). Windows and Linux builds are attached. A macOS build can be re-run later when capacity recovers."
-              echo ""
-            fi
+            echo "> **Note:** macOS installers are attached in a follow-up job when GitHub mac runners are available. Windows and Linux builds are always included in this release."
+            echo ""
             cat CHANGELOG_SECTION.md
           } > WHATS_CHANGED.md
 
