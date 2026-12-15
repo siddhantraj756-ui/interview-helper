@@ -1,0 +1,88 @@
+# Standalone macOS build — use when tag releases ship without DMGs because
+# GitHub arm64 mac runners were unavailable. Targets macos-15-intel (less
+# congested than macos-latest arm64) and attaches artifacts to an existing tag.
+name: macOS Release Attach
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to attach DMGs to (e.g. v1.0.20)'
+        required: true
+        type: string
+      runner:
+        description: 'macOS runner label'
+        required: true
+        default: macos-15-intel
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-26-intel
+          - macos-15
+          - macos-latest
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-attach:
+    name: Build macOS + attach to ${{ inputs.tag }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync package.json version from tag
+        shell: bash
+        run: |
+          VERSION="${{ inputs.tag }}"
+          VERSION="${VERSION#v}"
+          CURRENT=$(node -p "require('./package.json').version")
+          if [ "$VERSION" != "$CURRENT" ]; then
+            npm version "$VERSION" --no-git-tag-version
+          fi
+
+      - name: Bake production API URL
+        shell: bash
+        env:
+          OPENCLUELY_API_URL: ${{ secrets.OPENCLUELY_API_URL }}
+        run: |
+          if [ -n "${OPENCLUELY_API_URL:-}" ]; then
+            node scripts/write-api-url.js "$OPENCLUELY_API_URL"
+          elif [ -f config/opencluely-api-url.json ]; then
+            cat config/opencluely-api-url.json
+          fi
+
+      - name: Build macOS arm64
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --mac dmg zip --arm64 --publish never
+
+      - name: Build macOS x64
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --mac dmg zip --x64 --publish never
+
+      - name: List dist artifacts
+        run: ls -lah dist/*.{dmg,zip} 2>/dev/null || ls -lah dist/
+
+      - name: Attach to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          files: |
+            dist/*.dmg
+            dist/*.zip
+          fail_on_unmatched_files: true

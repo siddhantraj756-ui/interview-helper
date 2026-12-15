@@ -119,12 +119,14 @@ jobs:
           path: ${{ matrix.artifact_glob }}
           if-no-files-found: error
 
-  # macOS is best-effort: GitHub hosted mac runners often queue for 15–45m
-  # then cancel with "not acquired". Do not block the GitHub Release on that.
+  # Prefer macos-15-intel: GitHub's arm64 pool (macos-latest / macos-15) is
+  # chronically oversubscribed and cancels with "not acquired". Intel still
+  # packages both --arm64 and --x64 Electron apps via downloaded prebuilds.
   build-macos:
-    name: Build (macos-latest)
-    runs-on: macos-latest
+    name: Build (macos-15-intel)
+    runs-on: macos-15-intel
     continue-on-error: true
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -164,25 +166,24 @@ jobs:
             echo "No production API URL configured — build may default to localhost."
           fi
 
-      # Parallel x64+arm64 DMG mounts collide on a single macOS runner
-      # (/Volumes/.../.DS_Store). Build each arch sequentially instead.
+      # Sequential arch builds avoid /Volumes DMG mount collisions.
       - name: Build macOS arm64
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --mac --arm64 --publish never
+        run: npx electron-builder --mac dmg zip --arm64 --publish never
 
       - name: Build macOS x64
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --mac --x64 --publish never
+        run: npx electron-builder --mac dmg zip --x64 --publish never
 
       - name: Upload artifacts
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: opencluely-macos-latest
+          name: opencluely-macos
           path: |
             dist/*.dmg
             dist/*.zip
@@ -202,7 +203,7 @@ jobs:
       - name: Download macOS artifacts
         uses: actions/download-artifact@v4
         with:
-          name: opencluely-macos-latest
+          name: opencluely-macos
           path: macos-artifacts
 
       - name: Upload DMGs to existing release
