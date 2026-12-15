@@ -217,7 +217,7 @@ class AuthService {
     return this.fetchMe();
   }
 
-  async fetchMe() {
+  async fetchMe({ clearOnUnauthorized = true } = {}) {
     const token = this.getAccessToken();
     if (!token) {
       return { ok: false, error: 'AUTH_REQUIRED', message: 'Not logged in' };
@@ -238,7 +238,9 @@ class AuthService {
     }
 
     if (!response.ok) {
-      if (response.status === 401) this.clearSession();
+      // Status polls must not wipe the token on 401 (common when switching
+      // local ↔ hosted API). Explicit logout / AI unauthorized still clear.
+      if (response.status === 401 && clearOnUnauthorized) this.clearSession();
       return {
         ok: false,
         status: response.status,
@@ -254,7 +256,8 @@ class AuthService {
     // Settings Refresh / status polls should not serve a stale entitlement decision.
     this.clearEntitlementCache();
     const ping = await this.pingApi();
-    if (!this.isLoggedIn()) {
+    const hasToken = this.isLoggedIn();
+    if (!hasToken) {
       return {
         loggedIn: false,
         apiBaseUrl: this.getApiBaseUrlValue(),
@@ -265,14 +268,19 @@ class AuthService {
       };
     }
 
-    const me = await this.fetchMe();
+    // Do not clear the stored session just because /v1/me failed (wrong API URL,
+    // server restart, etc.). Opening Settings should not log the user out.
+    const me = await this.fetchMe({ clearOnUnauthorized: false });
     return {
-      loggedIn: !!me.ok,
+      loggedIn: !!me.ok || hasToken,
+      sessionPresent: hasToken,
       apiBaseUrl: this.getApiBaseUrlValue(),
       loginUrl: this.getLoginUrl(),
       apiReachable: ping.ok,
       user: me.ok ? me.user : null,
-      error: me.ok ? null : me.message,
+      error: me.ok
+        ? null
+        : (me.message || 'Signed in locally, but account details could not be refreshed'),
     };
   }
 

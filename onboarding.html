@@ -322,8 +322,109 @@
             border-color: var(--accent);
             box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
         }
+        textarea.input {
+            width: 100%;
+            min-height: 72px;
+            resize: vertical;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 12px;
+            color: var(--text);
+            font-size: 12.5px;
+            font-family: inherit;
+            line-height: 1.45;
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        textarea.input:focus {
+            outline: none;
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
+        }
+        textarea.input.tall {
+            min-height: 110px;
+        }
+        .context-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin-top: 8px;
+        }
+        .file-chip {
+            display: none;
+            align-items: center;
+            gap: 6px;
+            font-size: 11px;
+            color: var(--text-dim);
+            background: var(--bg-elevated);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 4px 8px;
+            max-width: 100%;
+        }
+        .file-chip.visible {
+            display: inline-flex;
+        }
+        .file-chip span {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            max-width: 180px;
+        }
+        .context-status {
+            font-size: 11px;
+            color: var(--text-faint);
+            margin-top: 6px;
+            min-height: 14px;
+        }
+        .context-status.error {
+            color: var(--error);
+        }
+        .auth-box {
+            margin-bottom: 16px;
+            padding: 14px;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: var(--bg-card);
+        }
+        .auth-box .auth-title {
+            font-size: 13px;
+            font-weight: 600;
+            margin-bottom: 4px;
+        }
+        .auth-box .auth-desc {
+            font-size: 11.5px;
+            color: var(--text-faint);
+            margin-bottom: 10px;
+            line-height: 1.45;
+        }
+        .auth-box .auth-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .divider-or {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 14px 0 10px;
+            color: var(--text-faint);
+            font-size: 11px;
+        }
+        .divider-or::before,
+        .divider-or::after {
+            content: "";
+            flex: 1;
+            height: 1px;
+            background: var(--border);
+        }
         @media (prefers-color-scheme: light) {
             input.input:focus {
+                box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.08);
+            }
+            textarea.input:focus {
                 box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.08);
             }
         }
@@ -745,6 +846,7 @@
             <div class="step-dot"></div>
             <div class="step-dot"></div>
             <div class="step-dot"></div>
+            <div class="step-dot"></div>
         </div>
 
         <!-- ── Content ── -->
@@ -770,12 +872,31 @@
                 </div>
             </section>
 
-            <!-- SCREEN 2: API Key -->
+            <!-- SCREEN 2: Access (managed sign-in or BYOK) -->
             <section class="screen" data-screen="apikey">
-                <h1>Connect an AI provider</h1>
+                <h1>Connect AI access</h1>
                 <p class="subtitle">
-                    OpenAI is preferred when configured. Gemini remains available as a fallback; you can enter either provider now.
+                    Sign in for managed AI (recommended), or optionally paste your own OpenAI / Gemini keys.
+                    You can skip keys and configure them later in Settings.
                 </p>
+
+                <div class="auth-box">
+                    <div class="auth-title">Managed AI (recommended)</div>
+                    <div class="auth-desc">
+                        Sign in with your OpenCluely account. Requires the local or hosted API to be reachable.
+                    </div>
+                    <div class="auth-row">
+                        <button class="btn primary" id="authLoginBtn" type="button">
+                            <i class="fas fa-right-to-bracket"></i> Sign in
+                        </button>
+                        <div id="authStatus" class="status-pill idle">
+                            <i class="fas fa-circle-info"></i>
+                            <span class="text">Not signed in</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="divider-or">or use your own keys</div>
 
                 <div class="field">
                     <label for="openaiKey">OpenAI API Key (optional)</label>
@@ -784,7 +905,7 @@
                 </div>
 
                 <div class="field">
-                    <label for="geminiKey">Gemini API Key</label>
+                    <label for="geminiKey">Gemini API Key <span style="color:var(--text-faint);font-weight:400;">(optional)</span></label>
                     <div class="input-wrap">
                         <i class="fas fa-key icon"></i>
                         <input
@@ -800,11 +921,11 @@
                         </button>
                     </div>
                     <div class="hint">
-                        Don't have one? Get a free key at
+                        Optional fallback. Free keys at
                         <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
                             aistudio.google.com/apikey
                         </a>.
-                            Existing Gemini <code>.env</code> keys continue to work. A new key entered here is stored using secure operating system storage. Provider access is checked when you request an answer.
+                        Stored securely on this device. Not required if you signed in for managed AI.
                     </div>
                     <div id="keyStatus" class="status-pill idle" style="display:none;">
                         <i class="fas fa-circle-info"></i>
@@ -814,7 +935,49 @@
 
             </section>
 
-            <!-- SCREEN 3: Speech -->
+            <!-- SCREEN 3: Profile context -->
+            <section class="screen" data-screen="profile">
+                <h1>Your interview context</h1>
+                <p class="subtitle">
+                    Add a resume (and optionally personal notes or a job description) so answers fit you.
+                    You can skip and fill this later in Settings → Profile.
+                </p>
+
+                <input type="file" id="profileFileInput" accept=".txt,.md,.markdown,.pdf,text/plain,text/markdown,application/pdf" hidden>
+
+                <div class="field">
+                    <label for="onboardResume">Resume</label>
+                    <textarea id="onboardResume" class="input tall" placeholder="Paste resume text, or upload a .txt / .md / .pdf file"></textarea>
+                    <div class="context-actions">
+                        <button type="button" class="btn ghost onboard-upload-btn" data-target="resume">Upload file</button>
+                        <div class="file-chip" id="chip-resume"><i class="fas fa-file"></i><span></span></div>
+                    </div>
+                    <div class="context-status" id="status-resume"></div>
+                </div>
+
+                <div class="field">
+                    <label for="onboardPersonal">Personal details <span style="color:var(--text-faint);font-weight:400;">(optional)</span></label>
+                    <textarea id="onboardPersonal" class="input" placeholder="Background, strengths, constraints…"></textarea>
+                    <div class="context-actions">
+                        <button type="button" class="btn ghost onboard-upload-btn" data-target="personal">Upload file</button>
+                        <div class="file-chip" id="chip-personal"><i class="fas fa-file"></i><span></span></div>
+                    </div>
+                    <div class="context-status" id="status-personal"></div>
+                </div>
+
+                <div class="field">
+                    <label for="onboardJob">Job description <span style="color:var(--text-faint);font-weight:400;">(optional)</span></label>
+                    <textarea id="onboardJob" class="input" placeholder="Paste the role you're interviewing for…"></textarea>
+                    <div class="context-actions">
+                        <button type="button" class="btn ghost onboard-upload-btn" data-target="job">Upload file</button>
+                        <div class="file-chip" id="chip-job"><i class="fas fa-file"></i><span></span></div>
+                    </div>
+                    <div class="context-status" id="status-job"></div>
+                    <div class="hint">~50k character limit per field. Scanned image-only PDFs cannot be read.</div>
+                </div>
+            </section>
+
+            <!-- SCREEN 4: Speech -->
             <section class="screen" data-screen="speech">
                 <h1>Speech Recognition</h1>
                 <p class="subtitle">
@@ -950,7 +1113,7 @@
                     <div class="check"><i class="fas fa-check"></i></div>
                     <h1>You're all set!</h1>
                     <p class="subtitle" style="margin-bottom: 18px;">
-                        Here's what we configured. You can change any of this later in Settings.
+                        Here's what we configured. Update keys, speech, or Profile context anytime in Settings.
                     </p>
 
                     <div class="summary-list" id="summaryList">

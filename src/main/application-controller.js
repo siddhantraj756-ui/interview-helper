@@ -216,6 +216,45 @@ class ApplicationController {
     });
   }
 
+  isOnboardingActive() {
+    if (this.isFirstRun) return true;
+    try {
+      const onboardingWindow = windowManager.getWindow("onboarding");
+      return !!(
+        onboardingWindow
+        && !onboardingWindow.isDestroyed()
+        && (typeof onboardingWindow.isVisible !== "function" || onboardingWindow.isVisible())
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  focusAfterAuthSuccess() {
+    // During first-run, keep the user in the wizard — do not jump to Settings.
+    if (this.isOnboardingActive()) {
+      try {
+        const settingsWindow = windowManager.getWindow("settings");
+        if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()) {
+          settingsWindow.hide();
+        }
+      } catch (_) { /* best-effort */ }
+      try {
+        const onboardingWindow = windowManager.getWindow("onboarding");
+        if (onboardingWindow && !onboardingWindow.isDestroyed()) {
+          windowManager.showOnCurrentDesktop(onboardingWindow);
+          onboardingWindow.focus();
+        }
+      } catch (_) { /* best-effort */ }
+      return;
+    }
+    try {
+      windowManager.showSettings();
+    } catch (_) {
+      // Settings focus is best-effort after login outside onboarding.
+    }
+  }
+
   async handleAuthCallbackUrl(rawUrl) {
     try {
       const params = authService.extractCallbackParams(rawUrl);
@@ -232,11 +271,7 @@ class ApplicationController {
       };
       this.broadcastAuthChanged(payload);
       if (me.ok) {
-        try {
-          windowManager.showSettings();
-        } catch (_) {
-          // Settings focus is best-effort after login.
-        }
+        this.focusAfterAuthSuccess();
       }
       logger.info("Auth callback stored session", {
         loggedIn: !!me.ok,
@@ -1865,11 +1900,12 @@ class ApplicationController {
           setTimeout(retryDockIcon, 500);
         }
       } else {
-        // Windows/Linux - update window icons
+        // Windows/Linux - update overlay icons only. Applying a stealth icon to
+        // Settings/Onboarding can surface a separate fake taskbar entry.
         windowManager.windows.forEach((window, type) => {
-          if (window && !window.isDestroyed()) {
-            window.setIcon(fullIconPath);
-          }
+          if (!window || window.isDestroyed()) return;
+          if (type === "settings" || type === "onboarding") return;
+          window.setIcon(fullIconPath);
         });
       }
 

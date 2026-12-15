@@ -55,11 +55,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveProviderCredentials: (entries) => ipcRenderer.invoke('save-provider-credentials', entries),
   
   // Settings
-  showSettings: () => ipcRenderer.invoke('show-settings'),
+  showSettings: (options) => ipcRenderer.invoke('show-settings', options || {}),
   hideSettings: () => ipcRenderer.invoke('hide-settings'),
   getSettings: () => ipcRenderer.invoke('get-settings'),
   saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
   parseContextFile: (payload) => ipcRenderer.invoke('parse-context-file', payload),
+  getProfileNudge: () => ipcRenderer.invoke('get-profile-nudge'),
+  dismissProfileNudge: () => ipcRenderer.invoke('dismiss-profile-nudge'),
+  onProfileNudge: (callback) => {
+    const wrapped = (_event, payload) => {
+      try { callback(payload); } catch (e) { console.error('onProfileNudge error:', e); }
+    };
+    ipcRenderer.on('profile-nudge', wrapped);
+    return () => ipcRenderer.removeListener('profile-nudge', wrapped);
+  },
 
   // Account / Clerk login (Phase 2)
   authGetStatus: () => ipcRenderer.invoke('auth-get-status'),

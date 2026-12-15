@@ -6,10 +6,11 @@
  * everything via the electronAPI bridge exposed by preload.js:
  *
  *   1. Welcome
- *   2. AI provider API key entry
- *   3. Speech provider choice (Whisper / Azure / Skip)
- *   4. Whisper detect + (optional) install — only shown when whisper
- *   5. Star-the-repo prompt + summary
+ *   2. Access — managed sign-in and/or BYOK API keys
+ *   3. Profile context (resume / personal / job) — skippable
+ *   4. Speech provider choice (Whisper / Azure / Skip)
+ *   5. Whisper detect + (optional) install — only shown when whisper
+ *   6. Star-the-repo prompt + summary
  */
 
 (function () {
@@ -62,12 +63,36 @@
     modelDownloadChoice: null, // 'now' | 'later'
     modelDownloading: false,
     modelDownloaded: false,
+    managedLoggedIn: false,
+    managedUserEmail: null,
+    skippedAccess: false,
+    profile: {
+      personalDetails: '',
+      candidateResume: '',
+      jobDescription: '',
+    },
     finished: false,
   };
 
-  // Screens are: welcome → apikey → speech → whisper? → finish
+  // Screens are: welcome → apikey → profile → speech → whisper? → finish
   // The whisper screen is only visited if state.speechProvider === 'whisper'
-  const stepScreens = ['welcome', 'apikey', 'speech'];
+  const stepScreens = ['welcome', 'apikey', 'profile', 'speech'];
+  const CONTEXT_MAX_CHARS = 50000;
+  const PROFILE_FIELD_MAP = {
+    resume: 'candidateResume',
+    personal: 'personalDetails',
+    job: 'jobDescription',
+  };
+
+  function arrayBufferToBase64(arrayBuffer) {
+    const bytes = new Uint8Array(arrayBuffer);
+    const chunk = 0x8000;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
 
   // ── Step rendering ────────────────────────────────────────────────
   function totalSteps() {
@@ -125,7 +150,7 @@
 
   // Order depends on choices — e.g. whisper path inserts the install screen.
   function computeScreenOrder() {
-    const out = ['welcome', 'apikey', 'speech'];
+    const out = ['welcome', 'apikey', 'profile', 'speech'];
     if (state.speechProvider === 'whisper') out.push('whisper');
     if (state.speechProvider === 'whisper') out.push('model-download');
     out.push('finish');
@@ -144,8 +169,16 @@
       case 'welcome':
         return true;
       case 'apikey':
-        // A key already in .env is enough — don't force a re-entry.
-        return !!state.geminiKey.trim() || state.geminiConfigured || !!state.openaiKey.trim() || state.openaiConfigured;
+        // Managed login, any optional BYOK key, or explicit Skip are enough.
+        // Gemini is never required.
+        return state.managedLoggedIn
+          || state.skippedAccess
+          || !!state.geminiKey.trim()
+          || state.geminiConfigured
+          || !!state.openaiKey.trim()
+          || state.openaiConfigured;
+      case 'profile':
+        return true; // skippable; Skip / Continue both allowed
       case 'speech':
         if (state.speechProvider === 'azure') {
           return !!state.azureKey.trim() && !!state.azureRegion.trim();
@@ -209,6 +242,187 @@
       ? '<i class="fas fa-eye"></i>'
       : '<i class="fas fa-eye-slash"></i>';
   });
+
+  // ── Wire up: Managed sign-in on Access step ───────────────────────
+  const authLoginBtn = $('#authLoginBtn');
+  const authStatus = $('#authStatus');
+
+  function setAuthStatus(state_, text) {
+    if (!authStatus) return;
+    authStatus.className = `status-pill ${state_}`;
+    const icon = authStatus.querySelector('i');
+    const txt = authStatus.querySelector('.text');
+    if (state_ === 'testing') icon.className = 'fas fa-circle-notch fa-spin';
+    else if (state_ === 'success') icon.className = 'fas fa-check-circle';
+    else if (state_ === 'error') icon.className = 'fas fa-circle-xmark';
+    else icon.className = 'fas fa-circle-info';
+    if (txt) txt.textContent = text;
+  }
+
+  function applyAuthPayload(payload) {
+    if (payload && payload.success && payload.user) {
+      state.managedLoggedIn = true;
+      state.managedUserEmail = payload.user.email || null;
+      state.skippedAccess = false;
+      setAuthStatus('success', state.managedUserEmail
+        ? `Signed in as ${state.managedUserEmail} — click Continue`
+        : 'Signed in — click Continue');
+      return;
+    }
+    if (payload && payload.pending) {
+      setAuthStatus('testing', payload.error || 'Waiting for browser sign-in…');
+      return;
+    }
+    state.managedLoggedIn = false;
+    state.managedUserEmail = null;
+    if (payload && payload.error) {
+      setAuthStatus('error', payload.error);
+    } else {
+      setAuthStatus('idle', 'Not signed in');
+    }
+  }
+
+  if (authLoginBtn && window.electronAPI && window.electronAPI.authLogin) {
+    authLoginBtn.addEventListener('click', async () => {
+      authLoginBtn.disabled = true;
+      setAuthStatus('testing', 'Opening browser…');
+      try {
+        const result = await window.electronAPI.authLogin();
+        applyAuthPayload(result);
+      } catch (e) {
+        applyAuthPayload({ success: false, error: e.message || 'Sign-in failed' });
+      } finally {
+        authLoginBtn.disabled = false;
+      }
+    });
+  }
+
+  if (window.electronAPI && window.electronAPI.onAuthChanged) {
+    window.electronAPI.onAuthChanged((payload) => applyAuthPayload(payload));
+  }
+
+  if (window.electronAPI && window.electronAPI.authGetStatus) {
+    window.electronAPI.authGetStatus().then((s) => {
+      if (s && s.loggedIn && s.user) {
+        applyAuthPayload({ success: true, user: s.user });
+      }
+    }).catch(() => {});
+  }
+
+  // ── Wire up: Profile context ──────────────────────────────────────
+  const resumeInput = $('#onboardResume');
+  const personalInput = $('#onboardPersonal');
+  const jobInput = $('#onboardJob');
+  const profileFileInput = $('#profileFileInput');
+  let pendingProfileUpload = null;
+
+  function setProfileChip(target, fileName) {
+    const chip = $(`#chip-${target}`);
+    if (!chip) return;
+    const span = chip.querySelector('span');
+    if (span) span.textContent = fileName || '';
+    chip.classList.toggle('visible', !!fileName);
+  }
+
+  function setProfileStatus(target, message, isError = false) {
+    const el = $(`#status-${target}`);
+    if (!el) return;
+    el.textContent = message || '';
+    el.classList.toggle('error', !!isError);
+  }
+
+  function applyProfileText(target, text, fileName = '') {
+    const key = PROFILE_FIELD_MAP[target];
+    if (!key) return;
+    let value = String(text || '');
+    let note = fileName ? `Loaded ${fileName}.` : 'Updated.';
+    if (value.length > CONTEXT_MAX_CHARS) {
+      value = value.slice(0, CONTEXT_MAX_CHARS);
+      note = `${note} Truncated to ${CONTEXT_MAX_CHARS.toLocaleString()} characters.`;
+    }
+    state.profile[key] = value;
+    if (key === 'candidateResume' && resumeInput) resumeInput.value = value;
+    if (key === 'personalDetails' && personalInput) personalInput.value = value;
+    if (key === 'jobDescription' && jobInput) jobInput.value = value;
+    setProfileChip(target, fileName);
+    setProfileStatus(target, note, false);
+  }
+
+  if (resumeInput) {
+    resumeInput.addEventListener('input', () => {
+      state.profile.candidateResume = resumeInput.value;
+    });
+  }
+  if (personalInput) {
+    personalInput.addEventListener('input', () => {
+      state.profile.personalDetails = personalInput.value;
+    });
+  }
+  if (jobInput) {
+    jobInput.addEventListener('input', () => {
+      state.profile.jobDescription = jobInput.value;
+    });
+  }
+
+  $$('.onboard-upload-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      pendingProfileUpload = btn.dataset.target;
+      if (profileFileInput) {
+        profileFileInput.value = '';
+        profileFileInput.click();
+      }
+    });
+  });
+
+  if (profileFileInput) {
+    profileFileInput.addEventListener('change', async () => {
+      const target = pendingProfileUpload;
+      const file = profileFileInput.files && profileFileInput.files[0];
+      pendingProfileUpload = null;
+      if (!target || !file) return;
+      setProfileStatus(target, `Reading ${file.name}…`);
+      try {
+        if (!window.electronAPI || !window.electronAPI.parseContextFile) {
+          throw new Error('File import is unavailable in this build.');
+        }
+        const buffer = await file.arrayBuffer();
+        const result = await window.electronAPI.parseContextFile({
+          name: file.name,
+          mimeType: file.type || '',
+          dataBase64: arrayBufferToBase64(buffer),
+        });
+        if (!result || !result.ok) {
+          throw new Error((result && result.error) || 'Could not read file.');
+        }
+        applyProfileText(target, result.text, result.name || file.name);
+        if (result.truncated) {
+          setProfileStatus(
+            target,
+            `Loaded ${file.name}. Truncated to ${CONTEXT_MAX_CHARS.toLocaleString()} characters.`
+          );
+        }
+      } catch (error) {
+        setProfileStatus(target, error.message || 'Could not import file.', true);
+      }
+    });
+  }
+
+  async function persistProfileContext() {
+    if (!window.electronAPI || !window.electronAPI.saveSettings) return;
+    await window.electronAPI.saveSettings({
+      personalDetails: state.profile.personalDetails || '',
+      candidateResume: state.profile.candidateResume || '',
+      jobDescription: state.profile.jobDescription || '',
+    });
+  }
+
+  function profileHasAnyContent() {
+    return !!(
+      (state.profile.candidateResume || '').trim()
+      || (state.profile.personalDetails || '').trim()
+      || (state.profile.jobDescription || '').trim()
+    );
+  }
 
   // ── Wire up: Speech choices ───────────────────────────────────────
   $$('#speechChoices .choice-card').forEach((card) => {
@@ -471,10 +685,16 @@
   // ── Wire up: Finish screen ────────────────────────────────────────
   function populateSummary() {
     const rows = [];
-    const aiConfigured = state.geminiKey || state.geminiConfigured || state.openaiKey || state.openaiConfigured;
+    const aiConfigured = state.managedLoggedIn
+      || state.geminiKey || state.geminiConfigured
+      || state.openaiKey || state.openaiConfigured;
     rows.push({
       label: '<i class="fas fa-wand-magic-sparkles"></i> AI answers',
-      value: aiConfigured ? 'Provider key configured — ready to try' : 'Unavailable — add an OpenAI or Gemini key',
+      value: state.managedLoggedIn
+        ? `Managed AI${state.managedUserEmail ? ` (${state.managedUserEmail})` : ''} — ready`
+        : (aiConfigured
+          ? 'Provider key configured — ready to try'
+          : 'Skipped — sign in or add a key in Settings'),
       cls: aiConfigured ? 'ok' : 'skip',
     });
     rows.push({
@@ -486,6 +706,11 @@
       label: '<i class="fas fa-key"></i> OpenAI API',
       value: (state.openaiKey || state.openaiConfigured) ? 'Configured' : 'Not configured',
       cls: (state.openaiKey || state.openaiConfigured) ? 'ok' : 'skip',
+    });
+    rows.push({
+      label: '<i class="fas fa-id-card"></i> Profile context',
+      value: profileHasAnyContent() ? 'Added (edit anytime in Settings → Profile)' : 'Skipped — add later in Settings → Profile',
+      cls: profileHasAnyContent() ? 'ok' : 'skip',
     });
     if (state.speechProvider === 'whisper') {
       rows.push({
@@ -546,8 +771,17 @@
     const name = currentScreenName();
     if (!canAdvance()) {
       // Lightly nudge the user
-      if (name === 'apikey') setKeyStatus('error', 'Enter an OpenAI or Gemini API key');
+      if (name === 'apikey') {
+        setKeyStatus('error', 'Sign in, add an optional key, or click Skip for now');
+        setAuthStatus('idle', 'Sign in, add a key, or Skip');
+      }
       return;
+    }
+
+    if (name === 'profile' && window.electronAPI) {
+      try {
+        await persistProfileContext();
+      } catch (_) { /* ignore */ }
     }
 
     if (name === 'apikey' && window.electronAPI) {
@@ -649,12 +883,17 @@
     showScreen(prevName);
   });
 
-  // Skip button: only shown on the whisper screen, lets user skip install
-  // even if the CLI isn't present (they can configure later).
+  // Skip: access keys, profile, or whisper install.
   function refreshSkipVisibility() {
-    skipBtn.style.display = currentScreenName() === 'whisper' && !state.whisperDetected
+    const name = currentScreenName();
+    const showAccessSkip = name === 'apikey' && !state.managedLoggedIn;
+    const showProfileSkip = name === 'profile';
+    const showWhisperSkip = name === 'whisper' && !state.whisperDetected;
+    skipBtn.style.display = (showAccessSkip || showProfileSkip || showWhisperSkip)
       ? 'inline-flex'
       : 'none';
+    if (showAccessSkip || showProfileSkip) skipBtn.textContent = 'Skip for now';
+    else skipBtn.textContent = 'Skip';
   }
 
   // Hook into showScreen to keep skip visibility in sync
@@ -665,7 +904,37 @@
     refreshStepper();
   };
 
-  skipBtn.addEventListener('click', () => {
+  skipBtn.addEventListener('click', async () => {
+    const name = currentScreenName();
+    if (name === 'apikey') {
+      state.skippedAccess = true;
+      const order = computeScreenOrder();
+      const idx = order.indexOf('apikey');
+      const nextName = order[idx + 1];
+      if (!nextName) return;
+      state.step = orderScreenToStep(nextName);
+      showScreen(nextName);
+      return;
+    }
+    if (name === 'profile') {
+      // Advance without writing profile fields; clear local draft so Finish summary stays honest.
+      state.profile = { personalDetails: '', candidateResume: '', jobDescription: '' };
+      if (resumeInput) resumeInput.value = '';
+      if (personalInput) personalInput.value = '';
+      if (jobInput) jobInput.value = '';
+      ['resume', 'personal', 'job'].forEach((target) => {
+        setProfileChip(target, '');
+        setProfileStatus(target, '');
+      });
+      const order = computeScreenOrder();
+      const idx = order.indexOf('profile');
+      const nextName = order[idx + 1];
+      if (!nextName) return;
+      state.step = orderScreenToStep(nextName);
+      showScreen(nextName);
+      return;
+    }
+
     state.skippingWhisper = true;
     // Jump to finish without installing
     const order = computeScreenOrder();

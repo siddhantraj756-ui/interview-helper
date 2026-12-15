@@ -5,6 +5,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const CONTEXT_MAX_CHARS = 50000;
 
+    const arrayBufferToBase64 = (arrayBuffer) => {
+        const bytes = new Uint8Array(arrayBuffer);
+        const chunk = 0x8000;
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += chunk) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+        }
+        return btoa(binary);
+    };
+
     const closeButton = document.getElementById('closeButton');
     const quitButton = document.getElementById('quitButton');
     const speechProviderSelect = document.getElementById('speechProvider');
@@ -149,8 +159,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 const result = await window.electronAPI.parseContextFile({
                     name: file.name,
-                    mimeType: file.type,
-                    data: buffer,
+                    mimeType: file.type || '',
+                    dataBase64: arrayBufferToBase64(buffer),
                 });
                 if (!result?.ok) {
                     throw new Error(result?.error || 'Could not read file.');
@@ -277,6 +287,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         updateSpeechFieldStates();
         if (window.refreshCustomSelects) window.refreshCustomSelects();
+
+        if (settings && settings._openTab) {
+            showPanel(settings._openTab);
+        }
     };
 
     window.api.receive('load-settings', (settings) => {
@@ -534,6 +548,20 @@ document.addEventListener('DOMContentLoaded', () => {
                 const needsSubscribe = !entitlements.managedAi;
                 authSubscribeButton.style.display = needsSubscribe ? 'inline-flex' : 'none';
             }
+        } else if (status.sessionPresent || status.loggedIn) {
+            // Token still on device; /v1/me just failed (API down / wrong URL).
+            authStatusEl.textContent = status.error
+                ? `Signed in (session saved). ${status.error}`
+                : 'Signed in (session saved). Could not refresh account details.';
+            if (planStatusEl) {
+                planStatusEl.style.display = 'block';
+                planStatusEl.textContent = status.apiReachable === false
+                    ? 'API offline — start local server or check OPENCLUELY_API_URL.'
+                    : 'Account refresh failed — try Refresh after the API is reachable.';
+            }
+            if (authLoginButton) authLoginButton.style.display = 'none';
+            if (authLogoutButton) authLogoutButton.style.display = 'inline-flex';
+            if (authSubscribeButton) authSubscribeButton.style.display = 'none';
         } else {
             const apiNote = status.apiReachable === false
                 ? ' API offline — check Railway / local server.'

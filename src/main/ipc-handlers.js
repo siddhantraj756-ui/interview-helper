@@ -1,5 +1,44 @@
+const fs = require("fs");
+const path = require("path");
 const { randomUUID } = require("crypto");
-const { ipcMain, globalShortcut, BrowserWindow } = require("electron");
+const { app, ipcMain, globalShortcut, BrowserWindow } = require("electron");
+const { extractPdfText } = require("./pdf-text");
+
+function profileNudgeDismissPath() {
+  return path.join(app.getPath("userData"), ".opencluely-profile-nudge-dismissed");
+}
+
+function isProfileContextEmpty(ctrl) {
+  const settings = ctrl.getSettings();
+  return !(
+    String(settings.personalDetails || "").trim()
+    || String(settings.candidateResume || "").trim()
+    || String(settings.jobDescription || "").trim()
+  );
+}
+
+function shouldShowProfileNudge(ctrl) {
+  try {
+    if (!isProfileContextEmpty(ctrl)) return false;
+    if (fs.existsSync(profileNudgeDismissPath())) return false;
+    // Wait until first-run is finished so the wizard owns discovery during setup.
+    const status = ctrl.firstRunManager && ctrl.firstRunManager.getStatus
+      ? ctrl.firstRunManager.getStatus()
+      : {};
+    if (!status.sentinelExists) return false;
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function broadcastProfileNudge(show) {
+  BrowserWindow.getAllWindows().forEach((win) => {
+    if (!win.isDestroyed()) {
+      win.webContents.send("profile-nudge", { show: !!show });
+    }
+  });
+}
 
 /**
  * Register all Electron IPC handlers for the desktop app.
@@ -226,12 +265,12 @@ function registerIpcHandlers(ctrl, deps) {
       // Re-check availability whenever the main overlay finishes loading;
       // this covers first-run where the window was hidden during onboarding.
       const available = await ctrl.refreshSpeechAvailability();
-      const { BrowserWindow } = require("electron");
       BrowserWindow.getAllWindows().forEach((win) => {
         if (!win.isDestroyed()) {
           win.webContents.send("speech-availability", { available });
         }
       });
+      broadcastProfileNudge(shouldShowProfileNudge(ctrl));
     });
 
     ipcMain.on("test-chat-window", () => {
@@ -464,18 +503,36 @@ function registerIpcHandlers(ctrl, deps) {
       return { success: true, saved, status: providerManager.getStatus() };
     });
     // Settings handlers
-    ipcMain.handle("show-settings", () => {
+    ipcMain.handle("show-settings", (_event, options = {}) => {
       windowManager.showSettings();
 
       // Send current settings to the settings window
       const settingsWindow = windowManager.getWindow("settings");
       if (settingsWindow) {
-        const currentSettings = ctrl.getSettings();
+        const currentSettings = {
+          ...ctrl.getSettings(),
+          _openTab: options && options.tab ? String(options.tab) : null,
+        };
         setTimeout(() => {
           settingsWindow.webContents.send("load-settings", currentSettings);
         }, 100);
       }
 
+      return { success: true };
+    });
+
+    ipcMain.handle("get-profile-nudge", () => {
+      return { show: shouldShowProfileNudge(ctrl) };
+    });
+
+    ipcMain.handle("dismiss-profile-nudge", () => {
+      try {
+        fs.writeFileSync(profileNudgeDismissPath(), new Date().toISOString(), "utf8");
+      } catch (e) {
+        logger.warn("Failed to persist profile nudge dismiss", { error: e.message });
+        return { success: false, error: e.message };
+      }
+      broadcastProfileNudge(false);
       return { success: true };
     });
 
@@ -487,20 +544,34 @@ function registerIpcHandlers(ctrl, deps) {
       try {
         const name = String(payload.name || "file");
         const lower = name.toLowerCase();
-        const raw = payload.data;
-        if (!raw) {
+        let buffer = null;
+
+        // Prefer base64 — Electron structured-clone of ArrayBuffer is unreliable
+        // across some Windows/renderer paths and can arrive empty/corrupt.
+        if (typeof payload.dataBase64 === "string" && payload.dataBase64.length) {
+          buffer = Buffer.from(payload.dataBase64, "base64");
+        } else if (Buffer.isBuffer(payload.data)) {
+          buffer = payload.data;
+        } else if (payload.data instanceof ArrayBuffer) {
+          buffer = Buffer.from(payload.data);
+        } else if (payload.data && ArrayBuffer.isView(payload.data)) {
+          buffer = Buffer.from(payload.data.buffer, payload.data.byteOffset, payload.data.byteLength);
+        } else if (payload.data && typeof payload.data === "object" && Array.isArray(payload.data.data)) {
+          // Node Buffer JSON shape { type: 'Buffer', data: number[] }
+          buffer = Buffer.from(payload.data.data);
+        } else if (Array.isArray(payload.data)) {
+          buffer = Buffer.from(payload.data);
+        }
+
+        if (!buffer || !buffer.length) {
           return { ok: false, error: "No file data received." };
         }
-        const buffer = Buffer.isBuffer(raw)
-          ? raw
-          : Buffer.from(raw instanceof ArrayBuffer ? raw : new Uint8Array(raw));
 
         const MAX_CHARS = 50000;
         let text = "";
 
         if (lower.endsWith(".pdf") || payload.mimeType === "application/pdf") {
-          const pdfParse = require("pdf-parse");
-          const parsed = await pdfParse(buffer);
+          const parsed = await extractPdfText(buffer);
           text = String(parsed?.text || "").replace(/\s+\n/g, "\n").trim();
           if (!text) {
             return {
@@ -534,7 +605,10 @@ function registerIpcHandlers(ctrl, deps) {
 
         return { ok: true, text, truncated, name };
       } catch (error) {
-        logger.error("Failed to parse context file", { error: error.message });
+        logger.error("Failed to parse context file", {
+          error: error.message,
+          name: payload && payload.name,
+        });
         return { ok: false, error: error.message || "Could not read file." };
       }
     });
@@ -592,15 +666,14 @@ function registerIpcHandlers(ctrl, deps) {
         };
         ctrl.broadcastAuthChanged(payload);
         if (me.ok) {
-          try {
-            windowManager.showSettings();
-          } catch (_) {}
+          ctrl.focusAfterAuthSuccess();
         }
         authService.clearEntitlementCache();
         logger.info("Desktop login poll finished", {
           loggedIn: !!me.ok,
           email: me.user?.email || null,
           error: me.ok ? null : me.message,
+          stayedInOnboarding: !!ctrl.isOnboardingActive?.(),
         });
         return payload;
       } catch (error) {
@@ -662,9 +735,11 @@ function registerIpcHandlers(ctrl, deps) {
         const status = ctrl.firstRunManager.getStatus();
         const providers = providerManager.getStatus().configured;
         status.openaiConfigured = providers.openai;
-        status.geminiConfigured = providers.geminiPaid;
-        status.needsOnboarding = !status.sentinelExists || !status.envExists
-          || !(providers.openai || providers.geminiPaid || providers.geminiFree);
+        status.geminiConfigured = providers.geminiPaid || providers.geminiFree;
+        // Sentinel = wizard finished (managed-only users included). Do not
+        // force needsOnboarding solely because BYOK keys are missing.
+        status.needsOnboarding = !status.sentinelExists;
+        status.hasByokProvider = !!(providers.openai || providers.geminiPaid || providers.geminiFree);
         return status;
       } catch (e) {
         logger.warn("Failed to get first-run status", { error: e.message });
@@ -686,12 +761,13 @@ function registerIpcHandlers(ctrl, deps) {
         // and API keys are configured.
         await windowManager.showMainWindow();
         // Broadcast speech availability so the mic button appears
-        const { BrowserWindow } = require("electron");
         BrowserWindow.getAllWindows().forEach((win) => {
           if (!win.isDestroyed()) {
             win.webContents.send("speech-availability", { available: ctrl.speechAvailable });
           }
         });
+        // Soft Profile discovery if the user skipped context during onboarding.
+        broadcastProfileNudge(shouldShowProfileNudge(ctrl));
         return { success: true };
       } catch (e) {
         return { success: false, error: e.message };
@@ -770,8 +846,24 @@ function registerIpcHandlers(ctrl, deps) {
       }
     });
 
+    const saveSettingsAndMaybeClearNudge = (settings) => {
+      const result = ctrl.saveSettings(settings);
+      if (
+        settings
+        && (
+          settings.personalDetails !== undefined
+          || settings.candidateResume !== undefined
+          || settings.jobDescription !== undefined
+        )
+        && !isProfileContextEmpty(ctrl)
+      ) {
+        broadcastProfileNudge(false);
+      }
+      return result;
+    };
+
     ipcMain.handle("save-settings", (event, settings) => {
-      return ctrl.saveSettings(settings);
+      return saveSettingsAndMaybeClearNudge(settings);
     });
 
     ipcMain.handle("update-app-icon", (event, iconKey) => {
@@ -847,7 +939,7 @@ function registerIpcHandlers(ctrl, deps) {
 
     // Handle save settings (synchronous)
     ipcMain.on("save-settings", (event, settings) => {
-      ctrl.saveSettings(settings);
+      saveSettingsAndMaybeClearNudge(settings);
     });
 
     // Handle update skill

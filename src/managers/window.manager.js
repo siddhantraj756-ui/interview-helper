@@ -303,6 +303,7 @@ class WindowManager {
         minimizable: false,
         maximizable: false,
         closable: false,
+        skipTaskbar: true,
         hasShadow: false,
         backgroundColor: '#00000000',
         level: process.platform === 'darwin' ? 'floating' : undefined,
@@ -1315,12 +1316,24 @@ class WindowManager {
 
     const settingsWindow = this.windows.get('settings');
     if (settingsWindow) {
+      // Windows sometimes promotes focused BrowserWindows onto the taskbar;
+      // force stealth before/after show so Settings never appears as a separate app.
+      try { settingsWindow.setSkipTaskbar(true); } catch (_) { /* ignore */ }
       this.showOnCurrentDesktop(settingsWindow);
       this.centerWindow(settingsWindow); // This now positions at top-center
+      try {
+        settingsWindow.setSkipTaskbar(true);
+        if (typeof settingsWindow.setFocusable === 'function') {
+          settingsWindow.setFocusable(true);
+        }
+      } catch (_) { /* ignore */ }
       
       // Notify that settings window is shown
       setTimeout(() => {
-        settingsWindow.webContents.send('settings-window-shown');
+        if (!settingsWindow.isDestroyed()) {
+          try { settingsWindow.setSkipTaskbar(true); } catch (_) { /* ignore */ }
+          settingsWindow.webContents.send('settings-window-shown');
+        }
       }, 50);
       
       logger.info('Settings window displayed at top');
