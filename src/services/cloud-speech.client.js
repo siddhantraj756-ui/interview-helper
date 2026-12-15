@@ -139,6 +139,11 @@ class CloudSpeechClient extends EventEmitter {
     };
   }
 
+  clearStatusCache() {
+    this._statusCache = null;
+    this._statusAt = 0;
+  }
+
   async startSession({ prompt = '', history = [], skill = 'interview', autoRespond = true, language = 'en-US' } = {}) {
     if (this._stopInFlight) {
       try {

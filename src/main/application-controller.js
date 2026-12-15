@@ -842,6 +842,10 @@ class ApplicationController {
 
   async shouldUseCloudSpeech() {
     if (process.env.OPENCLUELY_CLOUD_SPEECH === "0") return false;
+    if (!authService.isLoggedIn()) {
+      cloudSpeechClient.clearStatusCache?.();
+      return false;
+    }
     // Prefer cached entitlement + speech status so mic start feels instant.
     // Only force-refresh when we have no positive cache (or prior failure).
     const access = await authService.getManagedAccess({ force: false });
@@ -1071,13 +1075,23 @@ class ApplicationController {
       return;
     }
     // Single entry for Alt+R — same path as chat mic IPC (serialized below).
-    const recording = this._usingCloudSpeech
+    const wasCloud = !!(this._usingCloudSpeech || cloudSpeechClient.getStatus().isRecording);
+    const recording = wasCloud
       ? cloudSpeechClient.getStatus().isRecording
       : speechService.getStatus().isRecording;
     if (recording || this._systemAudioCaptureArmed) {
       try {
         await this.stopSpeechCapture({ flush: true, waitMs: 2500 });
-        logger.info("Speech recognition stopped via global shortcut");
+        logger.info("Speech recognition stopped via global shortcut", { mode: wasCloud ? "cloud" : "local" });
+        // Local BYOK buffers transcripts for Submit — ask chat to finalize/answer
+        // the same way the chat mic does (cloud auto-responds on the server).
+        if (!wasCloud && this._pendingSpeechTranscripts.length) {
+          windowManager.showChatWindow();
+          windowManager.broadcastToAllWindows("speech-ready-for-submit", {
+            reason: "shortcut-stop",
+            pendingCount: this._pendingSpeechTranscripts.length,
+          });
+        }
       } catch (error) {
         logger.error("Error stopping speech recognition:", error);
       }

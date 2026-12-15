@@ -654,9 +654,18 @@ function registerIpcHandlers(ctrl, deps) {
 
     ipcMain.handle("auth-logout", async () => {
       try {
+        // Drop managed speech/AI state so the next session is clean BYOK.
+        try {
+          if (ctrl._usingCloudSpeech || cloudSpeechClient.getStatus().isRecording) {
+            await ctrl.stopSpeechCapture({ flush: false, waitMs: 500 });
+          }
+        } catch (_) { /* ignore */ }
+        ctrl._usingCloudSpeech = false;
+        ctrl._cloudSpeechAutoRespond = false;
         authService.clearSession();
         authService.clearEntitlementCache();
-        const payload = { success: true, user: null };
+        cloudSpeechClient.clearStatusCache?.();
+        const payload = { success: true, loggedOut: true, user: null };
         ctrl.broadcastAuthChanged(payload);
         return payload;
       } catch (error) {
