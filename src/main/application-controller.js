@@ -99,6 +99,7 @@ class ApplicationController {
     this._audioChunkDiagnostic = { startedAt: 0, chunks: 0, bytes: 0, peakRms: 0 };
     this._speechTranscriptSequence = 0;
     this._pendingSpeechTranscripts = [];
+    this._speechToggleInFlight = null;
 
 
     // First-run onboarding: detects missing .env / API key and triggers
@@ -841,20 +842,22 @@ class ApplicationController {
 
   async shouldUseCloudSpeech() {
     if (process.env.OPENCLUELY_CLOUD_SPEECH === "0") return false;
-    // Always re-check entitlements when starting capture so a prior API blip
-    // (ECONNRESET) does not leave us stuck on Local Whisper after login.
-    try {
-      authService.clearEntitlementCache?.();
-    } catch (_) { /* ignore */ }
-    const access = await authService.getManagedAccess({ force: true });
+    // Prefer cached entitlement + speech status so mic start feels instant.
+    // Only force-refresh when we have no positive cache (or prior failure).
+    const access = await authService.getManagedAccess({ force: false });
     if (!access.entitled) {
-      logger.info("Cloud speech not used — managed speech not entitled", {
-        mode: access.mode,
-        error: access.error || null,
-      });
-      return false;
+      // One forced retry in case login just completed and cache is empty/stale BYOK.
+      const forced = await authService.getManagedAccess({ force: true });
+      if (!forced.entitled) {
+        logger.info("Cloud speech not used — managed speech not entitled", {
+          mode: forced.mode,
+          error: forced.error || null,
+        });
+        return false;
+      }
     }
-    const status = await cloudSpeechClient.fetchStatus({ force: true });
+    const cachedOk = cloudSpeechClient.getStatus()?.available;
+    const status = await cloudSpeechClient.fetchStatus({ force: !cachedOk });
     if (!status.available) {
       logger.info("Cloud speech not used — /v1/speech/status unavailable", {
         reason: status.reason || null,
@@ -863,6 +866,17 @@ class ApplicationController {
       return false;
     }
     return true;
+  }
+
+  async prefetchCloudSpeechStatus() {
+    try {
+      const access = await authService.getManagedAccess({ force: false });
+      if (!access.entitled) return { ok: false, entitled: false };
+      const status = await cloudSpeechClient.fetchStatus({ force: false });
+      return { ok: true, entitled: true, available: !!status.available };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
   }
 
   buildCloudSpeechPrompt() {
@@ -884,66 +898,91 @@ class ApplicationController {
     }
   }
 
-  async startSpeechCapture() {
-    const useCloud = await this.shouldUseCloudSpeech();
-    this._systemAudioCaptureArmed = true;
-    this._audioChunkDiagnostic = { startedAt: Date.now(), chunks: 0, bytes: 0, peakRms: 0 };
-
-    if (useCloud) {
-      try {
-        this._usingCloudSpeech = true;
-        this._cloudSpeechAutoRespond = process.env.OPENCLUELY_CLOUD_SPEECH_AUTO_LLM !== "0";
-        const history = sessionManager.getConversationHistory(15).map((entry) => ({
-          role: entry.role === "model" || entry.role === "assistant" ? "assistant" : "user",
-          content: entry.content,
-        }));
-        const status = await cloudSpeechClient.startSession({
-          prompt: this.buildCloudSpeechPrompt(),
-          history,
-          skill: this.activeSkill,
-          autoRespond: this._cloudSpeechAutoRespond,
-        });
-        logger.info("Cloud speech session started", {
-          sessionId: status.sessionId,
-          skill: this.activeSkill,
-          autoRespond: this._cloudSpeechAutoRespond,
-        });
-        if (!status.isRecording) this._systemAudioCaptureArmed = false;
-        return { ...status, mode: "cloud", autoRespond: this._cloudSpeechAutoRespond };
-      } catch (err) {
-        this._usingCloudSpeech = false;
-        this._cloudSpeechAutoRespond = false;
-        logger.warn("Cloud speech unavailable, falling back to local speech", {
-          error: err.message,
-          code: err.code,
-        });
-        windowManager.broadcastToAllWindows("speech-error", {
-          error: `Cloud speech unavailable (${err.code || "FALLBACK"}): ${err.message}. Using local speech.`,
-          available: true,
-          mode: "local-fallback",
-        });
-      }
-    }
-
-    this._usingCloudSpeech = false;
-    this._cloudSpeechAutoRespond = false;
-    speechService.startRecording();
-    const status = speechService.getStatus();
-    if (!status.isRecording) this._systemAudioCaptureArmed = false;
-    return { ...status, mode: "local" };
+  _withSpeechToggleLock(fn) {
+    const run = Promise.resolve(this._speechToggleInFlight)
+      .catch(() => {})
+      .then(() => fn());
+    this._speechToggleInFlight = run.finally(() => {
+      if (this._speechToggleInFlight === run) this._speechToggleInFlight = null;
+    });
+    return run;
   }
 
-  async stopSpeechCapture() {
-    this._systemAudioCaptureArmed = false;
-    windowManager.handleRecordingStopped();
-    if (this._usingCloudSpeech || cloudSpeechClient.getStatus().isRecording) {
+  async startSpeechCapture() {
+    return this._withSpeechToggleLock(async () => {
+      // Ensure any prior cloud session is fully torn down before opening another
+      // Azure recognizer (free tier / concurrency limit → websocket 4429).
+      try {
+        await cloudSpeechClient.stopSession({ flush: false, waitMs: 1500 });
+      } catch (_) { /* ignore if already idle */ }
+
+      const useCloud = await this.shouldUseCloudSpeech();
+      this._systemAudioCaptureArmed = true;
+      this._audioChunkDiagnostic = { startedAt: Date.now(), chunks: 0, bytes: 0, peakRms: 0 };
+
+      if (useCloud) {
+        try {
+          this._usingCloudSpeech = true;
+          this._cloudSpeechAutoRespond = process.env.OPENCLUELY_CLOUD_SPEECH_AUTO_LLM !== "0";
+          const history = sessionManager.getConversationHistory(15).map((entry) => ({
+            role: entry.role === "model" || entry.role === "assistant" ? "assistant" : "user",
+            content: entry.content,
+          }));
+          const status = await cloudSpeechClient.startSession({
+            prompt: this.buildCloudSpeechPrompt(),
+            history,
+            skill: this.activeSkill,
+            autoRespond: this._cloudSpeechAutoRespond,
+          });
+          logger.info("Cloud speech session started", {
+            sessionId: status.sessionId,
+            skill: this.activeSkill,
+            autoRespond: this._cloudSpeechAutoRespond,
+          });
+          if (!status.isRecording) this._systemAudioCaptureArmed = false;
+          return { ...status, mode: "cloud", autoRespond: this._cloudSpeechAutoRespond };
+        } catch (err) {
+          this._usingCloudSpeech = false;
+          this._cloudSpeechAutoRespond = false;
+          logger.warn("Cloud speech unavailable, falling back to local speech", {
+            error: err.message,
+            code: err.code,
+          });
+          windowManager.broadcastToAllWindows("speech-error", {
+            error: `Cloud speech unavailable (${err.code || "FALLBACK"}): ${err.message}. Using local speech.`,
+            available: true,
+            mode: "local-fallback",
+          });
+        }
+      }
+
       this._usingCloudSpeech = false;
       this._cloudSpeechAutoRespond = false;
-      return { ...(await cloudSpeechClient.stopSession()), mode: "cloud" };
-    }
-    this._cloudSpeechAutoRespond = false;
-    speechService.stopRecording();
-    return { ...speechService.getStatus(), mode: "local" };
+      speechService.startRecording();
+      const status = speechService.getStatus();
+      if (!status.isRecording) this._systemAudioCaptureArmed = false;
+      return { ...status, mode: "local" };
+    });
+  }
+
+  async stopSpeechCapture({ flush = true, waitMs = 3000 } = {}) {
+    return this._withSpeechToggleLock(async () => {
+      this._systemAudioCaptureArmed = false;
+      // Free renderer capture + UI immediately so the next mic toggle is never stuck
+      // behind cloud flush / managed LLM completion.
+      windowManager.handleRecordingStopped();
+      if (this._usingCloudSpeech || cloudSpeechClient.getStatus().isRecording) {
+        this._usingCloudSpeech = false;
+        this._cloudSpeechAutoRespond = false;
+        return {
+          ...(await cloudSpeechClient.stopSession({ flush, waitMs })),
+          mode: "cloud",
+        };
+      }
+      this._cloudSpeechAutoRespond = false;
+      speechService.stopRecording();
+      return { ...speechService.getStatus(), mode: "local" };
+    });
   }
 
   handleCloudLlmStart(msg = {}) {
@@ -1031,25 +1070,26 @@ class ApplicationController {
       } catch (e) {}
       return;
     }
+    // Single entry for Alt+R — same path as chat mic IPC (serialized below).
     const recording = this._usingCloudSpeech
       ? cloudSpeechClient.getStatus().isRecording
       : speechService.getStatus().isRecording;
-    if (recording) {
+    if (recording || this._systemAudioCaptureArmed) {
       try {
-        await this.stopSpeechCapture();
+        await this.stopSpeechCapture({ flush: true, waitMs: 2500 });
         logger.info("Speech recognition stopped via global shortcut");
       } catch (error) {
         logger.error("Error stopping speech recognition:", error);
       }
-    } else {
-      try {
-        const status = await this.startSpeechCapture();
-        if (!status.isRecording) this._systemAudioCaptureArmed = false;
-        windowManager.showChatWindow();
-        logger.info("Speech recognition started via global shortcut", { mode: status.mode });
-      } catch (error) {
-        logger.error("Error starting speech recognition:", error);
-      }
+      return;
+    }
+    try {
+      windowManager.showChatWindow();
+      const status = await this.startSpeechCapture();
+      if (!status.isRecording) this._systemAudioCaptureArmed = false;
+      logger.info("Speech recognition started via global shortcut", { mode: status.mode });
+    } catch (error) {
+      logger.error("Error starting speech recognition:", error);
     }
   }
 

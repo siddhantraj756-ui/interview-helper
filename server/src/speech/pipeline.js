@@ -70,17 +70,21 @@ async function flushPendingUtterance(session) {
 
 async function runManagedLlm(session, text) {
   const raw = normalizeTranscript(text);
-  if (!raw) return;
+  if (!raw || session.closed) return;
   if (session.llmBusy) {
     send(session, { type: 'llm_skipped', reason: 'busy', text: raw });
     return;
   }
 
   session.llmBusy = true;
-  send(session, { type: 'llm_start', text: raw, skill: session.skill });
+  if (!session.closed) {
+    send(session, { type: 'llm_start', text: raw, skill: session.skill });
+  }
 
   try {
+    if (session.closed) return;
     await assertWithinLimit(session.userId);
+    if (session.closed) return;
     const prompt = buildSpeechAwarePrompt(session.prompt);
     const result = await generateManagedText(
       {
@@ -88,8 +92,11 @@ async function runManagedLlm(session, text) {
         history: session.history,
         text: wrapSpeechTranscriptForLlm(raw),
       },
-      (delta) => send(session, { type: 'llm_delta', delta })
+      (delta) => {
+        if (!session.closed) send(session, { type: 'llm_delta', delta });
+      }
     );
+    if (session.closed) return;
     const usage = await incrementUsage(session.userId);
     session.history.push({ role: 'user', content: raw });
     session.history.push({ role: 'assistant', content: result.response });
@@ -108,16 +115,18 @@ async function runManagedLlm(session, text) {
       },
     });
   } catch (err) {
-    send(session, {
-      type: 'llm_error',
-      error: err.code || 'PROVIDER_ERROR',
-      message: err.expose ? err.message : 'Managed AI request failed',
-      usage: err.usage,
-    });
+    if (!session.closed) {
+      send(session, {
+        type: 'llm_error',
+        error: err.code || 'PROVIDER_ERROR',
+        message: err.expose ? err.message : 'Managed AI request failed',
+        usage: err.usage,
+      });
+    }
   } finally {
     session.llmBusy = false;
     // A follow-up fragment may have arrived while answering; flush after a gap.
-    if (session.autoRespond && normalizeTranscript(session.pendingUtterance)) {
+    if (!session.closed && session.autoRespond && normalizeTranscript(session.pendingUtterance)) {
       scheduleAutoAnswer(session);
     }
   }
@@ -199,7 +208,9 @@ async function handleControlMessage(session, msg) {
       clearTimeout(session.utteranceTimer);
       session.utteranceTimer = null;
     }
-    // Critical: do not discard a mid-pause question when the user stops listening.
+    // Tell the client listening ended immediately so mic toggle can restart.
+    // Flush/answer may still run briefly before the session is destroyed.
+    send(session, { type: 'stopped' });
     if (msg.flush !== false) {
       try {
         await flushPendingUtterance(session);
@@ -213,8 +224,8 @@ async function handleControlMessage(session, msg) {
       send(session, { type: 'flush_done' });
     } else {
       clearPendingUtterance(session);
+      send(session, { type: 'flush_done' });
     }
-    send(session, { type: 'stopped' });
     destroySpeechSession(session.id);
   }
 }

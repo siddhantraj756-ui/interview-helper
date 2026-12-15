@@ -106,6 +106,7 @@
         letter-spacing: 0.02em;
         border: 1px solid transparent;
         white-space: nowrap;
+        transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
       }
       .mode-badge[data-mode="managed"] {
         color: #7dd3a7;
@@ -225,7 +226,19 @@
         overflow-x: hidden;
         -webkit-app-region: no-drag;
         box-sizing: border-box;
+        scrollbar-gutter: stable;
+        scroll-behavior: auto;
         /* Removed max-height restriction */
+      }
+      .chat-messages::-webkit-scrollbar {
+        width: 10px;
+      }
+      .chat-messages::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.22);
+        border-radius: 8px;
+      }
+      .chat-messages::-webkit-scrollbar-thumb:hover {
+        background: rgba(255, 255, 255, 0.35);
       }
       .message {
         margin-bottom: 16px;
@@ -233,7 +246,7 @@
         background: rgba(255, 255, 255, 0.08);
         border-radius: 8px;
         border-left: 3px solid rgba(255, 255, 255, 0.2);
-        backdrop-filter: blur(5px);
+        /* Avoid backdrop-filter while streaming — it makes scroll feel laggy. */
         word-wrap: break-word;
         word-break: break-word;
         /* Removed all height restrictions */
@@ -802,7 +815,7 @@
           <div class="recording-indicator" id="recordingIndicator"></div>
         </div>
         <div class="header-actions">
-          <span class="mode-badge" id="connectionModeBadge" data-mode="unknown" title="AI / speech route">BYOK</span>
+          <span class="mode-badge" id="connectionModeBadge" data-mode="unknown" title="Checking account…">…</span>
           <span class="activity-status" id="activityStatus" data-state="stopped" role="status" aria-live="polite">Stopped</span>
           <button class="icon-button" id="clearHistoryBtn" title="Clear chat history">
             <i class="fas fa-trash"></i>
@@ -988,8 +1001,9 @@
           setProcessing(false);
           if (data && data.response) {
             lastSubmittedQuestion = '';
-            removeStreamingMessage(data.metadata && data.metadata.messageId);
-            renderAssistantResponse(data.response, data.metadata);
+            const messageId = data.messageId || (data.metadata && data.metadata.messageId);
+            const finalized = finalizeStreamingResponse(messageId, data.response, data.metadata);
+            if (!finalized) renderAssistantResponse(data.response, data.metadata);
             reportFirstResponseRendered(data.metadata && data.metadata.requestId);
           }
         });
@@ -1015,22 +1029,42 @@
       initSpeechAvailability();
       void refreshAccountMode();
 
-      // Keep scroll pinned while content grows (ChatGPT-style: stay on the
-      // first lines of the answer instead of chasing the bottom).
+      // If the user scrolls away from the bottom, stop fighting their position.
+      let userReadingPinned = false;
+      let scrollRestoreRaf = null;
+      let pendingScrollTop = null;
+      if (chatMessages) {
+        chatMessages.addEventListener('scroll', () => {
+          const distanceFromBottom = chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight;
+          userReadingPinned = distanceFromBottom > 96;
+        }, { passive: true });
+      }
+
       function preserveChatScrollPosition(update) {
         if (!chatMessages) {
           update();
           return;
         }
+        // Near the bottom: let natural growth happen (no forced scroll jumps).
+        if (!userReadingPinned) {
+          update();
+          return;
+        }
         const scrollTop = chatMessages.scrollTop;
         update();
-        chatMessages.scrollTop = scrollTop;
+        pendingScrollTop = scrollTop;
+        if (scrollRestoreRaf) return;
+        scrollRestoreRaf = requestAnimationFrame(() => {
+          scrollRestoreRaf = null;
+          if (pendingScrollTop == null || !chatMessages) return;
+          chatMessages.scrollTop = pendingScrollTop;
+          pendingScrollTop = null;
+        });
       }
 
       function revealMessageStart(el) {
-        if (!chatMessages || !el) return;
-        // Show the start of the new message (question/answer), then stay there
-        // while the answer streams — do not keep auto-scrolling.
+        if (!chatMessages || !el || userReadingPinned) return;
+        // Only jump for a new answer when the user is already following the feed.
         const containerRect = chatMessages.getBoundingClientRect();
         const elRect = el.getBoundingClientRect();
         const delta = elRect.top - containerRect.top - 12;
@@ -1054,7 +1088,13 @@
         const resolved = resolveModeLabel(mode);
         connectionModeBadge.dataset.mode = resolved;
         if (speech && isRecording) {
-          connectionModeBadge.textContent = resolved === 'managed' ? 'Managed · Cloud mic' : 'BYOK · Local mic';
+          if (resolved === 'managed') {
+            connectionModeBadge.textContent = activeSpeechMode === 'cloud'
+              ? 'Managed · Cloud mic'
+              : 'Managed · Local mic';
+          } else {
+            connectionModeBadge.textContent = 'BYOK · Local mic';
+          }
         } else if (isProcessing) {
           connectionModeBadge.textContent = resolved === 'managed' ? 'Managed · Answering' : 'BYOK · Answering';
         } else {
@@ -1065,7 +1105,7 @@
           : 'Using your local keys / Whisper (BYOK)';
       }
 
-      async function refreshAccountMode() {
+      async function refreshAccountMode({ retry = true } = {}) {
         try {
           if (!whysperAPI?.authGetStatus) {
             accountManaged = false;
@@ -1073,12 +1113,40 @@
             return;
           }
           const status = await whysperAPI.authGetStatus();
-          accountManaged = !!(status?.loggedIn && status?.user?.entitlements?.managedAi);
+          let entitlements = status?.user?.entitlements || {};
+          // Prefer dedicated entitlement probe when /me user payload is missing.
+          if ((!status?.user || entitlements.managedAi == null) && whysperAPI.authGetManagedAccess) {
+            const access = await whysperAPI.authGetManagedAccess().catch(() => null);
+            if (access?.entitled) {
+              entitlements = { ...entitlements, managedAi: true, ...(access.user?.entitlements || {}) };
+            } else if (access && access.entitled === false && status?.user) {
+              entitlements = { ...entitlements, managedAi: false };
+            }
+          }
+          const managed = !!(
+            entitlements.managedAi
+            || entitlements.complimentary
+            || entitlements.managedSpeech
+          );
+          if (status?.user || entitlements.managedAi) {
+            accountManaged = managed;
+          } else if (status?.sessionPresent || status?.loggedIn) {
+            // Keep prior Managed if session exists but /me is briefly unavailable.
+            accountManaged = accountManaged || managed;
+            if (retry && !accountManaged) {
+              setTimeout(() => void refreshAccountMode({ retry: false }), 1500);
+            }
+          } else if (!status?.loggedIn && !status?.sessionPresent) {
+            accountManaged = false;
+          }
           activeResponseMode = accountManaged ? 'managed' : 'byok';
           setConnectionModeBadge(activeResponseMode, { speech: isRecording });
+          if (accountManaged && whysperAPI.prefetchCloudSpeechStatus) {
+            void whysperAPI.prefetchCloudSpeechStatus();
+          }
         } catch (_) {
-          accountManaged = false;
-          setConnectionModeBadge('byok');
+          setConnectionModeBadge(accountManaged ? 'managed' : 'byok');
+          if (retry) setTimeout(() => void refreshAccountMode({ retry: false }), 1500);
         }
       }
 
@@ -1220,7 +1288,7 @@
         activityStatus.textContent = labels[state];
         setConnectionModeBadge(
           isRecording
-            ? (activeSpeechMode === 'cloud' ? 'managed' : 'byok')
+            ? (accountManaged || activeSpeechMode === 'cloud' ? 'managed' : 'byok')
             : activeResponseMode,
           { speech: isRecording }
         );
@@ -1275,33 +1343,88 @@
         hideListeningAnimation();
       }
 
-      async function stopCapture() {
+      function resetCaptureFlags() {
+        isCapturePreparing = false;
+        isCaptureStarting = false;
+        isCaptureStopping = false;
+        isRecording = false;
+        activeRequestId = null;
+        if (micButton) {
+          micButton.disabled = false;
+          micButton.classList.remove('recording');
+          micButton.setAttribute('aria-pressed', 'false');
+        }
+        if (recordingIndicator) recordingIndicator.style.display = 'none';
+        hideListeningAnimation();
+        updateActivityStatus();
+      }
+
+      async function stopCapture({ flush = true, waitMs = 2500 } = {}) {
         if (isCaptureStopping) return;
         isCaptureStopping = true;
-        micButton.disabled = true;
+        // Unlock UI immediately — never leave the mic gated on cloud flush/LLM.
+        handleRecordingStopped();
+        const requestId = activeRequestId;
+        activeRequestId = null;
+        if (micButton) micButton.disabled = false;
         try {
-          const status = await whysperAPI.stopSpeechRecognition(activeRequestId);
+          const status = await whysperAPI.stopSpeechRecognition({
+            flush,
+            waitMs,
+            requestId,
+          });
           if (!status || !status.isRecording) handleRecordingStopped();
+        } catch (error) {
+          console.warn('stopCapture failed', error);
+          handleRecordingStopped();
         } finally {
           isCaptureStopping = false;
-          micButton.disabled = false;
+          isCaptureStarting = false;
+          isCapturePreparing = false;
+          if (micButton) micButton.disabled = false;
         }
       }
 
       async function startCapture() {
-        if (isCapturePreparing || isCaptureStarting || isRecording) return;
+        if (isCapturePreparing || isCaptureStarting || isRecording || isCaptureStopping) {
+          // If a previous stop left flags stuck, recover instead of silently no-oping.
+          if (isCaptureStopping && !isRecording && !isCaptureStarting) {
+            isCaptureStopping = false;
+          } else {
+            return;
+          }
+        }
         if (!whysperAPI.discardPendingSpeechTranscripts) {
           addMessage('Speech transcript cleanup is unavailable.', 'error');
           return;
         }
 
         isCapturePreparing = true;
+        let startWatchdog = null;
         try {
           await whysperAPI.discardPendingSpeechTranscripts();
           activeRequestId = crypto.randomUUID();
           isCaptureStarting = true;
-          micButton.classList.add('recording');
-          micButton.setAttribute('aria-pressed', 'true');
+          // Optimistic UI so the badge/mic update immediately (cloud session setup can take ~1s).
+          if (accountManaged) {
+            activeSpeechMode = 'cloud';
+            activeResponseMode = 'managed';
+          }
+          if (micButton) {
+            micButton.classList.add('recording');
+            micButton.setAttribute('aria-pressed', 'true');
+          }
+          updateActivityStatus();
+          startWatchdog = setTimeout(() => {
+            if (isCaptureStarting && !isRecording) {
+              console.warn('Mic start watchdog: clearing stuck starting state');
+              isCaptureStarting = false;
+              isCapturePreparing = false;
+              handleRecordingStopped();
+              activeRequestId = null;
+              addMessage('Listening did not start. Tap the mic to try again.', 'error');
+            }
+          }, 12000);
           const status = await whysperAPI.startSpeechRecognition(activeRequestId);
           if (status?.mode === 'cloud') {
             activeSpeechMode = 'cloud';
@@ -1311,7 +1434,10 @@
             activeResponseMode = accountManaged ? 'managed' : 'byok';
           }
           updateActivityStatus();
-          if (status && !status.isRecording) {
+          if (status && status.isRecording) {
+            // Backend is live; if renderer capture is slightly behind, still allow stop.
+            // recording-started will clear isCaptureStarting when audio is ready.
+          } else if (status && !status.isRecording) {
             isCaptureStarting = false;
             handleRecordingStopped();
             activeRequestId = null;
@@ -1322,6 +1448,7 @@
           handleRecordingStopped();
           activeRequestId = null;
         } finally {
+          if (startWatchdog) clearTimeout(startWatchdog);
           isCapturePreparing = false;
         }
       }
@@ -1583,8 +1710,9 @@
           if (data && data.response) {
             try { hideThinkingIndicator(); } catch (_) {}
             lastSubmittedQuestion = '';
-            removeStreamingMessage(data.messageId);
-            renderAssistantResponse(data.response, data.metadata);
+            // Finalize the streaming bubble in place so scroll position does not jump.
+            const finalized = finalizeStreamingResponse(data.messageId, data.response, data.metadata);
+            if (!finalized) renderAssistantResponse(data.response, data.metadata);
             reportFirstResponseRendered(data.requestId || (data.metadata && data.metadata.requestId));
           }
         });
@@ -1627,10 +1755,16 @@
             }
             const delta = typeof data.delta === 'string' ? data.delta : '';
             if (!delta) return;
-            // Intentionally do not auto-scroll as tokens arrive.
-            preserveChatScrollPosition(() => {
-              stream.body.textContent += delta;
-            });
+            stream.pendingText = (stream.pendingText || stream.body.textContent || '') + delta;
+            if (!stream.deltaRaf) {
+              stream.deltaRaf = requestAnimationFrame(() => {
+                stream.deltaRaf = null;
+                const nextText = stream.pendingText || '';
+                preserveChatScrollPosition(() => {
+                  stream.body.textContent = nextText;
+                });
+              });
+            }
             if (!stream.firstDelta) {
               stream.firstDelta = true;
               reportFirstResponseRendered(stream.requestId);
@@ -1643,6 +1777,57 @@
             void refreshAccountMode();
           });
         }
+      }
+
+      function finalizeStreamingResponse(messageId, response, metadata = {}) {
+        if (!messageId || !response) return false;
+        const stream = streamingMessages.get(messageId);
+        if (!stream) return false;
+
+        const normalized = String(response).trim();
+        const h = hashString(normalized);
+        if (recentResponseHashes.has(h)) {
+          removeStreamingMessage(messageId);
+          return true;
+        }
+        recentResponseHashes.add(h);
+        if (recentResponseHashes.size > RECENT_HASH_LIMIT) {
+          const first = recentResponseHashes.values().next().value;
+          recentResponseHashes.delete(first);
+        }
+
+        const mode = resolveModeLabel(metadata.mode || metadata.source || activeResponseMode);
+        activeResponseMode = mode;
+        setConnectionModeBadge(mode);
+        if (mode === 'managed') accountManaged = true;
+
+        const blocks = extractCodeBlocks(response);
+        const textOnly = stripCodeBlocks(response, blocks);
+
+        preserveChatScrollPosition(() => {
+          stream.bubble.classList.remove('streaming-response');
+          const timeEl = stream.bubble.querySelector('.message-time');
+          if (timeEl && !timeEl.querySelector('.message-mode-chip')) {
+            timeEl.insertAdjacentHTML('beforeend', modeChipHtml(mode));
+          }
+          if (textOnly && textOnly.trim()) {
+            stream.body.innerHTML = formatMarkdown(textOnly);
+            try { if (window.renderMathInElement) window.renderMathInElement(stream.body); } catch (_) {}
+          } else {
+            stream.body.textContent = '';
+          }
+          blocks.forEach((b) => {
+            // Append snippets after this bubble without resetting scroll.
+            addCodeSnippet(b.language, b.code);
+          });
+        });
+
+        streamingMessages.delete(messageId);
+        if (textOnly && textOnly.trim()) {
+          chatHistory.push({ kind: 'message', type: 'assistant', text: textOnly.trim() });
+          saveHistory();
+        }
+        return true;
       }
 
       function removeStreamingMessage(messageId) {
@@ -1685,7 +1870,7 @@
 
       if (micButton) {
         micButton.addEventListener('click', async () => {
-          if (isCaptureStopping || isCapturePreparing) return;
+          // Allow stop even while preparing/starting; only block duplicate starts.
           if (!isInteractive) {
             addMessage('Window is in non-interactive mode. Press Alt+A to enable interaction.', 'error');
             return;
@@ -1695,21 +1880,24 @@
             return;
           }
 
-          if (chatSubmissionPending) {
+          if (chatSubmissionPending && !(isRecording || isCaptureStarting || isCapturePreparing)) {
             startListeningAfterSubmission = true;
             return;
           }
 
-          if (isRecording || isCaptureStarting) {
+          if (isRecording || isCaptureStarting || isCapturePreparing) {
             // Cloud auto-respond answers on the server. Stopping should flush
             // the buffered transcript there — do not require a local Whisper buffer
             // or the chat shows a false "No speech was recognized".
-            if (activeSpeechMode === 'cloud') {
-              await stopCapture();
-              if (activeRequestId) activeRequestId = null;
+            if (activeSpeechMode === 'cloud' || accountManaged) {
+              await stopCapture({ flush: true, waitMs: 2500 });
             } else {
               await submitCurrentQuestion({ expectSpeech: true, requestId: activeRequestId });
             }
+          } else if (isCaptureStopping) {
+            // Previous stop is finishing — force-clear so the user can start again.
+            resetCaptureFlags();
+            await startCapture();
           } else {
             await startCapture();
           }
@@ -1809,18 +1997,12 @@
         });
       }
 
-      // Global keyboard shortcuts
-      document.addEventListener('keydown', (e) => {
-        if (e.altKey && e.key === 'r') {
-          e.preventDefault();
-          if (!isInteractive || !speechAvailable) return;
-          micButton && micButton.click();
-        }
-      });
+      // Alt+R is handled only by the main-process global shortcut so chat +
+      // overlay + shortcut cannot start parallel Azure sessions (error 4429).
 
       // Initialize
       if (!chatHistory || chatHistory.length === 0) {
-        addMessage('Click the microphone or press Alt+R to start listening. Click it again to stop and send your question.', 'system');
+        addMessage('Click the microphone or press Alt+R to start listening. Click again to stop.', 'system');
       }
     </script>
   </body>

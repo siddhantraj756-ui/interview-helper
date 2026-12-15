@@ -58,7 +58,7 @@ function registerIpcHandlers(ctrl, deps) {
       return ctrl.startSpeechCapture();
     });
 
-    ipcMain.handle("stop-speech-recognition", async (event) => {
+    ipcMain.handle("stop-speech-recognition", async (event, options = {}) => {
       const sourceWindow = ctrl.getApplicationWindowType(event.sender);
       if (!ctrl.isTrustedAppContents(event.sender) || !["main", "chat"].includes(sourceWindow)) {
         logger.warn("Rejected speech stop from untrusted window", {
@@ -67,7 +67,13 @@ function registerIpcHandlers(ctrl, deps) {
         });
         throw new Error("Speech capture can only be stopped from the app audio toggle.");
       }
-      return ctrl.stopSpeechCapture();
+      const flush = options?.flush !== false;
+      const rawWait = Number(options?.waitMs);
+      // Cap renderer-controlled wait so a bad value cannot stall the speech lock.
+      const waitMs = Number.isFinite(rawWait)
+        ? Math.min(Math.max(500, rawWait), 8000)
+        : 3000;
+      return ctrl.stopSpeechCapture({ flush, waitMs });
     });
 
     ipcMain.handle("flush-speech-for-submit", async (event) => {
@@ -562,6 +568,25 @@ function registerIpcHandlers(ctrl, deps) {
           user: null,
           error: error.message,
         };
+      }
+    });
+
+    ipcMain.handle("auth-get-managed-access", async () => {
+      try {
+        return await authService.getManagedAccess({ force: false });
+      } catch (error) {
+        return { entitled: false, mode: "byok", error: error.message };
+      }
+    });
+
+    ipcMain.handle("prefetch-cloud-speech-status", async () => {
+      try {
+        if (typeof ctrl.prefetchCloudSpeechStatus === "function") {
+          return await ctrl.prefetchCloudSpeechStatus();
+        }
+        return { ok: false };
+      } catch (error) {
+        return { ok: false, error: error.message };
       }
     });
 

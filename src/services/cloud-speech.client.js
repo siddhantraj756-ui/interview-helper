@@ -68,6 +68,7 @@ class CloudSpeechClient extends EventEmitter {
     this.ws = null;
     this._statusCache = null;
     this._statusAt = 0;
+    this._stopInFlight = null;
     this.useRendererCapture = true;
     this.provider = 'cloud-azure';
   }
@@ -139,8 +140,21 @@ class CloudSpeechClient extends EventEmitter {
   }
 
   async startSession({ prompt = '', history = [], skill = 'interview', autoRespond = true, language = 'en-US' } = {}) {
+    if (this._stopInFlight) {
+      try {
+        await this._stopInFlight;
+      } catch (_) { /* previous stop best-effort */ }
+      this._stopInFlight = null;
+    }
+
     if (this.isRecording) {
-      return this.getStatus();
+      const openState = this.ws && (this.ws.readyState === 1 || this.ws.readyState === this.ws.OPEN);
+      if (openState) {
+        return this.getStatus();
+      }
+      // Stale session flag after a bad stop — clear and continue with a fresh start.
+      this._cleanupSocket();
+      this.isRecording = false;
     }
 
     const token = this.getAccessToken();
@@ -247,50 +261,74 @@ class CloudSpeechClient extends EventEmitter {
     }
   }
 
-  async stopSession({ flush = true, waitMs = 45000 } = {}) {
-    const ws = this.ws;
-    const openState = ws && (ws.readyState === 1 || ws.readyState === ws.OPEN);
-
-    if (openState && flush) {
-      // Wait until server flushes any buffered transcript (and optionally answers)
-      // before tearing down the socket — otherwise mid-pause questions are lost.
-      await new Promise((resolve) => {
-        let settled = false;
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          this.off('cloud-flush-done', onFlushDone);
-          this.off('llm-done', onLlmSettle);
-          this.off('llm-error', onLlmSettle);
-          clearTimeout(timer);
-          resolve();
-        };
-        const onFlushDone = () => finish();
-        const onLlmSettle = () => {
-          // Answer may finish slightly before flush_done; still end the wait.
-          setTimeout(finish, 30);
-        };
-        this.once('cloud-flush-done', onFlushDone);
-        this.once('llm-done', onLlmSettle);
-        this.once('llm-error', onLlmSettle);
-        const timer = setTimeout(finish, waitMs);
-        try {
-          ws.send(JSON.stringify({ type: 'stop', flush: true }));
-        } catch (_) {
-          finish();
-        }
-      });
-    } else if (openState) {
+  async stopSession({ flush = true, waitMs = 3000 } = {}) {
+    if (this._stopInFlight) {
       try {
-        ws.send(JSON.stringify({ type: 'stop', flush: false }));
-      } catch (_) {}
+        return await this._stopInFlight;
+      } catch (_) {
+        return this.getStatus();
+      }
     }
 
-    this._cleanupSocket();
-    this.isRecording = false;
-    this.emit('recording-stopped');
-    this.emit('status', 'Cloud speech stopped');
-    return this.getStatus();
+    // Already idle — do not emit another recording-stopped (would race a new start).
+    if (!this.isRecording && !this.ws) {
+      return this.getStatus();
+    }
+
+    const run = async () => {
+      const ws = this.ws;
+      const openState = ws && (ws.readyState === 1 || ws.readyState === ws.OPEN);
+
+      // Mark stopped immediately so UI / next start are never gated on flush/LLM.
+      this.isRecording = false;
+      this.emit('recording-stopped');
+      this.emit('status', 'Cloud speech stopped');
+
+      if (openState && flush) {
+        // Cap wait so restart is never blocked for a full LLM response.
+        await new Promise((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            this.off('cloud-flush-done', onFlushDone);
+            this.off('llm-done', onLlmSettle);
+            this.off('llm-error', onLlmSettle);
+            clearTimeout(timer);
+            resolve();
+          };
+          const onFlushDone = () => finish();
+          const onLlmSettle = () => setTimeout(finish, 30);
+          this.once('cloud-flush-done', onFlushDone);
+          this.once('llm-done', onLlmSettle);
+          this.once('llm-error', onLlmSettle);
+          const timer = setTimeout(
+            finish,
+            Math.min(8000, Math.max(500, Number(waitMs) || 3000))
+          );
+          try {
+            ws.send(JSON.stringify({ type: 'stop', flush: true }));
+          } catch (_) {
+            finish();
+          }
+        });
+      } else if (openState) {
+        try {
+          ws.send(JSON.stringify({ type: 'stop', flush: false }));
+        } catch (_) {}
+      }
+
+      this._cleanupSocket();
+      return this.getStatus();
+    };
+
+    const stopPromise = run();
+    this._stopInFlight = stopPromise;
+    try {
+      return await stopPromise;
+    } finally {
+      if (this._stopInFlight === stopPromise) this._stopInFlight = null;
+    }
   }
 
   markSystemAudioCaptureReady() {

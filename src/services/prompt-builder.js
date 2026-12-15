@@ -26,7 +26,7 @@ function buildInterviewInstructions({ candidateContext = '', resume = '', jobDes
 
   if (isInterview) {
     instructions.push(
-      'Adapt the answer to the question type and technical domain. Treat candidate details and the resume as evidence only for personal-experience claims; use the job description to prioritize relevance, not as evidence of experience. Never invent candidate experience. For a technical question, answer the technical question directly even when the resume does not mention that topic.'
+      'Adapt the answer to the question type and technical domain. Treat candidate details and the resume as evidence only for personal-experience claims; use the job description to prioritize relevance, not as evidence of experience. Never invent candidate experience. For a technical question, answer the technical question directly even when the resume does not mention that topic. For scenario, system-design, troubleshooting, and multi-part questions, deliver a complete spoken answer (approach, key steps/trade-offs, close) — not a truncated outline.'
     );
     instructions.push(
       'The selected programming language is only a fallback when code is requested and neither the question nor starter code specifies a language. Follow explicit requirements and starter code first.'

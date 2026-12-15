@@ -3,7 +3,7 @@ const { requireAuth } = require('../middleware/requireAuth');
 const { getActiveSubscription, toPublicUser } = require('../users/service');
 const { isAzureSpeechConfigured } = require('../speech/azure-recognizer');
 const { isPlatformAiConfigured } = require('../providers/platform');
-const { createSpeechSession } = require('../speech/sessions');
+const { createSpeechSession, destroySpeechSessionsForUser } = require('../speech/sessions');
 
 const router = express.Router();
 
@@ -55,6 +55,9 @@ router.post('/sessions', requireAuth, async (req, res) => {
       message: 'Managed AI is not configured on the server yet. Add OPENAI_API_KEY or GEMINI_API_KEY.',
     });
   }
+
+  // One Azure continuous recognizer per user — closing leftovers avoids 4429.
+  await destroySpeechSessionsForUser(req.auth.user.id);
 
   const session = createSpeechSession({
     userId: req.auth.user.id,

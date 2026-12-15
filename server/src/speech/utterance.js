@@ -74,9 +74,11 @@ const SPEECH_CORRECTION_PROMPT = [
   '(e.g. "Azores" → "Azure", "Water dependencies in spring group" → "What are dependencies in Spring Boot",',
   '"Designer ETL pipeline" → "Design an ETL pipeline", "polymer film" → "polymorphism" when OOP context fits).',
   'Apply a correction only when context strongly supports it; otherwise keep the wording.',
-  'If the transcript is incomplete because of a mid-sentence pause and cannot be answered yet, wait is not possible—answer only if a coherent question is present; otherwise ask one brief clarification.',
+  'If the transcript is clearly incomplete and no coherent question can be inferred, ask one brief clarification.',
+  'Otherwise answer the intended interview question fully and directly — especially for scenario, design, and multi-step technical questions.',
+  'Do not stop after a short outline when a complete spoken answer is expected.',
   'Do not mention transcription corrections when you can answer confidently.',
-  'Answer the intended interview question directly; do not narrate that you fixed the transcript.',
+  'Do not narrate that you fixed the transcript.',
 ].join(' ');
 
 function wrapSpeechTranscriptForLlm(text) {

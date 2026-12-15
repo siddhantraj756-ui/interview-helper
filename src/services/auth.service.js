@@ -256,11 +256,10 @@ class AuthService {
   }
 
   async getStatus() {
-    // Settings Refresh / status polls should not serve a stale entitlement decision.
-    this.clearEntitlementCache();
     const ping = await this.pingApi();
     const hasToken = this.isLoggedIn();
     if (!hasToken) {
+      this.clearEntitlementCache();
       return {
         loggedIn: false,
         sessionPresent: false,
@@ -276,6 +275,18 @@ class AuthService {
     // server restart, expired short Clerk JWT, etc.). Opening Settings must not
     // log the user out.
     const me = await this.fetchMe({ clearOnUnauthorized: false });
+    if (me.ok && me.user) {
+      // Keep entitlement cache in sync so mic/badge can use it without another /me.
+      const entitled = !!me.user?.entitlements?.managedAi;
+      this._entitlementCache = {
+        at: Date.now(),
+        value: {
+          entitled,
+          mode: entitled ? 'managed' : 'byok',
+          user: me.user,
+        },
+      };
+    }
     return {
       loggedIn: !!me.ok || hasToken,
       sessionPresent: hasToken,
