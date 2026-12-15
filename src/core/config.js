@@ -61,14 +61,14 @@ llm: {
     model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
     fallbackModels: [],
     maxRetries: 3,
-    timeout: 60000,
+    timeout: 90000,
     fallbackEnabled: false,
     enableFallbackMethod: false,
     generation: {
       temperature: 0.7,
       topK: 32,
       topP: 0.9,
-      maxOutputTokens: 2048
+      maxOutputTokens: 8192
     }
   }
 },

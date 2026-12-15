@@ -48,7 +48,7 @@ class LLMService {
       temperature: 0.7,
       topK: 40,
       topP: 0.95,
-      maxOutputTokens: 4096,
+      maxOutputTokens: 8192,
       thinkingConfig: { thinkingBudget: 0 }
     };
 
@@ -783,7 +783,7 @@ class LLMService {
   getIntelligentTranscriptionPrompt(activeSkill, programmingLanguage) {
     let prompt = `# Intelligent Transcription Response System
 
-Assume you are asked a question in ${activeSkill.toUpperCase()} mode. Your job is to intelligently respond to question/message with appropriate brevity.
+Assume you are asked a question in ${activeSkill.toUpperCase()} mode. Your job is to answer as a strong interview candidate.
 Assume you are in an interview and you need to perform best in ${activeSkill.toUpperCase()} mode.
 Always respond to the point, do not repeat the question or unnecessary information which is not related to ${activeSkill}.`;
 
@@ -814,7 +814,7 @@ Always respond to the point, do not repeat the question or unnecessary informati
 ### If the transcription IS relevant to ${activeSkill} or is a follow-up question:
 - Answer the question directly and accurately, with detail proportional to what was asked.
 - Use examples or structured points when they make the answer clearer.
-- Expand when the user asks for detail or the topic needs it; keep simple questions concise.
+- Keep simple definition questions concise. For scenario, design, troubleshooting, and multi-part technical questions, give a complete answer the candidate can speak — do not truncate after a short outline.
 
 ### Examples of casual/irrelevant messages:
 - "Hello", "Hi there", "How are you?"

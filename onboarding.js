@@ -6,7 +6,7 @@
  * everything via the electronAPI bridge exposed by preload.js:
  *
  *   1. Welcome
- *   2. AI provider API key entry
+ *   2. Access — managed sign-in and/or optional BYOK API keys
  *   3. Speech provider choice (Whisper / Azure / Skip)
  *   4. Whisper detect + (optional) install — only shown when whisper
  *   5. Star-the-repo prompt + summary
@@ -62,6 +62,9 @@
     modelDownloadChoice: null, // 'now' | 'later'
     modelDownloading: false,
     modelDownloaded: false,
+    managedLoggedIn: false,
+    managedUserEmail: null,
+    skippedAccess: false,
     finished: false,
   };
 
@@ -144,8 +147,8 @@
       case 'welcome':
         return true;
       case 'apikey':
-        // A key already in .env is enough — don't force a re-entry.
-        return !!state.geminiKey.trim() || state.geminiConfigured || !!state.openaiKey.trim() || state.openaiConfigured;
+        // Keys and sign-in are optional — Continue or Skip both advance.
+        return true;
       case 'speech':
         if (state.speechProvider === 'azure') {
           return !!state.azureKey.trim() && !!state.azureRegion.trim();
@@ -209,6 +212,72 @@
       ? '<i class="fas fa-eye"></i>'
       : '<i class="fas fa-eye-slash"></i>';
   });
+
+  // ── Wire up: Managed sign-in on Access step ───────────────────────
+  const authLoginBtn = $('#authLoginBtn');
+  const authStatus = $('#authStatus');
+
+  function setAuthStatus(state_, text) {
+    if (!authStatus) return;
+    authStatus.className = `status-pill ${state_}`;
+    const icon = authStatus.querySelector('i');
+    const txt = authStatus.querySelector('.text');
+    if (state_ === 'testing') icon.className = 'fas fa-circle-notch fa-spin';
+    else if (state_ === 'success') icon.className = 'fas fa-check-circle';
+    else if (state_ === 'error') icon.className = 'fas fa-circle-xmark';
+    else icon.className = 'fas fa-circle-info';
+    if (txt) txt.textContent = text;
+  }
+
+  function applyAuthPayload(payload) {
+    if (payload && payload.success && payload.user) {
+      state.managedLoggedIn = true;
+      state.managedUserEmail = payload.user.email || null;
+      state.skippedAccess = false;
+      setAuthStatus('success', state.managedUserEmail
+        ? `Signed in as ${state.managedUserEmail} — click Continue`
+        : 'Signed in — click Continue');
+      return;
+    }
+    if (payload && payload.pending) {
+      setAuthStatus('testing', payload.error || 'Waiting for browser sign-in…');
+      return;
+    }
+    state.managedLoggedIn = false;
+    state.managedUserEmail = null;
+    if (payload && payload.error) {
+      setAuthStatus('error', payload.error);
+    } else {
+      setAuthStatus('idle', 'Not signed in');
+    }
+  }
+
+  if (authLoginBtn && window.electronAPI && window.electronAPI.authLogin) {
+    authLoginBtn.addEventListener('click', async () => {
+      authLoginBtn.disabled = true;
+      setAuthStatus('testing', 'Opening browser…');
+      try {
+        const result = await window.electronAPI.authLogin();
+        applyAuthPayload(result);
+      } catch (e) {
+        applyAuthPayload({ success: false, error: e.message || 'Sign-in failed' });
+      } finally {
+        authLoginBtn.disabled = false;
+      }
+    });
+  }
+
+  if (window.electronAPI && window.electronAPI.onAuthChanged) {
+    window.electronAPI.onAuthChanged((payload) => applyAuthPayload(payload));
+  }
+
+  if (window.electronAPI && window.electronAPI.authGetStatus) {
+    window.electronAPI.authGetStatus().then((s) => {
+      if (s && s.loggedIn && s.user) {
+        applyAuthPayload({ success: true, user: s.user });
+      }
+    }).catch(() => {});
+  }
 
   // ── Wire up: Speech choices ───────────────────────────────────────
   $$('#speechChoices .choice-card').forEach((card) => {
@@ -471,20 +540,26 @@
   // ── Wire up: Finish screen ────────────────────────────────────────
   function populateSummary() {
     const rows = [];
-    const aiConfigured = state.geminiKey || state.geminiConfigured || state.openaiKey || state.openaiConfigured;
+    const aiConfigured = state.managedLoggedIn
+      || state.geminiKey || state.geminiConfigured
+      || state.openaiKey || state.openaiConfigured;
     rows.push({
       label: '<i class="fas fa-wand-magic-sparkles"></i> AI answers',
-      value: aiConfigured ? 'Provider key configured — ready to try' : 'Unavailable — add an OpenAI or Gemini key',
+      value: state.managedLoggedIn
+        ? `Managed AI${state.managedUserEmail ? ` (${state.managedUserEmail})` : ''} — ready`
+        : (aiConfigured
+          ? 'Provider key configured — ready to try'
+          : (state.skippedAccess ? 'Skipped — configure later in Settings' : 'Unavailable — sign in or add a key')),
       cls: aiConfigured ? 'ok' : 'skip',
     });
     rows.push({
       label: '<i class="fas fa-key"></i> Gemini API',
-      value: (state.geminiKey || state.geminiConfigured) ? 'Configured' : 'Not configured',
+      value: (state.geminiKey || state.geminiConfigured) ? 'Configured' : 'Optional — not set',
       cls: (state.geminiKey || state.geminiConfigured) ? 'ok' : 'skip',
     });
     rows.push({
       label: '<i class="fas fa-key"></i> OpenAI API',
-      value: (state.openaiKey || state.openaiConfigured) ? 'Configured' : 'Not configured',
+      value: (state.openaiKey || state.openaiConfigured) ? 'Configured' : 'Optional — not set',
       cls: (state.openaiKey || state.openaiConfigured) ? 'ok' : 'skip',
     });
     if (state.speechProvider === 'whisper') {
@@ -545,12 +620,19 @@
   nextBtn.addEventListener('click', async () => {
     const name = currentScreenName();
     if (!canAdvance()) {
-      // Lightly nudge the user
-      if (name === 'apikey') setKeyStatus('error', 'Enter an OpenAI or Gemini API key');
       return;
     }
 
     if (name === 'apikey' && window.electronAPI) {
+      if (
+        !state.managedLoggedIn
+        && !state.geminiKey.trim()
+        && !state.geminiConfigured
+        && !state.openaiKey.trim()
+        && !state.openaiConfigured
+      ) {
+        state.skippedAccess = true;
+      }
       try {
         const keys = {};
         if (state.geminiKey) keys.geminiPaid = state.geminiKey;
@@ -649,12 +731,14 @@
     showScreen(prevName);
   });
 
-  // Skip button: only shown on the whisper screen, lets user skip install
-  // even if the CLI isn't present (they can configure later).
+  // Skip: Access (optional keys) or Whisper install when CLI is missing.
   function refreshSkipVisibility() {
-    skipBtn.style.display = currentScreenName() === 'whisper' && !state.whisperDetected
-      ? 'inline-flex'
-      : 'none';
+    const name = currentScreenName();
+    const showAccessSkip = name === 'apikey';
+    const showWhisperSkip = name === 'whisper' && !state.whisperDetected;
+    skipBtn.style.display = (showAccessSkip || showWhisperSkip) ? 'inline-flex' : 'none';
+    if (showAccessSkip || showWhisperSkip) skipBtn.textContent = 'Skip for now';
+    else skipBtn.textContent = 'Skip';
   }
 
   // Hook into showScreen to keep skip visibility in sync
@@ -666,6 +750,21 @@
   };
 
   skipBtn.addEventListener('click', () => {
+    const name = currentScreenName();
+    if (name === 'apikey') {
+      state.skippedAccess = true;
+      const order = computeScreenOrder();
+      const idx = order.indexOf(name);
+      const nextName = order[idx + 1];
+      if (!nextName) return;
+      state.step = orderScreenToStep(nextName);
+      showScreen(nextName);
+      if (nextName === 'whisper') enterWhisperScreen();
+      if (nextName === 'model-download') enterModelDownloadScreen();
+      if (nextName === 'finish') populateSummary();
+      return;
+    }
+
     state.skippingWhisper = true;
     // Jump to finish without installing
     const order = computeScreenOrder();

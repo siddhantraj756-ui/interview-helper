@@ -231,13 +231,7 @@ class ChatWindowUI {
             this.sendMessage();
         });
         
-        // Global keyboard shortcuts
-        document.addEventListener('keydown', (e) => {
-            if (e.altKey && e.key === 'r') {
-                e.preventDefault();
-                this.elements.micButton.click();
-            }
-        });
+        // Alt+R is handled only by the main-process global shortcut (avoids 4429).
     }
 
     handleInteractionEnabled() {

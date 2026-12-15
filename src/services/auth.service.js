@@ -217,7 +217,7 @@ class AuthService {
     return this.fetchMe();
   }
 
-  async fetchMe() {
+  async fetchMe({ clearOnUnauthorized = false } = {}) {
     const token = this.getAccessToken();
     if (!token) {
       return { ok: false, error: 'AUTH_REQUIRED', message: 'Not logged in' };
@@ -238,7 +238,12 @@ class AuthService {
     }
 
     if (!response.ok) {
-      if (response.status === 401) this.clearSession();
+      // Never wipe the stored session from a status poll. Only AI/speech
+      // callers pass clearOnUnauthorized=true for a confirmed auth failure.
+      if (response.status === 401 && clearOnUnauthorized) {
+        this.clearSession();
+        this.clearEntitlementCache();
+      }
       return {
         ok: false,
         status: response.status,
@@ -251,12 +256,13 @@ class AuthService {
   }
 
   async getStatus() {
-    // Settings Refresh / status polls should not serve a stale entitlement decision.
-    this.clearEntitlementCache();
     const ping = await this.pingApi();
-    if (!this.isLoggedIn()) {
+    const hasToken = this.isLoggedIn();
+    if (!hasToken) {
+      this.clearEntitlementCache();
       return {
         loggedIn: false,
+        sessionPresent: false,
         apiBaseUrl: this.getApiBaseUrlValue(),
         loginUrl: this.getLoginUrl(),
         apiReachable: ping.ok,
@@ -265,14 +271,32 @@ class AuthService {
       };
     }
 
-    const me = await this.fetchMe();
+    // Do not clear the stored session just because /v1/me failed (wrong API URL,
+    // server restart, expired short Clerk JWT, etc.). Opening Settings must not
+    // log the user out.
+    const me = await this.fetchMe({ clearOnUnauthorized: false });
+    if (me.ok && me.user) {
+      // Keep entitlement cache in sync so mic/badge can use it without another /me.
+      const entitled = !!me.user?.entitlements?.managedAi;
+      this._entitlementCache = {
+        at: Date.now(),
+        value: {
+          entitled,
+          mode: entitled ? 'managed' : 'byok',
+          user: me.user,
+        },
+      };
+    }
     return {
-      loggedIn: !!me.ok,
+      loggedIn: !!me.ok || hasToken,
+      sessionPresent: hasToken,
       apiBaseUrl: this.getApiBaseUrlValue(),
       loginUrl: this.getLoginUrl(),
       apiReachable: ping.ok,
       user: me.ok ? me.user : null,
-      error: me.ok ? null : me.message,
+      error: me.ok
+        ? null
+        : (me.message || 'Signed in locally, but account details could not be refreshed'),
     };
   }
 
@@ -286,9 +310,26 @@ class AuthService {
       return this._entitlementCache.value;
     }
 
-    const me = await this.fetchMe();
+    // Status/entitlement refresh must not wipe the session on 401 — that was
+    // logging users out every ~60s when a short Clerk JWT expired mid-session.
+    const me = await this.fetchMe({ clearOnUnauthorized: false });
     if (!me.ok) {
-      const value = { entitled: false, mode: 'byok', user: null, error: me.message };
+      // Keep the previous entitlement decision briefly so a transient /me failure
+      // (or expired legacy JWT before re-login) does not immediately drop managed AI.
+      if (this._entitlementCache?.value?.entitled) {
+        return {
+          ...this._entitlementCache.value,
+          stale: true,
+          error: me.message,
+        };
+      }
+      const value = {
+        entitled: false,
+        mode: 'byok',
+        user: null,
+        error: me.message,
+        sessionPresent: this.isLoggedIn(),
+      };
       this._entitlementCache = { at: now, value };
       return value;
     }

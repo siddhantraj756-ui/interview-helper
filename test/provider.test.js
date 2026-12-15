@@ -329,9 +329,19 @@ test('interview instructions use candidate and role context without inventing fa
   assert.match(prompt, /only a fallback/);
 });
 
-test('candidate interview context is not injected into DSA instructions', () => {
-  const prompt = buildInterviewInstructions({ activeSkill: 'dsa', candidateContext: 'Built a Go service.', jobDescription: 'Requires PostgreSQL.', existingInstructions: 'DSA instructions' });
-  assert.equal(prompt, '');
+test('candidate context is still attached in DSA so self-intro questions can use the resume', () => {
+  const prompt = buildInterviewInstructions({
+    activeSkill: 'dsa',
+    candidateContext: 'Built a Go service.',
+    jobDescription: 'Requires PostgreSQL.',
+    existingInstructions: 'DSA instructions',
+  });
+  assert.match(prompt, /Built a Go service/);
+  assert.match(prompt, /Requires PostgreSQL/);
+  assert.match(prompt, /first person/i);
+  assert.match(prompt, /Never invent candidate experience/);
+  // Pure DSA solve path is preserved — do not force resume into coding answers.
+  assert.match(prompt, /do not force resume details/i);
 });
 
 test('skill prompts cover coding, technical, behavioral, and system design answers', () => {
@@ -342,6 +352,7 @@ test('skill prompts cover coding, technical, behavioral, and system design answe
   assert.match(programming, /security|scaling/i);
   assert.match(interview, /STAR/);
   assert.match(interview, /Never invent or embellish them/i);
+  assert.match(interview, /first person/i);
 });
 
 test('transcription timing sums only measured speech-processing segments', () => {

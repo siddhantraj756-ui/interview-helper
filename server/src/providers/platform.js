@@ -44,11 +44,11 @@ async function streamOpenAiText({ prompt, history = [], text, onDelta }) {
       model,
       instructions: prompt || '',
       input,
-      max_output_tokens: 4096,
+      max_output_tokens: Number(process.env.AI_MAX_OUTPUT_TOKENS || 8192),
       stream: true,
       store: false,
     }),
-    signal: AbortSignal.timeout(Number(process.env.AI_TIMEOUT_MS || 60000)),
+    signal: AbortSignal.timeout(Number(process.env.AI_TIMEOUT_MS || 90000)),
   });
 
   if (!response.ok) {
@@ -117,9 +117,9 @@ async function streamGeminiText({ prompt, history = [], text, onDelta }) {
     body: JSON.stringify({
       systemInstruction: prompt ? { parts: [{ text: prompt }] } : undefined,
       contents,
-      generationConfig: { maxOutputTokens: 4096 },
+      generationConfig: { maxOutputTokens: Number(process.env.AI_MAX_OUTPUT_TOKENS || 8192) },
     }),
-    signal: AbortSignal.timeout(Number(process.env.AI_TIMEOUT_MS || 60000)),
+    signal: AbortSignal.timeout(Number(process.env.AI_TIMEOUT_MS || 90000)),
   });
 
   if (!response.ok) {

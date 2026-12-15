@@ -17,6 +17,8 @@ function createSpeechSession({ userId, email, prompt = '', history = [], skill =
     createdAt: Date.now(),
     expiresAt: Date.now() + SESSION_TTL_MS,
     lastTranscript: '',
+    pendingUtterance: '',
+    utteranceTimer: null,
     llmBusy: false,
     closed: false,
     recognizer: null,
@@ -30,30 +32,52 @@ function getSpeechSession(id) {
   const session = sessions.get(id);
   if (!session) return null;
   if (session.closed || Date.now() > session.expiresAt) {
-    destroySpeechSession(id);
+    void destroySpeechSession(id);
     return null;
   }
   return session;
 }
 
-function destroySpeechSession(id) {
+async function destroySpeechSession(id) {
   const session = sessions.get(id);
   if (!session) return;
   session.closed = true;
+  if (session.utteranceTimer) {
+    clearTimeout(session.utteranceTimer);
+    session.utteranceTimer = null;
+  }
+  session.pendingUtterance = '';
   const recognizer = session.recognizer;
   session.recognizer = null;
   session.send = null;
   sessions.delete(id);
   if (recognizer) {
-    Promise.resolve(recognizer.stop()).catch(() => {});
+    try {
+      await recognizer.stop();
+    } catch (_) { /* ignore */ }
   }
+}
+
+/**
+ * Azure free/standard tiers reject parallel continuous recognizers (websocket 4429).
+ * Close any prior sessions for this user before opening a new one.
+ */
+async function destroySpeechSessionsForUser(userId) {
+  const ids = [];
+  for (const [id, session] of sessions.entries()) {
+    if (session.userId === userId) ids.push(id);
+  }
+  for (const id of ids) {
+    await destroySpeechSession(id);
+  }
+  return ids.length;
 }
 
 function pruneSpeechSessions() {
   const now = Date.now();
   for (const [id, session] of sessions.entries()) {
     if (session.closed || now > session.expiresAt) {
-      destroySpeechSession(id);
+      void destroySpeechSession(id);
     }
   }
 }
@@ -64,4 +88,5 @@ module.exports = {
   createSpeechSession,
   getSpeechSession,
   destroySpeechSession,
+  destroySpeechSessionsForUser,
 };

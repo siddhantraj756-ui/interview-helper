@@ -58,8 +58,8 @@ class WindowManager {
         alwaysOnTop: true
       },
       settings: {
-        width: 400,
-        height: 380,
+        width: 720,
+        height: 560,
         file: 'settings.html',
         title: 'Settings',
         frame: false,
@@ -1315,11 +1315,16 @@ class WindowManager {
 
     const settingsWindow = this.windows.get('settings');
     if (settingsWindow) {
+      // Keep Settings off the Windows taskbar — setIcon / focus can otherwise
+      // flash a hanging app entry.
+      try { settingsWindow.setSkipTaskbar(true); } catch (_) { /* ignore */ }
       this.showOnCurrentDesktop(settingsWindow);
       this.centerWindow(settingsWindow); // This now positions at top-center
-      
+      try { settingsWindow.setSkipTaskbar(true); } catch (_) { /* ignore */ }
+
       // Notify that settings window is shown
       setTimeout(() => {
+        try { settingsWindow.setSkipTaskbar(true); } catch (_) { /* ignore */ }
         settingsWindow.webContents.send('settings-window-shown');
       }, 50);
       

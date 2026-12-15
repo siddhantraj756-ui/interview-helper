@@ -67,9 +67,20 @@ class PromptLoader {
       promptContent = this.injectProgrammingLanguage(promptContent, programmingLanguage, normalizedSkillName);
     }
     
-    // Inject personal details if available
-    if (normalizedSkillName === 'interview' && process.env.PERSONAL_DETAILS) {
-      promptContent += `\n\n## CANDIDATE PERSONAL CONTEXT:\nUse the following personal context about the candidate to tailor your responses appropriately:\n${process.env.PERSONAL_DETAILS}`;
+    // Inject personal details / resume for interview answers (first-person self-intro, etc.)
+    if (normalizedSkillName === 'interview') {
+      const personal = String(process.env.PERSONAL_DETAILS || '').trim();
+      const resume = String(process.env.CANDIDATE_RESUME || '').trim();
+      const job = String(process.env.JOB_DESCRIPTION || '').trim();
+      if (personal) {
+        promptContent += `\n\n## CANDIDATE PERSONAL CONTEXT:\nUse only these facts for personal-experience claims:\n${personal}`;
+      }
+      if (resume) {
+        promptContent += `\n\n## CANDIDATE RESUME:\nUse only these facts for personal-experience claims. For "tell me about yourself" / introduce-yourself questions, answer in first person from this resume — do not answer as an AI coach:\n${resume}`;
+      }
+      if (job) {
+        promptContent += `\n\n## TARGET JOB DESCRIPTION:\nPrioritize relevance to this role; do not invent matching experience:\n${job}`;
+      }
     }
 
     return promptContent;

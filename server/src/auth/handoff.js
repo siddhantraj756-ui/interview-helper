@@ -1,7 +1,57 @@
 const { query } = require('../db');
+const { verifyAccessToken, getClerkUserProfile } = require('./clerk');
+const {
+  signDesktopSession,
+  isDesktopSessionToken,
+} = require('./desktop-session');
 
 const HANDOFF_TTL_MS = 5 * 60 * 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Clerk session JWTs expire in ~60s. Convert immediately at handoff create
+ * time (while the Clerk JWT is still fresh), then store the long-lived
+ * desktop session token for Electron to poll.
+ */
+async function toDesktopSessionToken(storedToken) {
+  const raw = String(storedToken || '').trim();
+  if (!raw) {
+    throw Object.assign(new Error('Missing access token'), {
+      status: 400,
+      code: 'INVALID_TOKEN',
+      expose: true,
+    });
+  }
+
+  if (isDesktopSessionToken(raw)) return raw;
+
+  // Automated tests use Bearer test:email@… without Clerk.
+  if (process.env.NODE_ENV === 'test' && raw.startsWith('test:')) {
+    const email = raw.slice(5).trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      throw Object.assign(new Error('Invalid test auth token'), {
+        status: 401,
+        code: 'AUTH_REQUIRED',
+        expose: true,
+      });
+    }
+    return signDesktopSession({
+      subject: `test-subject:${email}`,
+      sessionId: 'test-session',
+      email,
+      displayName: 'Test User',
+    });
+  }
+
+  const identity = await verifyAccessToken(raw);
+  const profile = await getClerkUserProfile(identity.subject);
+  return signDesktopSession({
+    subject: identity.subject,
+    sessionId: identity.sessionId,
+    email: profile.email,
+    displayName: profile.displayName,
+  });
+}
 
 async function createHandoff(accessToken, state) {
   if (!accessToken || typeof accessToken !== 'string') {
@@ -12,6 +62,8 @@ async function createHandoff(accessToken, state) {
     });
   }
 
+  // Mint before insert so a slow Electron poll cannot miss the Clerk JWT TTL.
+  const desktopToken = await toDesktopSessionToken(accessToken.trim());
   const expiresAt = new Date(Date.now() + HANDOFF_TTL_MS);
 
   if (state) {
@@ -32,7 +84,7 @@ async function createHandoff(accessToken, state) {
              consumed_at = NULL,
              created_at = NOW()
        RETURNING code, expires_at`,
-      [state, accessToken.trim(), expiresAt.toISOString()]
+      [state, desktopToken, expiresAt.toISOString()]
     );
 
     return {
@@ -45,7 +97,7 @@ async function createHandoff(accessToken, state) {
     `INSERT INTO auth_handoffs (access_token, expires_at)
      VALUES ($1, $2)
      RETURNING code, expires_at`,
-    [accessToken.trim(), expiresAt.toISOString()]
+    [desktopToken, expiresAt.toISOString()]
   );
 
   return {
@@ -81,7 +133,8 @@ async function consumeHandoff(code) {
     });
   }
 
-  return result.rows[0].access_token;
+  // Already a desktop session token (minted in createHandoff).
+  return toDesktopSessionToken(result.rows[0].access_token);
 }
 
 async function pollHandoff(code) {
@@ -107,4 +160,4 @@ async function pollHandoff(code) {
   return { status: 'ready', token };
 }
 
-module.exports = { createHandoff, consumeHandoff, pollHandoff };
+module.exports = { createHandoff, consumeHandoff, pollHandoff, toDesktopSessionToken };

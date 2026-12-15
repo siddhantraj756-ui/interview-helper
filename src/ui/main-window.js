@@ -284,7 +284,8 @@ class MainWindowUI {
         this.statusDot = document.getElementById('statusDot');
         this.skillIndicator = document.getElementById('skillIndicator');
         this.settingsIndicator = document.getElementById('settingsIndicator'); // Optional
-        this.micButton = document.getElementById('micButton');
+        // Overlay mic removed — listening is chat mic + Alt+R only (avoids parallel Azure sessions).
+        this.micButton = null;
     this.infoButton = document.getElementById('infoButton');
     this.shortcutsPopover = document.getElementById('shortcutsPopover');
 
@@ -292,7 +293,7 @@ class MainWindowUI {
         const commandItems = document.querySelectorAll('.command-item');
         this.screenshotButton = commandItems && commandItems[0];
 
-    if (!this.statusDot || !this.skillIndicator || !this.micButton || !this.screenshotButton) {
+    if (!this.statusDot || !this.skillIndicator || !this.screenshotButton) {
             throw new Error('Required UI elements not found');
         }
 
@@ -329,18 +330,6 @@ class MainWindowUI {
                 }
             });
         }
-
-        // Add click handler for microphone
-        this.micButton.addEventListener('click', async () => {
-            if (this.isInteractive && this.speechAvailable) {
-                await this.toggleAudioCapture();
-            } else if (this.isInteractive && !this.speechAvailable) {
-                logger.warn('Mic clicked but speech recognition is not available', {
-                    component: 'MainWindowUI'
-                });
-                this.loadSpeechAvailability();
-            }
-        });
 
         // Language dropdown
         this.languageSelect = document.getElementById('codingLanguage');
@@ -482,14 +471,8 @@ class MainWindowUI {
                 this.loadSpeechAvailability();
             });
             
-            // Global keyboard shortcuts
-            document.addEventListener('keydown', (e) => {
-                if (e.altKey && e.key === 'r' && this.isInteractive) {
-                    e.preventDefault();
-                    if (!this.speechAvailable) return; // guard when unavailable
-                    this.toggleAudioCapture();
-                }
-            });
+            // Alt+R is handled only by the main-process global shortcut so we
+            // never double-start Azure speech (error 4429) from overlay + global.
         }
         
         // Also listen via the api interface for backup
@@ -673,27 +656,6 @@ class MainWindowUI {
         }
         this._captureRequestId = null;
         logger.debug('Recording stopped', { component: 'MainWindowUI' });
-    }
-
-    async toggleAudioCapture() {
-        try {
-            if (this.isRecording || this._captureStarting) {
-                await window.electronAPI.stopSpeechRecognition(this._audioRequestId);
-                this._audioRequestId = null;
-            } else {
-                this._audioRequestId = crypto.randomUUID();
-                const status = await window.electronAPI.startSpeechRecognition(this._audioRequestId);
-                if (status && !status.isRecording) this._audioRequestId = null;
-            }
-        } catch (error) {
-            logger.error('Speech recognition toggle failed', {
-                component: 'MainWindowUI',
-                error: error.message
-            });
-            this._audioRequestId = null;
-            this.isRecording = false;
-            this.updateMicButtonState();
-        }
     }
 
     _usesWindowsLoopback() {
@@ -903,7 +865,10 @@ class MainWindowUI {
     _stopRendererAudioCapture() {
         try {
             this._captureGeneration++;
-            this._captureStarting = this._captureRequestPending;
+            // Always clear starting flags. Leaving _captureStarting true when a
+            // getDisplayMedia was pending stranded the next mic-on attempt.
+            this._captureStarting = false;
+            this._captureRequestPending = false;
             this._captureActive = false;
             this._captureRetryRequested = false;
             if (this._scriptNode) {
