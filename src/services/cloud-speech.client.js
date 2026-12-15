@@ -247,12 +247,45 @@ class CloudSpeechClient extends EventEmitter {
     }
   }
 
-  async stopSession() {
-    if (this.ws && this.ws.readyState === 1) {
+  async stopSession({ flush = true, waitMs = 45000 } = {}) {
+    const ws = this.ws;
+    const openState = ws && (ws.readyState === 1 || ws.readyState === ws.OPEN);
+
+    if (openState && flush) {
+      // Wait until server flushes any buffered transcript (and optionally answers)
+      // before tearing down the socket — otherwise mid-pause questions are lost.
+      await new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          this.off('cloud-flush-done', onFlushDone);
+          this.off('llm-done', onLlmSettle);
+          this.off('llm-error', onLlmSettle);
+          clearTimeout(timer);
+          resolve();
+        };
+        const onFlushDone = () => finish();
+        const onLlmSettle = () => {
+          // Answer may finish slightly before flush_done; still end the wait.
+          setTimeout(finish, 30);
+        };
+        this.once('cloud-flush-done', onFlushDone);
+        this.once('llm-done', onLlmSettle);
+        this.once('llm-error', onLlmSettle);
+        const timer = setTimeout(finish, waitMs);
+        try {
+          ws.send(JSON.stringify({ type: 'stop', flush: true }));
+        } catch (_) {
+          finish();
+        }
+      });
+    } else if (openState) {
       try {
-        this.ws.send(JSON.stringify({ type: 'stop' }));
+        ws.send(JSON.stringify({ type: 'stop', flush: false }));
       } catch (_) {}
     }
+
     this._cleanupSocket();
     this.isRecording = false;
     this.emit('recording-stopped');
@@ -322,6 +355,15 @@ class CloudSpeechClient extends EventEmitter {
     }
     if (msg.type === 'llm_skipped') {
       this.emit('status', `Cloud LLM skipped (${msg.reason || 'busy'})`);
+      return;
+    }
+    if (msg.type === 'utterance_skipped') {
+      this.emit('status', `Cloud speech skipped (${msg.reason || 'noise'})`);
+      this.emit('cloud-flush-done', msg);
+      return;
+    }
+    if (msg.type === 'flush_done') {
+      this.emit('cloud-flush-done', msg);
       return;
     }
     if (msg.type === 'error') {

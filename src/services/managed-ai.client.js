@@ -2,7 +2,19 @@ const http = require('http');
 const https = require('https');
 const { URL } = require('url');
 
-function requestSse(method, urlString, { headers = {}, bodyObj, onEvent } = {}) {
+function isTransientNetworkError(err) {
+  const code = err?.code || '';
+  const message = String(err?.message || '');
+  return (
+    code === 'ECONNRESET'
+    || code === 'ECONNREFUSED'
+    || code === 'ETIMEDOUT'
+    || code === 'EPIPE'
+    || /ECONNRESET|ECONNREFUSED|socket hang up/i.test(message)
+  );
+}
+
+function requestSseOnce(method, urlString, { headers = {}, bodyObj, onEvent } = {}) {
   const body = bodyObj === undefined ? null : JSON.stringify(bodyObj);
   const url = new URL(urlString);
   const lib = url.protocol === 'https:' ? https : http;
@@ -84,6 +96,17 @@ function requestSse(method, urlString, { headers = {}, bodyObj, onEvent } = {}) 
     if (body) req.write(body);
     req.end();
   });
+}
+
+async function requestSse(method, urlString, options = {}) {
+  try {
+    return await requestSseOnce(method, urlString, options);
+  } catch (err) {
+    // One retry for brief API restarts / proxy blips (common "read ECONNRESET").
+    if (!isTransientNetworkError(err)) throw err;
+    await new Promise((r) => setTimeout(r, 400));
+    return requestSseOnce(method, urlString, options);
+  }
 }
 
 class ManagedAiClient {

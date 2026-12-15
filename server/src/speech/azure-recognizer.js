@@ -17,10 +17,22 @@ function isAzureSpeechConfigured() {
   return !!(String(process.env.AZURE_SPEECH_KEY || '').trim() && String(process.env.AZURE_SPEECH_REGION || '').trim());
 }
 
+function getSegmentationSilenceTimeoutMs() {
+  // Default Azure phrase end is often ~500ms, which splits one interview
+  // question into two finals when the interviewer pauses briefly.
+  const raw = Number(process.env.SPEECH_SEGMENTATION_SILENCE_MS || 2000);
+  if (!Number.isFinite(raw) || raw < 500) return 2000;
+  return Math.min(Math.floor(raw), 5000);
+}
+
 function createAzureRecognizer({ onInterim, onFinal, onError, language = 'en-US' }) {
   const { key, region } = getAzureSpeechConfig();
   const speechConfig = sdk.SpeechConfig.fromSubscription(key, region);
   speechConfig.speechRecognitionLanguage = language || 'en-US';
+  speechConfig.setProperty(
+    sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs,
+    String(getSegmentationSilenceTimeoutMs())
+  );
 
   const pushStream = sdk.AudioInputStream.createPushStream(
     sdk.AudioStreamFormat.getWaveFormatPCM(16000, 16, 1)
@@ -74,4 +86,5 @@ function createAzureRecognizer({ onInterim, onFinal, onError, language = 'en-US'
 module.exports = {
   isAzureSpeechConfigured,
   createAzureRecognizer,
+  getSegmentationSilenceTimeoutMs,
 };

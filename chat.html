@@ -1701,7 +1701,15 @@
           }
 
           if (isRecording || isCaptureStarting) {
-            await submitCurrentQuestion({ expectSpeech: true, requestId: activeRequestId });
+            // Cloud auto-respond answers on the server. Stopping should flush
+            // the buffered transcript there — do not require a local Whisper buffer
+            // or the chat shows a false "No speech was recognized".
+            if (activeSpeechMode === 'cloud') {
+              await stopCapture();
+              if (activeRequestId) activeRequestId = null;
+            } else {
+              await submitCurrentQuestion({ expectSpeech: true, requestId: activeRequestId });
+            }
           } else {
             await startCapture();
           }

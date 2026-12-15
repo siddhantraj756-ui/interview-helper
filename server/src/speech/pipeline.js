@@ -2,6 +2,14 @@ const { createAzureRecognizer } = require('./azure-recognizer');
 const { generateManagedText } = require('../providers/platform');
 const { assertWithinLimit, incrementUsage } = require('../usage/service');
 const { destroySpeechSession } = require('./sessions');
+const {
+  getUtteranceGapMs,
+  mergeTranscripts,
+  shouldAutoAnswer,
+  wrapSpeechTranscriptForLlm,
+  buildSpeechAwarePrompt,
+  normalizeTranscript,
+} = require('./utterance');
 
 function send(session, payload) {
   try {
@@ -11,28 +19,79 @@ function send(session, payload) {
   }
 }
 
+function clearPendingUtterance(session) {
+  if (session.utteranceTimer) {
+    clearTimeout(session.utteranceTimer);
+    session.utteranceTimer = null;
+  }
+  session.pendingUtterance = '';
+}
+
+function scheduleAutoAnswer(session) {
+  if (!session.autoRespond) return;
+  if (session.utteranceTimer) {
+    clearTimeout(session.utteranceTimer);
+  }
+  const gapMs = getUtteranceGapMs();
+  session.utteranceTimer = setTimeout(() => {
+    session.utteranceTimer = null;
+    flushPendingUtterance(session).catch((err) => {
+      send(session, {
+        type: 'llm_error',
+        error: err.code || 'PROVIDER_ERROR',
+        message: err.message || 'Managed AI request failed',
+      });
+    });
+  }, gapMs);
+  if (typeof session.utteranceTimer.unref === 'function') {
+    session.utteranceTimer.unref();
+  }
+}
+
+async function flushPendingUtterance(session) {
+  if (session.closed) return;
+  const text = normalizeTranscript(session.pendingUtterance);
+  session.pendingUtterance = '';
+  session.utteranceTimer = null;
+  if (!text) return;
+
+  session.lastTranscript = text;
+  if (!shouldAutoAnswer(text)) {
+    send(session, {
+      type: 'utterance_skipped',
+      reason: 'noise_or_incomplete',
+      text,
+    });
+    return;
+  }
+
+  await runManagedLlm(session, text);
+}
+
 async function runManagedLlm(session, text) {
-  if (!text?.trim()) return;
+  const raw = normalizeTranscript(text);
+  if (!raw) return;
   if (session.llmBusy) {
-    send(session, { type: 'llm_skipped', reason: 'busy', text });
+    send(session, { type: 'llm_skipped', reason: 'busy', text: raw });
     return;
   }
 
   session.llmBusy = true;
-  send(session, { type: 'llm_start', text, skill: session.skill });
+  send(session, { type: 'llm_start', text: raw, skill: session.skill });
 
   try {
     await assertWithinLimit(session.userId);
+    const prompt = buildSpeechAwarePrompt(session.prompt);
     const result = await generateManagedText(
       {
-        prompt: session.prompt,
+        prompt,
         history: session.history,
-        text,
+        text: wrapSpeechTranscriptForLlm(raw),
       },
       (delta) => send(session, { type: 'llm_delta', delta })
     );
     const usage = await incrementUsage(session.userId);
-    session.history.push({ role: 'user', content: text });
+    session.history.push({ role: 'user', content: raw });
     session.history.push({ role: 'assistant', content: result.response });
     if (session.history.length > 20) {
       session.history = session.history.slice(-20);
@@ -57,6 +116,31 @@ async function runManagedLlm(session, text) {
     });
   } finally {
     session.llmBusy = false;
+    // A follow-up fragment may have arrived while answering; flush after a gap.
+    if (session.autoRespond && normalizeTranscript(session.pendingUtterance)) {
+      scheduleAutoAnswer(session);
+    }
+  }
+}
+
+function onSpeechFinal(session, text) {
+  const fragment = normalizeTranscript(text);
+  if (!fragment) return;
+
+  session.pendingUtterance = mergeTranscripts(session.pendingUtterance, fragment);
+  session.lastTranscript = session.pendingUtterance;
+  send(session, { type: 'final', text: fragment, pending: session.pendingUtterance });
+
+  if (session.autoRespond) {
+    scheduleAutoAnswer(session);
+  }
+}
+
+function onSpeechInterim(session, text) {
+  send(session, { type: 'interim', text });
+  // Speaker continued after a final — keep holding the buffered question.
+  if (session.autoRespond && session.pendingUtterance) {
+    scheduleAutoAnswer(session);
   }
 }
 
@@ -65,20 +149,8 @@ async function attachRecognizer(session) {
 
   const recognizer = createAzureRecognizer({
     language: session.language,
-    onInterim: (text) => send(session, { type: 'interim', text }),
-    onFinal: (text) => {
-      session.lastTranscript = text;
-      send(session, { type: 'final', text });
-      if (session.autoRespond) {
-        runManagedLlm(session, text).catch((err) => {
-          send(session, {
-            type: 'llm_error',
-            error: err.code || 'PROVIDER_ERROR',
-            message: err.message || 'Managed AI request failed',
-          });
-        });
-      }
-    },
+    onInterim: (text) => onSpeechInterim(session, text),
+    onFinal: (text) => onSpeechFinal(session, text),
     onError: (message) => send(session, { type: 'error', message: String(message || 'Speech recognition error') }),
   });
 
@@ -101,6 +173,7 @@ async function handleControlMessage(session, msg) {
   }
 
   if (msg.type === 'ask') {
+    clearPendingUtterance(session);
     const text = String(msg.text || session.lastTranscript || '').trim();
     if (!text) {
       send(session, { type: 'llm_error', error: 'INVALID_REQUEST', message: 'No transcript available to answer' });
@@ -110,7 +183,37 @@ async function handleControlMessage(session, msg) {
     return;
   }
 
+  if (msg.type === 'flush') {
+    // Mic stopped: answer whatever was buffered instead of dropping it.
+    if (session.utteranceTimer) {
+      clearTimeout(session.utteranceTimer);
+      session.utteranceTimer = null;
+    }
+    await flushPendingUtterance(session);
+    send(session, { type: 'flush_done' });
+    return;
+  }
+
   if (msg.type === 'stop') {
+    if (session.utteranceTimer) {
+      clearTimeout(session.utteranceTimer);
+      session.utteranceTimer = null;
+    }
+    // Critical: do not discard a mid-pause question when the user stops listening.
+    if (msg.flush !== false) {
+      try {
+        await flushPendingUtterance(session);
+      } catch (err) {
+        send(session, {
+          type: 'llm_error',
+          error: err.code || 'PROVIDER_ERROR',
+          message: err.message || 'Managed AI request failed',
+        });
+      }
+      send(session, { type: 'flush_done' });
+    } else {
+      clearPendingUtterance(session);
+    }
     send(session, { type: 'stopped' });
     destroySpeechSession(session.id);
   }
@@ -120,4 +223,8 @@ module.exports = {
   attachRecognizer,
   handleControlMessage,
   runManagedLlm,
+  // exported for tests
+  onSpeechFinal,
+  flushPendingUtterance,
+  clearPendingUtterance,
 };

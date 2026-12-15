@@ -841,23 +841,43 @@ class ApplicationController {
 
   async shouldUseCloudSpeech() {
     if (process.env.OPENCLUELY_CLOUD_SPEECH === "0") return false;
-    const access = await authService.getManagedAccess();
-    if (!access.entitled) return false;
+    // Always re-check entitlements when starting capture so a prior API blip
+    // (ECONNRESET) does not leave us stuck on Local Whisper after login.
+    try {
+      authService.clearEntitlementCache?.();
+    } catch (_) { /* ignore */ }
+    const access = await authService.getManagedAccess({ force: true });
+    if (!access.entitled) {
+      logger.info("Cloud speech not used — managed speech not entitled", {
+        mode: access.mode,
+        error: access.error || null,
+      });
+      return false;
+    }
     const status = await cloudSpeechClient.fetchStatus({ force: true });
-    return !!status.available;
+    if (!status.available) {
+      logger.info("Cloud speech not used — /v1/speech/status unavailable", {
+        reason: status.reason || null,
+        message: status.message || null,
+      });
+      return false;
+    }
+    return true;
   }
 
   buildCloudSpeechPrompt() {
     try {
       const { promptLoader } = require("../../prompt-loader");
+      const { buildInterviewInstructions } = require("../services/prompt-builder");
       const skillPrompt = promptLoader.getSkillPrompt(this.activeSkill, this.codingLanguage) || "";
       const context = providerManager.getCandidateContext?.() || {};
-      const extras = [
-        context.candidateContext ? `CANDIDATE CONTEXT:\n${context.candidateContext}` : "",
-        context.resume ? `RESUME:\n${context.resume}` : "",
-        context.jobDescription ? `JOB DESCRIPTION:\n${context.jobDescription}` : "",
-      ].filter(Boolean);
-      return [skillPrompt, ...extras].filter(Boolean).join("\n\n");
+      const interviewExtras = buildInterviewInstructions({
+        ...context,
+        activeSkill: this.activeSkill,
+        existingInstructions: skillPrompt,
+        hasSpeechTranscript: true,
+      });
+      return [skillPrompt, interviewExtras].filter(Boolean).join("\n\n");
     } catch (err) {
       logger.warn("Could not build cloud speech prompt", { error: err.message });
       return "";

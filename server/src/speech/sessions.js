@@ -17,6 +17,8 @@ function createSpeechSession({ userId, email, prompt = '', history = [], skill =
     createdAt: Date.now(),
     expiresAt: Date.now() + SESSION_TTL_MS,
     lastTranscript: '',
+    pendingUtterance: '',
+    utteranceTimer: null,
     llmBusy: false,
     closed: false,
     recognizer: null,
@@ -40,6 +42,11 @@ function destroySpeechSession(id) {
   const session = sessions.get(id);
   if (!session) return;
   session.closed = true;
+  if (session.utteranceTimer) {
+    clearTimeout(session.utteranceTimer);
+    session.utteranceTimer = null;
+  }
+  session.pendingUtterance = '';
   const recognizer = session.recognizer;
   session.recognizer = null;
   session.send = null;
