@@ -1,6 +1,6 @@
 {
   "name": "opencluely",
-  "version": "1.0.21",
+  "version": "1.0.22",
   "description": "AI Problem Solving Assistant",
   "main": "main.js",
   "scripts": {
