@@ -3,8 +3,9 @@ const fs = require("fs");
 const { fileURLToPath } = require("url");
 const { randomUUID } = require("crypto");
 const { app, BrowserWindow, globalShortcut, session } = require("electron");
-const { ENV_PATH, persistEnvUpdates: persistEnvUpdatesToDisk, clearSavedPersonalContext: clearSavedPersonalContextFromDisk } = require("./env");
+const { ENV_PATH, persistEnvUpdates: persistEnvUpdatesToDisk, removeEnvKeys, clearSavedPersonalContext: clearSavedPersonalContextFromDisk } = require("./env");
 const { registerIpcHandlers } = require("./ipc-handlers");
+const { resolveApiBaseUrl, readBakedApiUrl, isLoopbackApiUrl } = require("../core/api-base-url");
 
 const APP_ROOT = path.join(__dirname, "..", "..");
 
@@ -26,21 +27,35 @@ const { normalizeCodingLanguage, normalizeActiveSkill, SETTING_SELECT_OPTIONS, i
 const { sumTranscriptionProcessingMs } = require("../services/timing");
 const { AudioPerformanceTracker } = require("../services/audio-performance");
 const credentialStore = new CredentialStore();
+
+// Packaged installs used to copy env.example into userData with
+// OPENCLUELY_API_URL=http://127.0.0.1:8787, which overrode the baked Railway URL
+// after the first launch. Strip that before AuthService resolves the base URL.
+(function sanitizePackagedApiUrlEnv() {
+  try {
+    if (!app.isPackaged) return;
+    const fromEnv = process.env.OPENCLUELY_API_URL;
+    if (!fromEnv || !isLoopbackApiUrl(fromEnv)) return;
+    const removed = removeEnvKeys(["OPENCLUELY_API_URL"], { logger });
+    delete process.env.OPENCLUELY_API_URL;
+    logger.info("Cleared loopback OPENCLUELY_API_URL from packaged userData .env", {
+      removed,
+      baked: readBakedApiUrl(APP_ROOT) || null,
+    });
+  } catch (e) {
+    try {
+      delete process.env.OPENCLUELY_API_URL;
+    } catch (_) { /* ignore */ }
+  }
+})();
+
 const authService = new AuthService({
   credentialStore,
-  getApiBaseUrl: () => {
-    if (process.env.OPENCLUELY_API_URL) {
-      return String(process.env.OPENCLUELY_API_URL).trim().replace(/\/$/, "");
-    }
-    // Packaged releases bake the URL via `npm run build:*:prod` → config/opencluely-api-url.json
-    try {
-      const baked = require("../../config/opencluely-api-url.json");
-      if (baked && baked.apiUrl) {
-        return String(baked.apiUrl).trim().replace(/\/$/, "");
-      }
-    } catch (_) { /* use localhost default */ }
-    return "http://127.0.0.1:8787";
-  },
+  getApiBaseUrl: () =>
+    resolveApiBaseUrl({
+      isPackaged: app.isPackaged,
+      appRoot: APP_ROOT,
+    }),
 });
 function handleManagedAuthExpired(message) {
   authService.clearSession();

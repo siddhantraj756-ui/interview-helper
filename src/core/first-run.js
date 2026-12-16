@@ -44,13 +44,19 @@ class FirstRunManager {
   /**
    * Ensures a .env file exists. If not, copies env.example (if available)
    * or writes a minimal template.
+   *
+   * Packaged builds strip OPENCLUELY_API_URL from the template so userData
+   * never overrides the baked production API URL with localhost.
    */
   ensureEnv() {
     if (fs.existsSync(this.envPath)) {
       return { created: false, path: this.envPath };
     }
 
-    const template = this._readTemplate();
+    let template = this._readTemplate();
+    if (this._isPackagedApp()) {
+      template = this._stripApiUrlAssignment(template);
+    }
     const dir = path.dirname(this.envPath);
     try {
       if (!fs.existsSync(dir)) {
@@ -65,6 +71,22 @@ class FirstRunManager {
       this.logger.error && this.logger.error('Failed to create .env', { error: e.message });
       return { created: false, path: this.envPath, error: e.message };
     }
+  }
+
+  _isPackagedApp() {
+    try {
+      const { app } = require('electron');
+      return !!(app && app.isPackaged);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  _stripApiUrlAssignment(template) {
+    return String(template || '')
+      .split(/\r?\n/)
+      .filter((line) => !/^\s*OPENCLUELY_API_URL\s*=/.test(line))
+      .join(os.EOL);
   }
 
   /**
