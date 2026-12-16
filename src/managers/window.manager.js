@@ -31,14 +31,21 @@ class WindowManager {
     this.enforceDebounceMs = 1000; // Only enforce once per second
     this.focusLocked = false; // Prevent focus loops
     
-    // Window binding properties
-    this.bindWindows = true; // Enable window binding by default
+    // Window binding properties (legacy; hub uses a single main window)
+    this.bindWindows = false;
     this.windowGap = 10; // Small gap between windows
     this.boundWindowsPosition = { x: 0, y: 0 }; // Track position of bound windows
+    this.hubExpanded = false;
+    this.hubTab = 'conversation';
+    this.hubSizes = {
+      conversation: { width: 840, height: 520 },
+      settings: { width: 720, height: 600 },
+      collapsedHeight: 35,
+    };
     
     this.windowConfigs = {
       main: {
-        width: 520,
+        width: 840,
         height: 35,
         useContentSize: true,
         file: 'index.html',
@@ -114,8 +121,7 @@ class WindowManager {
       // Pass autoShow so the main window doesn't flash visible during
       // first-run onboarding before the user has configured API keys.
       await this.createMainWindow({ autoShow: showMainWindow });
-      await this.createLLMResponseWindow();
-      await this.createSettingsWindow();
+      // Conversation + Settings live inside the main hub window (no stacked overlays).
       
       this.setupWindowEventHandlers();
       this.setupScreenTracking();
@@ -226,35 +232,73 @@ class WindowManager {
   }
 
   async createChatWindow() {
-    return this.createLLMResponseWindow();
+    return this.getWindow('main');
   }
 
   async createLLMResponseWindow() {
-    if (this.windows.has('llmResponse')) {
-      return this.windows.get('llmResponse');
-    }
-    const window = await this.createWindow('llmResponse');
-    this.windows.set('llmResponse', window);
-    
-    // Add console message listener to see renderer logs in main process
-    window.webContents.on('console-message', (event, level, message, line, sourceId) => {
-      if (message.includes('LLM-RESPONSE')) {
-        logger.info(`[RENDERER] ${message}`);
-      }
-    });
-    
-    window.hide();
-    return window;
+    return this.getWindow('main');
   }
 
   async createSettingsWindow() {
-    if (this.windows.has('settings')) {
-      return this.windows.get('settings');
+    return this.getWindow('main');
+  }
+
+  isHubExpanded() {
+    return !!this.hubExpanded;
+  }
+
+  expandHub(tab = 'conversation', { notifyRenderer = true } = {}) {
+    if (this.isScreenBeingShared) return null;
+    const mainWindow = this.getWindow('main');
+    if (!mainWindow || mainWindow.isDestroyed()) return null;
+
+    const nextTab = tab === 'settings' ? 'settings' : 'conversation';
+    const alreadyOpen = this.hubExpanded && this.hubTab === nextTab;
+    this.hubExpanded = true;
+    this.hubTab = nextTab;
+    this.activeWindow = 'main';
+    this.showOnCurrentDesktop(mainWindow);
+    if (notifyRenderer && !alreadyOpen) {
+      try {
+        mainWindow.webContents.send('open-hub-tab', { tab: nextTab });
+      } catch (e) {
+        logger.warn('Failed to notify hub renderer', { error: e.message });
+      }
     }
-    const window = await this.createWindow('settings');
-    this.windows.set('settings', window);
-    window.hide();
-    return window;
+    const size = this.hubSizes[nextTab] || this.hubSizes.conversation;
+    try {
+      mainWindow.setContentSize(size.width, size.height);
+    } catch (_) {
+      try { mainWindow.setSize(size.width, size.height); } catch (__) { /* ignore */ }
+    }
+    logger.info('Hub panel expanded', { tab: nextTab });
+    return mainWindow;
+  }
+
+  collapseHub({ notifyRenderer = true } = {}) {
+    const mainWindow = this.getWindow('main');
+    const wasExpanded = this.hubExpanded;
+    this.hubExpanded = false;
+    if (!mainWindow || mainWindow.isDestroyed()) return null;
+    if (notifyRenderer && wasExpanded) {
+      try {
+        mainWindow.webContents.send('hub-collapse');
+      } catch (_) { /* ignore */ }
+    }
+    try {
+      const [width] = mainWindow.getContentSize();
+      mainWindow.setContentSize(Math.max(60, Math.min(840, width || 520)), this.hubSizes.collapsedHeight);
+    } catch (_) { /* ignore */ }
+    logger.info('Hub panel collapsed');
+    return mainWindow;
+  }
+
+  toggleHubTab(tab = 'conversation') {
+    const nextTab = tab === 'settings' ? 'settings' : 'conversation';
+    if (this.hubExpanded && this.hubTab === nextTab) {
+      return this.collapseHub();
+    }
+    return this.expandHub(nextTab);
   }
 
   async createWindow(type, showOnCreate = false) {
@@ -1013,32 +1057,33 @@ class WindowManager {
   }
 
   switchToWindow(windowType) {
-    const chatWindow = this.getWindow('chat');
-    if (chatWindow && chatWindow.isVisible()) {
-      this.hideChatWindow();
-      return;
-    }
-
-    if (!this.windowConfigs[windowType]) {
-      logger.warn('Attempted to switch to unknown window type', { windowType });
-      return;
-    }
-
     if (this.isScreenBeingShared) {
       return;
     }
 
-    const targetWindow = this.getWindow(windowType);
-    if (targetWindow) {
-      this.showOnCurrentDesktop(targetWindow);
-
-      this.activeWindow = windowType;
-      
-      logger.info('Switched to window', {
-        windowType,
-        isVisible: this.isVisible
-      });
+    if (windowType === 'chat' || windowType === 'llmResponse') {
+      this.toggleHubTab('conversation');
+      this.isVisible = true;
+      return;
     }
+
+    if (windowType === 'settings') {
+      this.toggleHubTab('settings');
+      this.isVisible = true;
+      return;
+    }
+
+    if (windowType === 'main') {
+      const mainWindow = this.getWindow('main');
+      if (mainWindow) {
+        this.showOnCurrentDesktop(mainWindow);
+        this.activeWindow = 'main';
+        this.isVisible = true;
+      }
+      return;
+    }
+
+    logger.warn('Attempted to switch to unknown window type', { windowType });
   }
 
   showAllWindows() {
@@ -1046,24 +1091,33 @@ class WindowManager {
       return;
     }
 
-    this.windows.forEach((window) => {
+    this.windows.forEach((window, type) => {
+      // Keep first-run wizard independent of hub visibility toggles.
+      if (type === 'onboarding') return;
       this.showOnCurrentDesktop(window);
     });
     
     this.isVisible = true;
-    const activeWindow = this.getWindow(this.activeWindow);
-    if (activeWindow) {
-      activeWindow.focus();
+    const mainWindow = this.getWindow('main');
+    if (mainWindow && !mainWindow.isDestroyed() && this.hubExpanded) {
+      try {
+        mainWindow.webContents.send('open-hub-tab', { tab: this.hubTab || 'conversation' });
+      } catch (_) { /* ignore */ }
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.focus();
     }
     
     logger.info('All windows shown on current desktop', { 
       activeWindow: this.activeWindow,
-      windowCount: this.windows.size 
+      windowCount: this.windows.size,
+      hubExpanded: this.hubExpanded,
     });
   }
 
   hideAllWindows() {
-    this.windows.forEach((window) => {
+    this.windows.forEach((window, type) => {
+      if (type === 'onboarding') return;
       window.hide();
     });
     
@@ -1252,31 +1306,11 @@ class WindowManager {
       return;
     }
 
-    const llmWindow = this.windows.get('llmResponse');
-    if (!llmWindow) {
-      logger.error('LLM response window not available');
-      return;
-    }
-
-    // Ensure window is not destroyed before use
-    if (llmWindow.isDestroyed()) {
-      logger.error('LLM response window is destroyed');
-      return;
-    }
-
-    logger.debug('Showing the unified conversation window');
-    this.showOnCurrentDesktop(llmWindow);
-    
-    // Position bound windows when LLM response is shown
-    if (this.bindWindows) {
-      this.positionBoundWindows();
-    }
-        
-    logger.info('Conversation window displayed', {
+    this.expandHub('conversation');
+    this.isVisible = true;
+    logger.info('Conversation hub panel displayed for LLM response', {
       contentLength: content.length,
       skill: metadata.skill,
-      windowVisible: llmWindow.isVisible(),
-      boundWindows: this.bindWindows
     });
   }
 
@@ -1286,56 +1320,39 @@ class WindowManager {
       return;
     }
 
-    const llmWindow = this.getWindow('llmResponse');
-    if (llmWindow) {
-      logger.debug('Showing LLM loading state');
-      llmWindow.webContents.send('show-loading');
-      this.showOnCurrentDesktop(llmWindow);
-      
-      // Position bound windows when LLM loading is shown
-      if (this.bindWindows) {
-        this.positionBoundWindows();
-      }
-      
-      logger.debug('LLM loading window shown');
+    const mainWindow = this.expandHub('conversation');
+    if (mainWindow) {
+      try { mainWindow.webContents.send('show-loading'); } catch (_) { /* ignore */ }
+      this.isVisible = true;
+      logger.debug('LLM loading shown in hub conversation panel');
     } else {
-      logger.error('LLM window not available for loading state');
+      logger.error('Hub window not available for loading state');
     }
   }
 
   hideLLMResponse() {
-    const llmWindow = this.getWindow('llmResponse');
-    if (llmWindow) {
-      llmWindow.webContents.send('hide-loading');
+    const mainWindow = this.getWindow('main');
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try { mainWindow.webContents.send('hide-loading'); } catch (_) { /* ignore */ }
     }
   }
 
   showSettings() {
     if (this.isScreenBeingShared) return;
-
-    const settingsWindow = this.windows.get('settings');
-    if (settingsWindow) {
-      // Keep Settings off the Windows taskbar — setIcon / focus can otherwise
-      // flash a hanging app entry.
-      try { settingsWindow.setSkipTaskbar(true); } catch (_) { /* ignore */ }
-      this.showOnCurrentDesktop(settingsWindow);
-      this.centerWindow(settingsWindow); // This now positions at top-center
-      try { settingsWindow.setSkipTaskbar(true); } catch (_) { /* ignore */ }
-
-      // Notify that settings window is shown
+    this.expandHub('settings');
+    this.isVisible = true;
+    const mainWindow = this.getWindow('main');
+    if (mainWindow && !mainWindow.isDestroyed()) {
       setTimeout(() => {
-        try { settingsWindow.setSkipTaskbar(true); } catch (_) { /* ignore */ }
-        settingsWindow.webContents.send('settings-window-shown');
+        try { mainWindow.webContents.send('settings-window-shown'); } catch (_) { /* ignore */ }
       }, 50);
-      
-      logger.info('Settings window displayed at top');
     }
+    logger.info('Settings hub panel displayed');
   }
 
   hideSettings() {
-    const settingsWindow = this.windows.get('settings');
-    if (settingsWindow) {
-      settingsWindow.hide();
+    if (this.hubTab === 'settings') {
+      this.collapseHub();
     }
   }
 
@@ -1474,8 +1491,9 @@ class WindowManager {
 
 
   getWindow(type) {
-    if (type === 'chat') {
-      return this.windows.get('llmResponse');
+    // Hub mode: conversation + settings are panels inside main.
+    if (type === 'chat' || type === 'llmResponse' || type === 'settings') {
+      return this.windows.get('main') || this.windows.get(type);
     }
     return this.windows.get(type);
   }
@@ -1766,21 +1784,16 @@ class WindowManager {
   }
 
   showChatWindow() {
-    const chatWindow = this.getWindow('chat');
-    if (chatWindow && !chatWindow.isDestroyed()) {
-      this.showOnCurrentDesktop(chatWindow);
-      this.activeWindow = 'chat';
-      logger.debug('Chat window shown');
-    }
+    this.expandHub('conversation');
+    this.isVisible = true;
+    logger.debug('Chat hub panel shown');
   }
 
   hideChatWindow() {
-    const chatWindow = this.getWindow('chat');
-    if (chatWindow && !chatWindow.isDestroyed()) {
-      chatWindow.hide();
-      if (this.activeWindow === 'chat') this.activeWindow = 'main';
-      logger.debug('Chat window hidden');
+    if (this.hubTab === 'conversation') {
+      this.collapseHub();
     }
+    logger.debug('Chat hub panel hidden');
   }
 
   handleRecordingStarted() {

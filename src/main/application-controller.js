@@ -353,7 +353,7 @@ class ApplicationController {
               error: e.message
             });
             // Fallback to legacy settings prompt
-            try { this.showSettings(); } catch (_) { /* ignore */ }
+            try { windowManager.showSettings(); } catch (_) { /* ignore */ }
           }
         }, 800);
       } else {
@@ -452,13 +452,18 @@ class ApplicationController {
   }
 
   getApplicationWindowType(webContents) {
-    for (const type of ["main", "chat", "llmResponse", "settings", "onboarding"]) {
-      const window = windowManager.getWindow(type);
+    // Prefer the real Map key so hub main is reported as "main" (not chat/settings aliases).
+    for (const [type, window] of windowManager.windows.entries()) {
       if (window && !window.isDestroyed() && window.webContents === webContents) {
         return type;
       }
     }
     return null;
+  }
+
+  isChatCapableWindow(webContents) {
+    const type = this.getApplicationWindowType(webContents);
+    return type === "main" || type === "chat" || type === "llmResponse";
   }
 
   isTrustedAppContents(webContents) {
@@ -678,10 +683,10 @@ class ApplicationController {
       "CommandOrControl+Shift+S": () => this.triggerScreenshotOCR(),
       "CommandOrControl+Shift+V": () => windowManager.toggleVisibility(),
       "CommandOrControl+Shift+I": () => windowManager.toggleInteraction(),
-      "CommandOrControl+Shift+C": () => windowManager.switchToWindow("chat"),
+      "CommandOrControl+Shift+C": () => windowManager.toggleHubTab("conversation"),
       "CommandOrControl+Shift+M": () => this.navigateSkill(1),
       "CommandOrControl+Shift+\\": () => this.clearSessionMemory(),
-      "CommandOrControl+,": () => windowManager.showSettings(),
+      "CommandOrControl+,": () => windowManager.expandHub("settings"),
       "Alt+A": () => windowManager.toggleInteraction(),
       "Alt+R": () => this.toggleSpeechRecognition(),
       "CommandOrControl+Shift+T": () => windowManager.forceAlwaysOnTopForAllWindows(),
@@ -1228,9 +1233,11 @@ class ApplicationController {
 
       this._responseSeq = (this._responseSeq || 0) + 1;
       const messageId = `img-${Date.now()}-${this._responseSeq}`;
+      const managedAccess = await authService.getManagedAccess().catch(() => ({ entitled: false }));
       windowManager.broadcastToAllWindows("transcription-llm-response-start", {
         messageId,
-        skill: this.activeSkill
+        skill: this.activeSkill,
+        mode: managedAccess?.entitled ? "managed" : "byok",
       });
 
       const llmResult = await providerManager.processImageWithSkillStream(

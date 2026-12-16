@@ -122,7 +122,7 @@ class ManagedAiClient {
       .replace('://localhost', '://127.0.0.1');
   }
 
-  async generateText({ prompt, history, text, skill, onDelta }) {
+  async generateText({ prompt, history, text, skill, imageBase64 = null, mimeType = null, onDelta }) {
     const token = this.getAccessToken();
     if (!token) {
       throw Object.assign(new Error('Not signed in for managed AI'), {
@@ -134,9 +134,14 @@ class ManagedAiClient {
     let firstTokenMs = null;
     let result;
     try {
+      const bodyObj = { prompt, history, text, skill };
+      if (imageBase64) {
+        bodyObj.imageBase64 = imageBase64;
+        bodyObj.mimeType = mimeType || 'image/png';
+      }
       result = await requestSse('POST', `${this.baseUrl}/v1/ai/responses`, {
         headers: { Authorization: `Bearer ${token}` },
-        bodyObj: { prompt, history, text, skill },
+        bodyObj,
         onEvent: (event) => {
           if (event.type === 'delta' && event.delta) {
             if (firstTokenMs === null) firstTokenMs = performance.now() - startedAt;

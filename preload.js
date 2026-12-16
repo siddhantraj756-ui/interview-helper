@@ -65,6 +65,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   hideSettings: () => ipcRenderer.invoke('hide-settings'),
   getSettings: () => ipcRenderer.invoke('get-settings'),
   saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
+  expandHub: (tab) => ipcRenderer.invoke('expand-hub', tab),
+  collapseHub: () => ipcRenderer.invoke('collapse-hub'),
+  toggleHubTab: (tab) => ipcRenderer.invoke('toggle-hub-tab', tab),
   parseContextFile: (payload) => ipcRenderer.invoke('parse-context-file', payload),
 
   // Account / Clerk login (Phase 2)
