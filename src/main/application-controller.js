@@ -26,6 +26,7 @@ const CloudSpeechClient = require("../services/cloud-speech.client");
 const { normalizeCodingLanguage, normalizeActiveSkill, SETTING_SELECT_OPTIONS, isValidSettingSelection } = require("../services/selection-validator");
 const { sumTranscriptionProcessingMs } = require("../services/timing");
 const { AudioPerformanceTracker } = require("../services/audio-performance");
+const { RequestLifecycle, isAbortError } = require("../services/request-lifecycle");
 const credentialStore = new CredentialStore();
 
 // Packaged installs used to copy env.example into userData with
@@ -115,6 +116,9 @@ class ApplicationController {
     this._speechTranscriptSequence = 0;
     this._pendingSpeechTranscripts = [];
     this._speechToggleInFlight = null;
+    this.requestLifecycle = new RequestLifecycle();
+    this._activeLlmGeneration = null;
+    this._cloudLlmGeneration = null;
 
 
     // First-run onboarding: detects missing .env / API key and triggers
@@ -368,7 +372,7 @@ class ApplicationController {
               error: e.message
             });
             // Fallback to legacy settings prompt
-            try { this.showSettings(); } catch (_) { /* ignore */ }
+            try { windowManager.showSettings(); } catch (_) { /* ignore */ }
           }
         }, 800);
       } else {
@@ -467,13 +471,18 @@ class ApplicationController {
   }
 
   getApplicationWindowType(webContents) {
-    for (const type of ["main", "chat", "llmResponse", "settings", "onboarding"]) {
-      const window = windowManager.getWindow(type);
+    // Prefer the real Map key so hub main is reported as "main" (not chat/settings aliases).
+    for (const [type, window] of windowManager.windows.entries()) {
       if (window && !window.isDestroyed() && window.webContents === webContents) {
         return type;
       }
     }
     return null;
+  }
+
+  isChatCapableWindow(webContents) {
+    const type = this.getApplicationWindowType(webContents);
+    return type === "main" || type === "chat" || type === "llmResponse";
   }
 
   isTrustedAppContents(webContents) {
@@ -618,10 +627,14 @@ class ApplicationController {
       } catch (_) {
         framePathMatchesMain = false;
       }
+      // Parallel cloud start arms capture before WS/Azure sets isRecording.
+      // Treat the connecting pipeline as active so getDisplayMedia is not aborted.
       const speechCaptureActive = this._usingCloudSpeech
-        ? cloudSpeechClient.getStatus().isRecording
+        ? (cloudSpeechClient.getStatus().isRecording || cloudSpeechClient.isAudioPipelineArmed())
         : speechService.getStatus().isRecording;
-      const captureRequestActive = this._systemAudioCaptureArmed && speechCaptureActive;
+      const captureRequestActive = this._systemAudioCaptureArmed && (
+        speechCaptureActive || (this._usingCloudSpeech && cloudSpeechClient.isAudioPipelineArmed())
+      );
       const frameIdentityFallbackAllowed = (!requestFrame || !requestFrameUrl)
         && captureRequestActive
         && originMatches;
@@ -630,7 +643,7 @@ class ApplicationController {
         : (framePathMatchesMain || frameIdentityFallbackAllowed) && captureRequestActive;
       const isTrustedRequester = isMainAppWindowTrusted
         && this._systemAudioCaptureArmed
-        && speechCaptureActive
+        && captureRequestActive
         && originMatches
         && frameMatchesMain;
 
@@ -693,10 +706,10 @@ class ApplicationController {
       "CommandOrControl+Shift+S": () => this.triggerScreenshotOCR(),
       "CommandOrControl+Shift+V": () => windowManager.toggleVisibility(),
       "CommandOrControl+Shift+I": () => windowManager.toggleInteraction(),
-      "CommandOrControl+Shift+C": () => windowManager.switchToWindow("chat"),
+      "CommandOrControl+Shift+C": () => windowManager.toggleHubTab("conversation"),
       "CommandOrControl+Shift+M": () => this.navigateSkill(1),
       "CommandOrControl+Shift+\\": () => this.clearSessionMemory(),
-      "CommandOrControl+,": () => windowManager.showSettings(),
+      "CommandOrControl+,": () => windowManager.expandHub("settings"),
       "Alt+A": () => windowManager.toggleInteraction(),
       "Alt+R": () => this.toggleSpeechRecognition(),
       "CommandOrControl+Shift+T": () => windowManager.forceAlwaysOnTopForAllWindows(),
@@ -739,26 +752,14 @@ class ApplicationController {
 
   setupServiceEventHandlers() {
     const onCaptureRequested = () => {
-      const mainWindow = windowManager.getWindow("main");
-      if (!mainWindow || mainWindow.isDestroyed() || !this.isTrustedAppContents(mainWindow.webContents)) {
-        this._systemAudioCaptureArmed = false;
-        logger.error("Cannot start system audio capture: trusted main window is unavailable");
+      // Capture may already be running from parallel start; this is a safe re-request.
+      if (!this._requestSpeechAudioCapture()) {
         if (this._usingCloudSpeech) {
           cloudSpeechClient.stopSession().catch(() => {});
         } else {
           speechService.stopRecording();
         }
-        return;
       }
-      logger.info("Requesting speech audio capture in trusted main window", {
-        platform: process.platform,
-        route: process.platform === "win32" ? "display-media-loopback" : "microphone",
-        webContentsId: mainWindow.webContents.id,
-        frameUrl: mainWindow.webContents.getURL(),
-        origin: mainWindow.webContents.mainFrame.origin,
-        mode: this._usingCloudSpeech ? "cloud" : "local"
-      });
-      mainWindow.webContents.send("system-audio-capture-requested");
     };
 
     speechService.on("recording-started", () => {
@@ -876,7 +877,9 @@ class ApplicationController {
       }
     }
     const cachedOk = cloudSpeechClient.getStatus()?.available;
-    const status = await cloudSpeechClient.fetchStatus({ force: !cachedOk });
+    // Warm cache: skip the status round-trip on the mic-start critical path.
+    if (cachedOk) return true;
+    const status = await cloudSpeechClient.fetchStatus({ force: true });
     if (!status.available) {
       logger.info("Cloud speech not used — /v1/speech/status unavailable", {
         reason: status.reason || null,
@@ -884,6 +887,25 @@ class ApplicationController {
       });
       return false;
     }
+    return true;
+  }
+
+  _requestSpeechAudioCapture() {
+    const mainWindow = windowManager.getWindow("main");
+    if (!mainWindow || mainWindow.isDestroyed() || !this.isTrustedAppContents(mainWindow.webContents)) {
+      this._systemAudioCaptureArmed = false;
+      logger.error("Cannot start system audio capture: trusted main window is unavailable");
+      return false;
+    }
+    logger.info("Requesting speech audio capture in trusted main window", {
+      platform: process.platform,
+      route: process.platform === "win32" ? "display-media-loopback" : "microphone",
+      webContentsId: mainWindow.webContents.id,
+      frameUrl: mainWindow.webContents.getURL(),
+      origin: mainWindow.webContents.mainFrame.origin,
+      mode: this._usingCloudSpeech ? "cloud" : "local",
+    });
+    mainWindow.webContents.send("system-audio-capture-requested");
     return true;
   }
 
@@ -932,7 +954,7 @@ class ApplicationController {
       // Ensure any prior cloud session is fully torn down before opening another
       // Azure recognizer (free tier / concurrency limit → websocket 4429).
       try {
-        await cloudSpeechClient.stopSession({ flush: false, waitMs: 1500 });
+        await cloudSpeechClient.stopSession({ flush: false, waitMs: 0 });
       } catch (_) { /* ignore if already idle */ }
 
       const useCloud = await this.shouldUseCloudSpeech();
@@ -943,6 +965,9 @@ class ApplicationController {
         try {
           this._usingCloudSpeech = true;
           this._cloudSpeechAutoRespond = process.env.OPENCLUELY_CLOUD_SPEECH_AUTO_LLM !== "0";
+          // Start OS audio immediately while HTTP/WS/Azure connect (biggest perceived lag).
+          cloudSpeechClient.armAudioPipeline();
+          this._requestSpeechAudioCapture();
           const history = sessionManager.getConversationHistory(15).map((entry) => ({
             role: entry.role === "model" || entry.role === "assistant" ? "assistant" : "user",
             content: entry.content,
@@ -977,6 +1002,7 @@ class ApplicationController {
 
       this._usingCloudSpeech = false;
       this._cloudSpeechAutoRespond = false;
+      // Local: startRecording sets isRecording before capture-requested (display-media trust).
       speechService.startRecording();
       const status = speechService.getStatus();
       if (!status.isRecording) this._systemAudioCaptureArmed = false;
@@ -1005,6 +1031,9 @@ class ApplicationController {
   }
 
   handleCloudLlmStart(msg = {}) {
+    const started = this.requestLifecycle.begin(`cloud-${Date.now()}`);
+    this._activeLlmGeneration = started.generation;
+    this._cloudLlmGeneration = started.generation;
     this._responseSeq = (this._responseSeq || 0) + 1;
     this._cloudLlmMessageId = `cloud-${Date.now()}-${this._responseSeq}`;
     const messageId = this._cloudLlmMessageId;
@@ -1016,6 +1045,8 @@ class ApplicationController {
     }
     windowManager.broadcastToAllWindows("transcription-llm-response-start", {
       messageId,
+      requestId: started.requestId,
+      generation: started.generation,
       skill: this.activeSkill,
       mode: "managed-cloud-speech",
     });
@@ -1025,15 +1056,25 @@ class ApplicationController {
   handleCloudLlmDelta(delta) {
     const messageId = this._cloudLlmMessageId;
     if (!messageId || !delta) return;
+    if (this._cloudLlmGeneration == null
+      || !this.requestLifecycle.isCurrent({ generation: this._cloudLlmGeneration })) {
+      return;
+    }
     if (this.remoteService) this.remoteService.onLLMResponseChunk(messageId, delta);
     windowManager.broadcastToAllWindows("transcription-llm-response-chunk", {
       messageId,
       delta,
+      generation: this._cloudLlmGeneration,
       mode: "managed-cloud-speech",
     });
   }
 
   handleCloudLlmDone(msg = {}) {
+    if (this._cloudLlmGeneration == null
+      || !this.requestLifecycle.isCurrent({ generation: this._cloudLlmGeneration })) {
+      this._cloudLlmMessageId = null;
+      return;
+    }
     const messageId = this._cloudLlmMessageId;
     const response = String(msg.response || "");
     const metadata = {
@@ -1041,6 +1082,7 @@ class ApplicationController {
       messageId,
       skill: this.activeSkill,
       mode: "managed-cloud-speech",
+      generation: this._cloudLlmGeneration,
     };
     if (this.remoteService && messageId) {
       this.remoteService.onLLMResponseDone(messageId, response, metadata);
@@ -1051,15 +1093,72 @@ class ApplicationController {
     });
     this.broadcastTranscriptionLLMResponse({ response, metadata });
     windowManager.showLLMResponse(response, metadata);
+    this.requestLifecycle.markIdle();
     this._cloudLlmMessageId = null;
+    this._cloudLlmGeneration = null;
   }
 
   handleCloudLlmError(msg = {}) {
+    if (this._cloudLlmGeneration == null
+      || !this.requestLifecycle.isCurrent({ generation: this._cloudLlmGeneration })) {
+      this._cloudLlmMessageId = null;
+      return;
+    }
     const message = msg.message || "Cloud speech AI failed";
     logger.error("Cloud speech LLM failed", { error: message, code: msg.error });
     windowManager.hideLLMResponse();
     this.broadcastLLMError(message, { mode: "managed-cloud-speech" });
+    this.requestLifecycle.markIdle();
     this._cloudLlmMessageId = null;
+    this._cloudLlmGeneration = null;
+  }
+
+  /**
+   * Globally cancel speech + LLM work for the current question workflow.
+   * Physically aborts managed/OpenAI HTTP streams when possible; otherwise
+   * invalidates the generation so late results cannot update the UI.
+   */
+  async cancelActiveProcessing({ reason = "user" } = {}) {
+    const cancelled = this.requestLifecycle.cancel(reason);
+    const cancelledMessageId = this._cloudLlmMessageId;
+    // Keep _cloudLlmGeneration / _activeLlmGeneration at the cancelled values so
+    // late cloud/BYOK events fail isCurrent({ generation }) checks.
+    this._cloudLlmMessageId = null;
+    this._pendingSpeechTranscripts = [];
+
+    logger.info("Cancelling active processing workflow", {
+      reason,
+      cancelledGeneration: cancelled.cancelledGeneration,
+      cancelledRequestId: cancelled.cancelledRequestId,
+    });
+
+    try {
+      await this.stopSpeechCapture({ flush: false, waitMs: 0 });
+    } catch (error) {
+      logger.warn("Cancel: speech stop failed", { error: error.message });
+    }
+
+    try {
+      windowManager.hideLLMResponse();
+    } catch (_) { /* ignore */ }
+
+    windowManager.broadcastToAllWindows("processing-cancelled", {
+      reason,
+      generation: cancelled.generation,
+      cancelledGeneration: cancelled.cancelledGeneration,
+      cancelledRequestId: cancelled.cancelledRequestId,
+      cancelledMessageId,
+    });
+    windowManager.broadcastToAllWindows("speech-status", {
+      status: "Cancelled",
+      available: this.speechAvailable,
+    });
+
+    return {
+      success: true,
+      ...cancelled,
+      cancelledMessageId,
+    };
   }
 
   setupIPCHandlers() {
@@ -1237,15 +1336,20 @@ class ApplicationController {
     }
 
     const startTime = Date.now();
+    const requestId = randomUUID();
+    const started = this.requestLifecycle.begin(requestId);
+    this._activeLlmGeneration = started.generation;
 
     try {
       windowManager.showLLMLoading();
 
-  const capture = await captureService.captureAndProcess();
+      const capture = await captureService.captureAndProcess();
+      if (!this.requestLifecycle.isCurrent({ generation: started.generation })) return;
 
       if (!capture.imageBuffer || !capture.imageBuffer.length) {
         windowManager.hideLLMResponse();
         this.broadcastOCRError("Failed to capture screenshot image");
+        this.requestLifecycle.markIdle();
         return;
       }
 
@@ -1257,9 +1361,13 @@ class ApplicationController {
 
       this._responseSeq = (this._responseSeq || 0) + 1;
       const messageId = `img-${Date.now()}-${this._responseSeq}`;
+      const managedAccess = await authService.getManagedAccess().catch(() => ({ entitled: false }));
       windowManager.broadcastToAllWindows("transcription-llm-response-start", {
         messageId,
-        skill: this.activeSkill
+        requestId,
+        generation: started.generation,
+        skill: this.activeSkill,
+        mode: managedAccess?.entitled ? "managed" : "byok",
       });
 
       const llmResult = await providerManager.processImageWithSkillStream(
@@ -1269,15 +1377,24 @@ class ApplicationController {
         sessionHistory.recent,
         needsProgrammingLanguage ? this.codingLanguage : null,
         (delta) => {
+          if (!this.requestLifecycle.isCurrent({ generation: started.generation })) return;
           if (delta && typeof delta === 'object' && delta.reset) {
-            windowManager.broadcastToAllWindows("transcription-llm-response-chunk", { messageId, reset: true });
+            windowManager.broadcastToAllWindows("transcription-llm-response-chunk", { messageId, requestId, generation: started.generation, reset: true });
           } else {
-            windowManager.broadcastToAllWindows("transcription-llm-response-chunk", { messageId, delta });
+            windowManager.broadcastToAllWindows("transcription-llm-response-chunk", { messageId, requestId, generation: started.generation, delta });
           }
         },
-        { onReset: () => windowManager.broadcastToAllWindows("transcription-llm-response-chunk", { messageId, reset: true }) }
+        {
+          requestId,
+          signal: started.signal,
+          onReset: () => {
+            if (!this.requestLifecycle.isCurrent({ generation: started.generation })) return;
+            windowManager.broadcastToAllWindows("transcription-llm-response-chunk", { messageId, requestId, generation: started.generation, reset: true });
+          },
+        }
       );
-      llmResult.metadata = { ...llmResult.metadata, messageId };
+      if (!this.requestLifecycle.isCurrent({ generation: started.generation })) return;
+      llmResult.metadata = { ...llmResult.metadata, messageId, requestId, generation: started.generation };
 
       sessionManager.addModelResponse(llmResult.response, {
         skill: this.activeSkill,
@@ -1293,7 +1410,12 @@ class ApplicationController {
         ...llmResult.metadata,
         isImageAnalysis: true
       });
+      this.requestLifecycle.markIdle();
     } catch (error) {
+      if (isAbortError(error) || !this.requestLifecycle.isCurrent({ generation: started.generation })) {
+        logger.info("Screenshot OCR cancelled", { requestId, duration: Date.now() - startTime });
+        return;
+      }
       logger.error("Screenshot OCR process failed", {
         error: error.message,
         duration: Date.now() - startTime,
@@ -1310,11 +1432,14 @@ class ApplicationController {
           error: error.message
         }
       });
+      this.requestLifecycle.markIdle();
     }
   }
 
   async processWithLLM(text, sessionHistory, timing = {}) {
     const requestId = timing.requestId || randomUUID();
+    const started = this.requestLifecycle.begin(requestId);
+    this._activeLlmGeneration = started.generation;
     this.performanceTracker.ensure(requestId, {
       speechProvider: speechService.getStatus().provider || "unknown",
       llmProvider: providerManager.getStatus().preferredProvider,
@@ -1344,6 +1469,7 @@ class ApplicationController {
       windowManager.broadcastToAllWindows("transcription-llm-response-start", {
         messageId,
         requestId,
+        generation: started.generation,
         skill: this.activeSkill,
         mode: managedAccess?.entitled ? "managed" : "byok",
       });
@@ -1361,15 +1487,17 @@ class ApplicationController {
         sessionHistory,
         needsProgrammingLanguage ? this.codingLanguage : null,
         (delta) => {
+          if (!this.requestLifecycle.isCurrent({ generation: started.generation, requestId })) return;
           if (delta && typeof delta === 'object' && delta.reset) {
-            windowManager.broadcastToAllWindows("transcription-llm-response-chunk", { messageId, requestId, reset: true });
+            windowManager.broadcastToAllWindows("transcription-llm-response-chunk", { messageId, requestId, generation: started.generation, reset: true });
           } else {
             if (this.remoteService) this.remoteService.onLLMResponseChunk(messageId, delta);
-            windowManager.broadcastToAllWindows("transcription-llm-response-chunk", { messageId, requestId, delta });
+            windowManager.broadcastToAllWindows("transcription-llm-response-chunk", { messageId, requestId, generation: started.generation, delta });
           }
         },
         {
           requestId,
+          signal: started.signal,
           hasSpeechTranscript: Boolean(timing.speechTranscript),
           onRequestStart: (provider) => {
             this.performanceTracker.recordStage(requestId, "llm_request_submitted", { llmProvider: provider, provider });
@@ -1378,11 +1506,18 @@ class ApplicationController {
             this.performanceTracker.recordStage(requestId, "llm_first_token_received", { llmProvider: provider, provider });
             this.performanceTracker.transition(requestId, "receiving_response");
           },
-          onReset: () => windowManager.broadcastToAllWindows("transcription-llm-response-chunk", { messageId, requestId, reset: true })
+          onReset: () => {
+            if (!this.requestLifecycle.isCurrent({ generation: started.generation, requestId })) return;
+            windowManager.broadcastToAllWindows("transcription-llm-response-chunk", { messageId, requestId, generation: started.generation, reset: true });
+          }
         }
       );
+      if (!this.requestLifecycle.isCurrent({ generation: started.generation, requestId })) {
+        logger.info("Discarding stale LLM result after cancel/supersede", { requestId, generation: started.generation });
+        return;
+      }
       llmResult.metadata.transcriptionProcessingMs = timing.transcriptionProcessingMs;
-      llmResult.metadata = { ...llmResult.metadata, messageId, requestId };
+      llmResult.metadata = { ...llmResult.metadata, messageId, requestId, generation: started.generation };
       this.performanceTracker.recordStage(requestId, "llm_response_completed", {
         llmProvider: llmResult.metadata.provider,
         provider: llmResult.metadata.provider,
@@ -1416,7 +1551,13 @@ class ApplicationController {
         skill: this.activeSkill,
         ...llmResult.metadata,
       });
+      this.requestLifecycle.markIdle();
     } catch (error) {
+      if (isAbortError(error) || !this.requestLifecycle.isCurrent({ generation: started.generation, requestId })) {
+        logger.info("LLM request cancelled or superseded", { requestId, error: error?.message });
+        this.performanceTracker.record(requestId, "llm_cancelled");
+        return;
+      }
       this.performanceTracker.record(requestId, "llm_error", { error });
       this.performanceTracker.transition(requestId, "error");
       logger.error("LLM processing failed", {
@@ -1437,6 +1578,7 @@ class ApplicationController {
       });
 
       this.broadcastLLMError(error.message, { requestId });
+      this.requestLifecycle.markIdle();
     }
   }
 

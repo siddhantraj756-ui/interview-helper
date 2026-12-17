@@ -20,7 +20,8 @@ function createApp() {
   // Razorpay needs the raw body for signature verification.
   app.use('/v1/webhooks', express.raw({ type: '*/*' }), webhooksRouter);
 
-  app.use(express.json({ limit: '1mb' }));
+  // Screenshot managed AI sends base64 images — keep headroom above 1mb.
+  app.use(express.json({ limit: '12mb' }));
 
   app.get('/', (req, res) => {
     const accept = String(req.headers.accept || '');

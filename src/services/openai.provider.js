@@ -1,3 +1,5 @@
+const { mergeAbortSignals } = require('./request-lifecycle');
+
 const DEFAULT_MODEL = 'gpt-6.2-sol';
 
 function makeHttpError(status, body, headers) {
@@ -38,18 +40,20 @@ class OpenAIProvider {
     return { instructions: prompt, input };
   }
 
-  async generate({ apiKey, prompt, history, text, instructions, input, onDelta, onFirstToken }) {
+  async generate({ apiKey, prompt, history, text, instructions, input, onDelta, onFirstToken, signal } = {}) {
     if (!apiKey) throw Object.assign(new Error('OpenAI API key is not configured.'), { kind: 'configuration' });
     const messages = prompt !== undefined || history !== undefined
       ? this._messages(prompt || '', history, text)
       : { instructions: instructions || '', input: input || [] };
     const startedAt = performance.now();
     let firstTokenMs = null;
+    const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+    const requestSignal = mergeAbortSignals(timeoutSignal, signal);
     const response = await this.fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(this._requestBody({ ...messages, stream: true })),
-      signal: AbortSignal.timeout(this.timeoutMs)
+      signal: requestSignal
     });
     if (!response.ok) {
       let body = {};
@@ -61,6 +65,9 @@ class OpenAIProvider {
     let buffer = '';
     let usage = null;
     const consumeEvent = eventText => {
+      if (signal?.aborted) {
+        throw Object.assign(new Error('OpenAI request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+      }
       const data = eventText.split(/\r?\n/).filter(line => line.startsWith('data:'))
         .map(line => line.slice(5).trim()).join('\n');
       if (!data || data === '[DONE]') return;
@@ -83,6 +90,9 @@ class OpenAIProvider {
       }
     };
     for await (const chunk of response.body) {
+      if (signal?.aborted) {
+        throw Object.assign(new Error('OpenAI request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+      }
       buffer += Buffer.from(chunk).toString('utf8');
       let boundary;
       while ((boundary = /\r?\n\r?\n/.exec(buffer)) !== null) {

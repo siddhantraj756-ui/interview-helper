@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('stop-speech-recognition', options);
   },
   flushSpeechForSubmit: (requestId) => ipcRenderer.invoke('flush-speech-for-submit', requestId),
+  cancelActiveProcessing: () => ipcRenderer.invoke('cancel-active-processing'),
   discardPendingSpeechTranscripts: () => ipcRenderer.invoke('discard-pending-speech-transcripts'),
   sendAudioChunk: (buffer) => ipcRenderer.send('audio-chunk', { buffer }),
   reportAudioCaptureError: (message) => ipcRenderer.send('audio-capture-error', String(message || 'System audio capture failed')),
@@ -65,6 +66,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   hideSettings: () => ipcRenderer.invoke('hide-settings'),
   getSettings: () => ipcRenderer.invoke('get-settings'),
   saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
+  expandHub: (tab) => ipcRenderer.invoke('expand-hub', tab),
+  collapseHub: () => ipcRenderer.invoke('collapse-hub'),
+  toggleHubTab: (tab) => ipcRenderer.invoke('toggle-hub-tab', tab),
   parseContextFile: (payload) => ipcRenderer.invoke('parse-context-file', payload),
 
   // Account / Clerk login (Phase 2)
@@ -162,6 +166,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onRecordingStopped: (callback) => ipcRenderer.on('recording-stopped', callback),
   onSpeechReadyForSubmit: (callback) => ipcRenderer.on('speech-ready-for-submit', callback),
   onAudioWorkflowState: (callback) => ipcRenderer.on('audio-workflow-state', callback),
+  onProcessingCancelled: (callback) => ipcRenderer.on('processing-cancelled', callback),
   onCodingLanguageChanged: (callback) => ipcRenderer.on('coding-language-changed', callback),
   onMainWindowShown: (callback) => ipcRenderer.on('main-window-shown', callback),
   

@@ -77,6 +77,7 @@ llm: {
       speech: {
         provider: 'azure',
         azure: {
+          // English-only — multilingual/Hindi LID mangled technical terms in interviews.
           language: 'en-US',
           enableDictation: true,
           enableAudioLogging: false,

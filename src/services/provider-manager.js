@@ -88,19 +88,20 @@ class ProviderManager {
 
   async _tryManaged(textRequest, options) {
     if (!this.managedAiClient || !this.getManagedAccess) return null;
-    // Image screenshot path still uses local BYOK providers for now.
-    if (!textRequest?.prompt && textRequest?.instructions) return null;
 
     const access = await this.getManagedAccess();
     if (!access?.entitled) return null;
 
     options.onRequestStart?.('OpenCluely Managed');
     const result = await this.managedAiClient.generateText({
-      prompt: textRequest.prompt,
-      history: textRequest.history,
+      prompt: textRequest.prompt || textRequest.instructions || '',
+      history: textRequest.history || [],
       text: textRequest.text,
       skill: options.activeSkill,
+      imageBase64: textRequest.imageBase64 || null,
+      mimeType: textRequest.mimeType || null,
       onDelta: options.onDelta,
+      signal: options.signal,
     });
     options.onFirstToken?.('OpenCluely Managed');
     return {
@@ -110,6 +111,7 @@ class ProviderManager {
         provider: result.metadata?.provider || 'OpenCluely Managed',
         mode: 'managed',
         requestId: options.requestId,
+        hasImage: !!textRequest.imageBase64,
       },
     };
   }
@@ -153,10 +155,13 @@ class ProviderManager {
     return run;
   }
 
-  async _attempt(request, { activeSkill, programmingLanguage, onDelta, onFirstToken, onRequestStart, apiKey, provider, operation }) {
+  async _attempt(request, { activeSkill, programmingLanguage, onDelta, onFirstToken, onRequestStart, apiKey, provider, operation, signal }) {
+    if (signal?.aborted) {
+      throw Object.assign(new Error('LLM request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+    }
     if (provider === 'OpenAI') {
       onRequestStart?.(provider);
-      return this.openai.generate({ ...request, apiKey, onDelta, onFirstToken });
+      return this.openai.generate({ ...request, apiKey, onDelta, onFirstToken, signal });
     }
     return this._geminiWithKey(apiKey, async () => {
       onRequestStart?.(provider);
@@ -171,6 +176,7 @@ class ProviderManager {
       if (managed) return managed;
     } catch (error) {
       const code = error?.code || '';
+      if (error?.name === 'AbortError' || code === 'ABORT_ERR') throw error;
       // Fall through to BYOK only for auth/entitlement problems; provider failures stay visible.
       if (!['AUTH_REQUIRED', 'ENTITLEMENT_REQUIRED'].includes(code)) throw error;
     }
@@ -206,6 +212,9 @@ class ProviderManager {
         options.onDelta?.(delta);
       };
       try {
+        if (options.signal?.aborted) {
+          throw Object.assign(new Error('LLM request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+        }
         const attemptOptions = {
           ...options,
           provider: provider.name,
@@ -213,7 +222,8 @@ class ProviderManager {
           onDelta: onProviderDelta,
           onRequestStart: () => options.onRequestStart?.(provider.name),
           onFirstToken: markFirstToken,
-          operation: options.geminiOperation
+          operation: options.geminiOperation,
+          signal: options.signal,
         };
         let result;
         try {
@@ -267,6 +277,7 @@ class ProviderManager {
       .filter(Boolean).join('\n\n');
     const run = requestToRun => this._run(requestToRun, {
       requestId: timing.requestId,
+      signal: timing.signal,
       activeSkill,
       programmingLanguage: responseLanguage,
       onDelta,
@@ -318,13 +329,26 @@ class ProviderManager {
     const skillPrompt = require('../../prompt-loader').promptLoader.getSkillPrompt(activeSkill, programmingLanguage) || '';
     const instructions = [skillPrompt, require('./prompt-builder').buildInterviewInstructions({ ...context, activeSkill, existingInstructions: skillPrompt })]
       .filter(Boolean).join('\n\n');
-    const dataUrl = `data:${mimeType || 'image/png'};base64,${Buffer.from(imageBuffer).toString('base64')}`;
+    const safeMime = mimeType || 'image/png';
+    const imageBase64 = Buffer.from(imageBuffer).toString('base64');
+    const dataUrl = `data:${safeMime};base64,${imageBase64}`;
     const history = (sessionHistory || []).filter(turn => turn?.content).map(turn => ({ role: turn.role, content: turn.content }));
-    const text = 'Analyze the interview question or technical content in the attached image. Answer directly and accurately.';
+    const text = 'An image is attached. Read the interview/technical question from the image and answer it directly and accurately. Do not ask the user to re-upload or type the question.';
     const input = history.map(turn => ({ role: turn.role === 'model' ? 'assistant' : 'user', content: turn.content }));
     input.push({ role: 'user', content: [{ type: 'input_text', text }, { type: 'input_image', image_url: dataUrl }] });
-    const request = { instructions, input, text };
+    // Include prompt + image fields so managed AI can handle screenshots (not BYOK-only).
+    const request = {
+      prompt: instructions,
+      instructions,
+      history,
+      input,
+      text,
+      imageBase64,
+      mimeType: safeMime,
+    };
     return this._run(request, {
+      requestId: timing.requestId,
+      signal: timing.signal,
       activeSkill,
       programmingLanguage,
       onDelta,

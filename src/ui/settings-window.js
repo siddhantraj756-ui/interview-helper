@@ -214,9 +214,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (closeButton) {
         closeButton.addEventListener('click', () => {
-            window.api.send('close-settings');
+            if (window.electronAPI && window.electronAPI.collapseHub) {
+                window.electronAPI.collapseHub();
+            } else if (window.api && window.api.send) {
+                window.api.send('close-settings');
+            }
         });
     }
+
+    window.addEventListener('hub-settings-opened', () => {
+        requestCurrentSettings();
+    });
 
     if (quitButton) {
         quitButton.addEventListener('click', () => {

@@ -77,7 +77,7 @@ function registerIpcHandlers(ctrl, deps) {
     });
 
     ipcMain.handle("flush-speech-for-submit", async (event) => {
-      if (ctrl.getApplicationWindowType(event.sender) !== "chat"
+      if (!ctrl.isChatCapableWindow(event.sender)
         || !ctrl.isTrustedAppContents(event.sender)) {
         logger.warn("Rejected speech flush from an unexpected renderer", {
           senderId: event.sender && event.sender.id,
@@ -115,8 +115,23 @@ function registerIpcHandlers(ctrl, deps) {
       };
     });
 
+    ipcMain.handle("cancel-active-processing", async (event) => {
+      const sourceWindow = ctrl.getApplicationWindowType(event.sender);
+      if (!ctrl.isTrustedAppContents(event.sender) || !["main", "chat"].includes(sourceWindow)) {
+        logger.warn("Rejected cancel-processing from untrusted window", {
+          senderId: event.sender && event.sender.id,
+          sourceWindow,
+        });
+        throw new Error("Cancel is only available from the app conversation UI.");
+      }
+      if (typeof ctrl.cancelActiveProcessing === "function") {
+        return ctrl.cancelActiveProcessing({ reason: "user" });
+      }
+      return { success: false, reason: "cancel_unavailable" };
+    });
+
     ipcMain.handle("discard-pending-speech-transcripts", (event) => {
-      if (ctrl.getApplicationWindowType(event.sender) !== "chat"
+      if (!ctrl.isChatCapableWindow(event.sender)
         || !ctrl.isTrustedAppContents(event.sender)) {
         logger.warn("Rejected speech transcript discard from an unexpected renderer", {
           senderId: event.sender && event.sender.id,
@@ -280,20 +295,39 @@ function registerIpcHandlers(ctrl, deps) {
     ipcMain.handle("resize-window", (event, { width, height }) => {
       const mainWindow = windowManager.getWindow("main");
       if (mainWindow) {
-        // Enforce horizontal constraints: min ~one icon, max original width
+        // Hub can expand up to conversation/settings panel widths.
         const minW = 60;
-        const maxW = windowManager.windowConfigs?.main?.width || 520;
+        const maxW = Math.max(840, windowManager.windowConfigs?.main?.width || 840);
         const clampedWidth = Math.max(minW, Math.min(maxW, Math.round(width || minW)));
+        const clampedHeight = Math.max(1, Math.round(height || 35));
         try {
           // Match content size to the DOM so no extra transparent area remains
-          mainWindow.setContentSize(Math.max(1, clampedWidth), Math.max(1, Math.round(height)));
+          mainWindow.setContentSize(clampedWidth, clampedHeight);
         } catch (e) {
           // Fallback in case setContentSize isn’t available on some platform
-          mainWindow.setSize(Math.max(1, clampedWidth), Math.max(1, Math.round(height)));
+          mainWindow.setSize(clampedWidth, clampedHeight);
         }
-        logger.debug("Main window resized (content)", { width: clampedWidth, height });
+        logger.debug("Main window resized (content)", { width: clampedWidth, height: clampedHeight });
       }
       return { success: true };
+    });
+
+    // Renderer already updated the hub UI; only sync main-process state/size.
+    ipcMain.handle("expand-hub", (_event, tab) => {
+      windowManager.expandHub(tab === "settings" ? "settings" : "conversation", {
+        notifyRenderer: false,
+      });
+      return { success: true, tab: windowManager.hubTab, expanded: windowManager.hubExpanded };
+    });
+
+    ipcMain.handle("collapse-hub", () => {
+      windowManager.collapseHub({ notifyRenderer: false });
+      return { success: true, expanded: false };
+    });
+
+    ipcMain.handle("toggle-hub-tab", (_event, tab) => {
+      windowManager.toggleHubTab(tab === "settings" ? "settings" : "conversation");
+      return { success: true, tab: windowManager.hubTab, expanded: windowManager.hubExpanded };
     });
 
     ipcMain.handle("move-window", (event, { deltaX, deltaY }) => {
@@ -337,7 +371,7 @@ function registerIpcHandlers(ctrl, deps) {
     });
 
     ipcMain.handle("send-chat-message", async (event, submission) => {
-      if (ctrl.getApplicationWindowType(event.sender) !== "chat"
+      if (!ctrl.isChatCapableWindow(event.sender)
         || !ctrl.isTrustedAppContents(event.sender)) {
         logger.warn("Rejected chat submission from an unexpected renderer", {
           senderId: event.sender && event.sender.id,
@@ -474,12 +508,15 @@ function registerIpcHandlers(ctrl, deps) {
     ipcMain.handle("show-settings", () => {
       windowManager.showSettings();
 
-      // Send current settings to the settings window
-      const settingsWindow = windowManager.getWindow("settings");
-      if (settingsWindow) {
+      // Hub settings panel lives in the main window renderer.
+      const hubWindow = windowManager.getWindow("main");
+      if (hubWindow && !hubWindow.isDestroyed()) {
         const currentSettings = ctrl.getSettings();
         setTimeout(() => {
-          settingsWindow.webContents.send("load-settings", currentSettings);
+          try {
+            hubWindow.webContents.send("load-settings", currentSettings);
+            hubWindow.webContents.send("settings-window-shown");
+          } catch (_) { /* ignore */ }
         }, 100);
       }
 
@@ -892,12 +929,9 @@ function registerIpcHandlers(ctrl, deps) {
       }
     });
 
-    // Handle close settings
+    // Handle close settings (collapse hub panel)
     ipcMain.on("close-settings", () => {
-      const settingsWindow = windowManager.getWindow("settings");
-      if (settingsWindow) {
-        settingsWindow.hide();
-      }
+      windowManager.collapseHub();
     });
 
     // Handle save settings (synchronous)

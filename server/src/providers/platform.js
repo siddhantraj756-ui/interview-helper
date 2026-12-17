@@ -21,7 +21,7 @@ function getPreferredPlatformProvider() {
   return null;
 }
 
-async function streamOpenAiText({ prompt, history = [], text, onDelta }) {
+async function streamOpenAiText({ prompt, history = [], text, imageBase64 = null, mimeType = 'image/png', onDelta }) {
   const apiKey = getPlatformOpenAiKey();
   if (!apiKey) throw Object.assign(new Error('OPENAI_API_KEY is not configured on the server'), { status: 503, code: 'PROVIDER_UNAVAILABLE', expose: true });
 
@@ -32,7 +32,28 @@ async function streamOpenAiText({ prompt, history = [], text, onDelta }) {
       role: turn.role === 'model' || turn.role === 'assistant' ? 'assistant' : 'user',
       content: turn.content,
     }));
-  input.push({ role: 'user', content: text });
+  const imageData = String(imageBase64 || '').trim();
+  if (imageData) {
+    const dataUrl = imageData.startsWith('data:')
+      ? imageData
+      : `data:${mimeType || 'image/png'};base64,${imageData}`;
+    input.push({
+      role: 'user',
+      content: [
+        {
+          type: 'input_text',
+          text: text || 'An image is attached below. Read the interview/technical question from the image and answer it directly. Do not ask the user to re-upload or type the question.',
+        },
+        {
+          type: 'input_image',
+          image_url: dataUrl,
+          detail: 'auto',
+        },
+      ],
+    });
+  } else {
+    input.push({ role: 'user', content: text });
+  }
 
   const response = await fetch('https://api.openai.com/v1/responses', {
     method: 'POST',
@@ -95,7 +116,7 @@ async function streamOpenAiText({ prompt, history = [], text, onDelta }) {
   };
 }
 
-async function streamGeminiText({ prompt, history = [], text, onDelta }) {
+async function streamGeminiText({ prompt, history = [], text, imageBase64 = null, mimeType = 'image/png', onDelta }) {
   const apiKey = getPlatformGeminiKey();
   if (!apiKey) throw Object.assign(new Error('GEMINI_API_KEY is not configured on the server'), { status: 503, code: 'PROVIDER_UNAVAILABLE', expose: true });
 
@@ -108,7 +129,21 @@ async function streamGeminiText({ prompt, history = [], text, onDelta }) {
       parts: [{ text: turn.content }],
     });
   }
-  contents.push({ role: 'user', parts: [{ text }] });
+  const imageData = String(imageBase64 || '').trim().replace(/^data:[^;]+;base64,/, '');
+  const userParts = [{
+    text: imageData
+      ? (text || 'An image is attached below. Read the interview/technical question from the image and answer it directly. Do not ask the user to re-upload or type the question.')
+      : text,
+  }];
+  if (imageData) {
+    userParts.push({
+      inlineData: {
+        mimeType: mimeType || 'image/png',
+        data: imageData,
+      },
+    });
+  }
+  contents.push({ role: 'user', parts: userParts });
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
   const response = await fetch(url, {

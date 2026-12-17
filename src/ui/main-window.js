@@ -29,6 +29,8 @@ class MainWindowUI {
         this._captureRetryRequested = false;
         this._audioRequestId = null;
         this._captureRequestId = null;
+        this.hubExpanded = false;
+        this.hubTab = 'conversation';
         
         // Define available skills for navigation
         this.availableSkills = [
@@ -250,34 +252,113 @@ class MainWindowUI {
     resizeWindowToContent() {
         // Wait for DOM to fully render
         setTimeout(() => {
-            const commandTab = document.querySelector('.command-tab');
-            if (commandTab && window.electronAPI && window.electronAPI.resizeWindow) {
-                const rect = commandTab.getBoundingClientRect();
-                const width = Math.ceil(rect.width);
-                let height = Math.ceil(rect.height);
+            const hubRoot = document.getElementById('hubRoot') || document.body;
+            if (!hubRoot || !window.electronAPI || !window.electronAPI.resizeWindow) return;
 
-                // If shortcuts popover is visible, extend height to fit it
-                if (this.shortcutsPopover && this.shortcutsPopover.classList.contains('is-open')) {
-                    const popRect = this.shortcutsPopover.getBoundingClientRect();
-                    // popover is positioned below the bar (top:36px), add that plus its height and a small margin
-                    height = Math.max(height, Math.ceil(36 + popRect.height + 8));
-                }
+            const rootRect = hubRoot.getBoundingClientRect();
+            let width = Math.ceil(rootRect.width);
+            let height = Math.ceil(rootRect.height);
 
-                const openDropdown = document.querySelector('.custom-select-menu:not([hidden])');
-                if (openDropdown) {
-                    const dropdownRect = openDropdown.getBoundingClientRect();
-                    height = Math.max(height, Math.ceil(dropdownRect.bottom + 8));
-                }
-                
-                logger.debug('Resizing window to content', {
-                    width,
-                    height,
-                    component: 'MainWindowUI'
-                });
-                
-                window.electronAPI.resizeWindow(width, height);
+            // If shortcuts popover is visible, extend height to fit it
+            if (this.shortcutsPopover && this.shortcutsPopover.classList.contains('is-open')) {
+                const popRect = this.shortcutsPopover.getBoundingClientRect();
+                height = Math.max(height, Math.ceil(36 + popRect.height + 8));
             }
+
+            const openDropdown = document.querySelector('.custom-select-menu:not([hidden])');
+            if (openDropdown) {
+                const dropdownRect = openDropdown.getBoundingClientRect();
+                height = Math.max(height, Math.ceil(dropdownRect.bottom + 8));
+            }
+
+            if (this.hubExpanded) {
+                width = this.hubTab === 'settings' ? 720 : 840;
+                height = Math.max(height, this.hubTab === 'settings' ? 600 : 520);
+            }
+                
+            logger.debug('Resizing window to content', {
+                width,
+                height,
+                hubExpanded: this.hubExpanded,
+                hubTab: this.hubTab,
+                component: 'MainWindowUI'
+            });
+                
+            window.electronAPI.resizeWindow(width, height);
         }, 100);
+    }
+
+    applyHubUi(tab, { expanded = true } = {}) {
+        const nextTab = tab === 'settings' ? 'settings' : 'conversation';
+        this.hubExpanded = !!expanded;
+        this.hubTab = nextTab;
+
+        const hubPanel = document.getElementById('hubPanel');
+        const conversationPanel = document.getElementById('hub-panel-conversation');
+        const settingsPanel = document.getElementById('hub-panel-settings');
+        const collapseBtn = document.getElementById('hubCollapseButton');
+        const collapseSep = document.getElementById('hubCollapseSep');
+        const chatBtn = document.getElementById('hubChatButton');
+        const settingsBtn = document.getElementById('hubSettingsButton');
+
+        if (hubPanel) {
+            hubPanel.classList.toggle('is-open', this.hubExpanded);
+            hubPanel.dataset.tab = nextTab;
+            hubPanel.setAttribute('aria-hidden', this.hubExpanded ? 'false' : 'true');
+        }
+        if (conversationPanel) conversationPanel.classList.toggle('is-active', this.hubExpanded && nextTab === 'conversation');
+        if (settingsPanel) settingsPanel.classList.toggle('is-active', this.hubExpanded && nextTab === 'settings');
+        if (collapseBtn) collapseBtn.style.display = this.hubExpanded ? '' : 'none';
+        if (collapseSep) collapseSep.style.display = this.hubExpanded ? '' : 'none';
+        if (chatBtn) chatBtn.classList.toggle('is-active-hub', this.hubExpanded && nextTab === 'conversation');
+        if (settingsBtn) settingsBtn.classList.toggle('is-active-hub', this.hubExpanded && nextTab === 'settings');
+
+        if (this.hubExpanded && nextTab === 'settings') {
+            window.dispatchEvent(new CustomEvent('hub-settings-opened'));
+        }
+
+        this.resizeWindowToContent();
+    }
+
+    setHubTab(tab, { forceExpand = true, syncMain = true } = {}) {
+        const nextTab = tab === 'settings' ? 'settings' : 'conversation';
+        if (!forceExpand && this.hubExpanded && this.hubTab === nextTab) {
+            this.collapseHub();
+            return;
+        }
+
+        this.applyHubUi(nextTab, { expanded: true });
+
+        // Keep main-process hubExpanded/hubTab in sync (shortcuts + showAllWindows).
+        // Skip when applying an open-hub-tab event from main to avoid a loop.
+        if (syncMain && window.electronAPI && window.electronAPI.expandHub) {
+            window.electronAPI.expandHub(nextTab).catch((error) => {
+                logger.warn('Failed to sync hub expand with main process', {
+                    error: error && error.message,
+                });
+            });
+        }
+    }
+
+    collapseHub({ syncMain = true } = {}) {
+        this.applyHubUi(this.hubTab || 'conversation', { expanded: false });
+
+        if (syncMain && window.electronAPI && window.electronAPI.collapseHub) {
+            window.electronAPI.collapseHub().catch((error) => {
+                logger.warn('Failed to sync hub collapse with main process', {
+                    error: error && error.message,
+                });
+            });
+        }
+    }
+
+    toggleHubTab(tab) {
+        const nextTab = tab === 'settings' ? 'settings' : 'conversation';
+        if (this.hubExpanded && this.hubTab === nextTab) {
+            this.collapseHub();
+            return;
+        }
+        this.setHubTab(nextTab, { forceExpand: true });
     }
 
     setupElements() {
@@ -286,11 +367,14 @@ class MainWindowUI {
         this.settingsIndicator = document.getElementById('settingsIndicator'); // Optional
         // Overlay mic removed — listening is chat mic + Alt+R only (avoids parallel Azure sessions).
         this.micButton = null;
-    this.infoButton = document.getElementById('infoButton');
-    this.shortcutsPopover = document.getElementById('shortcutsPopover');
+        this.infoButton = document.getElementById('infoButton');
+        this.shortcutsPopover = document.getElementById('shortcutsPopover');
+        this.hubChatButton = document.getElementById('hubChatButton');
+        this.hubSettingsButton = document.getElementById('hubSettingsButton');
+        this.hubCollapseButton = document.getElementById('hubCollapseButton');
 
         // NEW: Screenshot button is the first .command-item without id
-        const commandItems = document.querySelectorAll('.command-item');
+        const commandItems = document.querySelectorAll('.command-tab > .command-item');
         this.screenshotButton = commandItems && commandItems[0];
 
     if (!this.statusDot || !this.skillIndicator || !this.screenshotButton) {
@@ -303,6 +387,37 @@ class MainWindowUI {
                 window.electronAPI.takeScreenshot();
             }
         });
+
+        if (this.hubChatButton) {
+            this.hubChatButton.addEventListener('click', () => {
+                if (!this.isInteractive) return;
+                this.toggleHubTab('conversation');
+            });
+        }
+        if (this.hubSettingsButton) {
+            this.hubSettingsButton.addEventListener('click', () => {
+                if (!this.isInteractive) return;
+                this.toggleHubTab('settings');
+            });
+        }
+        if (this.hubCollapseButton) {
+            this.hubCollapseButton.addEventListener('click', () => {
+                if (!this.isInteractive) return;
+                this.collapseHub();
+            });
+        }
+
+        if (window.electronAPI && window.electronAPI.receive) {
+            // electronAPI.receive forwards (event, ...args) — unwrap payload.
+            // syncMain:false avoids expandHub → open-hub-tab → setHubTab loops.
+            window.electronAPI.receive('open-hub-tab', (_event, payload) => {
+                const tab = payload && payload.tab === 'settings' ? 'settings' : 'conversation';
+                this.setHubTab(tab, { forceExpand: true, syncMain: false });
+            });
+            window.electronAPI.receive('hub-collapse', () => {
+                this.collapseHub({ syncMain: false });
+            });
+        }
 
         // Skill indicator click handler switches between the two supported modes.
         this.skillIndicator.addEventListener('click', () => {
@@ -837,17 +952,23 @@ class MainWindowUI {
                 outputSampleRate: 16000
             });
         } catch (error) {
+            const aborted = error?.name === 'AbortError'
+              || /AbortError|Error starting capture/i.test(String(error?.message || ''));
+            // A superseded/aborted getDisplayMedia (e.g. rapid re-request) should not
+            // tear down an in-flight listen session — that caused the AbortError storm.
+            const stillCurrent = generation === this._captureGeneration;
             logger.error('Failed to start renderer audio capture', {
                 component: 'MainWindowUI',
                 errorName: error.name,
                 error: error.message,
+                aborted,
+                stillCurrent,
                 stack: error.stack
             });
-            if (generation === this._captureGeneration && window.electronAPI && window.electronAPI.reportAudioCaptureError) {
+            if (stillCurrent && !aborted && window.electronAPI && window.electronAPI.reportAudioCaptureError) {
                 window.electronAPI.reportAudioCaptureError(`${error.name || 'Error'}: ${error.message}`);
             }
-            // Notify main process so it can stop the recording state
-            if (generation === this._captureGeneration) {
+            if (stillCurrent && !aborted) {
                 try {
                     await window.electronAPI.stopSpeechRecognition();
                 } catch (_) { /* ignore */ }
@@ -1241,24 +1362,8 @@ class MainWindowUI {
 
     openSettings() {
         try {
-            if (window.electronAPI && window.electronAPI.showSettings) {
-                window.electronAPI.showSettings();
-            } else {
-                logger.error('electronAPI or showSettings not available');
-                return;
-            }
-            
-            // Add visual feedback
-            if (this.settingsIndicator) {
-                this.settingsIndicator.style.transform = 'scale(1.1)';
-                this.settingsIndicator.style.transition = 'transform 0.2s ease';
-                
-                setTimeout(() => {
-                    this.settingsIndicator.style.transform = 'scale(1)';
-                }, 200);
-            }
-            
-            logger.info('Settings window opened', { component: 'MainWindowUI' });
+            this.setHubTab('settings', { forceExpand: true });
+            logger.info('Settings panel opened in hub', { component: 'MainWindowUI' });
         } catch (error) {
             logger.error('Failed to open settings', {
                 component: 'MainWindowUI',

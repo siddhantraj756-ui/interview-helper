@@ -54,8 +54,10 @@ router.post('/responses', requireAuth, async (req, res) => {
   }
 
   const text = String(req.body?.text || '').trim();
-  if (!text) {
-    return res.status(400).json({ error: 'INVALID_REQUEST', message: 'text is required' });
+  const imageBase64 = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64.trim() : '';
+  const mimeType = String(req.body?.mimeType || 'image/png').trim() || 'image/png';
+  if (!text && !imageBase64) {
+    return res.status(400).json({ error: 'INVALID_REQUEST', message: 'text or imageBase64 is required' });
   }
 
   const prompt = String(req.body?.prompt || '');
@@ -67,15 +69,34 @@ router.post('/responses', requireAuth, async (req, res) => {
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
 
+  const imageBytes = imageBase64
+    ? Buffer.byteLength(imageBase64.replace(/^data:[^;]+;base64,/, ''), 'utf8')
+    : 0;
+  console.log('[managed-ai] /v1/ai/responses', {
+    skill,
+    hasImage: !!imageBase64,
+    imageChars: imageBytes,
+    textChars: text.length,
+  });
+
   writeSse(res, {
     type: 'start',
     skill,
     usage,
+    hasImage: !!imageBase64,
   });
 
   try {
     const result = await generateManagedText(
-      { prompt, history, text },
+      {
+        prompt,
+        history,
+        text: text || (imageBase64
+          ? 'An image is attached. Read the interview/technical question from the image and answer it directly. Do not ask the user to re-upload or type the question.'
+          : ''),
+        imageBase64: imageBase64 || null,
+        mimeType,
+      },
       (delta) => writeSse(res, { type: 'delta', delta })
     );
     const updatedUsage = await incrementUsage(req.auth.user.id);

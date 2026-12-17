@@ -78,33 +78,39 @@ function attachSpeechWebSocket(server) {
       if (ws.readyState === 1) ws.send(data);
     };
 
-    sendJson(ws, {
-      type: 'hello',
-      sessionId: session.id,
-      platformAiConfigured: isPlatformAiConfigured(),
-      autoRespond: session.autoRespond,
-    });
+    // Queue early audio/control while Azure recognizer is still connecting.
+    const earlyBinary = [];
+    let earlyBinaryBytes = 0;
+    const maxEarlyBytes = 16000 * 2 * 4;
+    let acceptMessages = false;
 
-    try {
-      await attachRecognizer(session);
-    } catch (err) {
-      sendJson(ws, {
-        type: 'error',
-        message: err.expose ? err.message : 'Could not start Azure speech recognition',
-        code: err.code || 'SPEECH_START_FAILED',
-      });
-      ws.close();
-      destroySpeechSession(session.id);
-      return;
-    }
+    const flushEarlyBinary = () => {
+      if (!session.recognizer) return;
+      for (const buf of earlyBinary) {
+        session.recognizer.write(buf);
+      }
+      earlyBinary.length = 0;
+      earlyBinaryBytes = 0;
+    };
 
     ws.on('message', async (data, isBinary) => {
       try {
         if (isBinary || Buffer.isBuffer(data)) {
           const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
-          session.recognizer?.write(buf);
+          if (acceptMessages && session.recognizer) {
+            session.recognizer.write(buf);
+            return;
+          }
+          while (earlyBinary.length && earlyBinaryBytes + buf.length > maxEarlyBytes) {
+            earlyBinaryBytes -= earlyBinary.shift().length;
+          }
+          if (earlyBinaryBytes + buf.length <= maxEarlyBytes) {
+            earlyBinary.push(buf);
+            earlyBinaryBytes += buf.length;
+          }
           return;
         }
+        if (!acceptMessages) return;
         const text = Buffer.from(data).toString('utf8');
         let msg;
         try {
@@ -132,6 +138,27 @@ function attachSpeechWebSocket(server) {
     ws.on('error', () => {
       destroySpeechSession(session.id);
     });
+
+    sendJson(ws, {
+      type: 'hello',
+      sessionId: session.id,
+      platformAiConfigured: isPlatformAiConfigured(),
+      autoRespond: session.autoRespond,
+    });
+
+    try {
+      await attachRecognizer(session);
+      acceptMessages = true;
+      flushEarlyBinary();
+    } catch (err) {
+      sendJson(ws, {
+        type: 'error',
+        message: err.expose ? err.message : 'Could not start Azure speech recognition',
+        code: err.code || 'SPEECH_START_FAILED',
+      });
+      ws.close();
+      destroySpeechSession(session.id);
+    }
   });
 
   return wss;

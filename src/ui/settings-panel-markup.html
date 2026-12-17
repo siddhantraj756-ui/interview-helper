@@ -1,0 +1,284 @@
+﻿<div class="settings-container">
+        <div class="settings-header">
+            <div class="header-title">
+                <i class="fas fa-cog"></i>
+                Settings
+            </div>
+            <div class="header-actions">
+                <button class="btn btn-quit" id="quitButton" type="button">
+                    <i class="fas fa-power-off"></i>
+                    Quit
+                </button>
+                <button class="btn" id="closeButton" type="button">
+                    <i class="fas fa-times"></i>
+                    Close
+                </button>
+            </div>
+        </div>
+
+        <div class="settings-body">
+            <nav class="settings-nav" aria-label="Settings sections">
+                <button type="button" class="settings-nav-btn active" data-panel="account">
+                    <i class="fas fa-user"></i> Account
+                </button>
+                <button type="button" class="settings-nav-btn" data-panel="profile">
+                    <i class="fas fa-id-card"></i> Profile
+                </button>
+                <button type="button" class="settings-nav-btn" data-panel="ai">
+                    <i class="fas fa-robot"></i> AI &amp; Speech
+                </button>
+            </nav>
+
+            <div class="settings-content">
+                <!-- Account -->
+                <div class="settings-panel active" id="panel-account">
+                    <div class="settings-section">
+                        <div class="settings-section-title">Account login</div>
+                        <div class="settings-section-content">
+                            <div class="settings-item stack">
+                                <div>
+                                    <div class="settings-item-label">OpenCluely account</div>
+                                    <div class="settings-item-description">
+                                        Log in for managed AI and speech. You can still use your own API keys without an account.
+                                    </div>
+                                </div>
+                                <div id="authStatus" class="settings-note">Checking account…</div>
+                                <div id="planStatus" class="settings-note" style="display:none;"></div>
+                                <div class="auth-actions">
+                                    <button type="button" class="btn btn-primary" id="authLoginButton">Log in</button>
+                                    <button type="button" class="btn" id="authLogoutButton" style="display:none;">Sign out</button>
+                                    <button type="button" class="btn btn-primary" id="authSubscribeButton" style="display:none;">Subscribe</button>
+                                    <button type="button" class="btn" id="authRefreshButton">Refresh</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Profile -->
+                <div class="settings-panel" id="panel-profile">
+                    <div class="settings-section">
+                        <div class="settings-section-title">Personal context</div>
+                        <div class="settings-section-content">
+                            <p class="settings-note" style="margin-bottom:14px;">
+                                Used to tailor interview answers. Paste text or upload <code>.txt</code>, <code>.md</code>, or <code>.pdf</code> (max ~50k characters each).
+                            </p>
+
+                            <div class="context-field" data-context="personalDetails">
+                                <div class="settings-item-label">Personal details</div>
+                                <div class="settings-item-description">Experience, stack, and projects that are accurate to you.</div>
+                                <div class="context-toolbar">
+                                    <button type="button" class="btn secondary context-upload-btn" data-target="personalDetails">Upload file</button>
+                                    <div class="file-chip" id="chip-personalDetails"><span></span></div>
+                                    <button type="button" class="btn secondary context-clear-file" data-target="personalDetails" style="display:none;">Remove file</button>
+                                </div>
+                                <div class="file-status" id="status-personalDetails" role="status"></div>
+                                <textarea class="input-field" id="personalDetails" rows="3" placeholder="e.g. MERN developer, AWS projects, years of experience"></textarea>
+                            </div>
+
+                            <div class="context-field" data-context="candidateResume">
+                                <div class="settings-item-label">Resume / background</div>
+                                <div class="settings-item-description">Paste resume text or upload a resume file.</div>
+                                <div class="context-toolbar">
+                                    <button type="button" class="btn secondary context-upload-btn" data-target="candidateResume">Upload file</button>
+                                    <div class="file-chip" id="chip-candidateResume"><span></span></div>
+                                    <button type="button" class="btn secondary context-clear-file" data-target="candidateResume" style="display:none;">Remove file</button>
+                                </div>
+                                <div class="file-status" id="status-candidateResume" role="status"></div>
+                                <textarea class="input-field" id="candidateResume" rows="5" placeholder="Paste resume details or project notes"></textarea>
+                            </div>
+
+                            <div class="context-field" data-context="jobDescription">
+                                <div class="settings-item-label">Job description</div>
+                                <div class="settings-item-description">Optional. Helps prioritize relevant skills for the role.</div>
+                                <div class="context-toolbar">
+                                    <button type="button" class="btn secondary context-upload-btn" data-target="jobDescription">Upload file</button>
+                                    <div class="file-chip" id="chip-jobDescription"><span></span></div>
+                                    <button type="button" class="btn secondary context-clear-file" data-target="jobDescription" style="display:none;">Remove file</button>
+                                </div>
+                                <div class="file-status" id="status-jobDescription" role="status"></div>
+                                <textarea class="input-field" id="jobDescription" rows="4" placeholder="Paste or upload the role requirements"></textarea>
+                            </div>
+
+                            <input type="file" id="contextFileInput" class="hidden-file-input" accept=".txt,.md,.pdf,text/plain,text/markdown,application/pdf">
+
+                            <div style="display:flex; align-items:center; gap:10px; margin-top:14px; flex-wrap:wrap;">
+                                <button class="btn btn-danger" id="clearPersonalData" type="button">Clear chat and personal data</button>
+                                <span class="settings-item-description" id="clearPersonalDataStatus" role="status"></span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- AI & Speech -->
+                <div class="settings-panel" id="panel-ai">
+                    <div class="settings-section">
+                        <div class="settings-section-title">Language &amp; skill</div>
+                        <div class="settings-section-content">
+                            <div class="settings-item">
+                                <div>
+                                    <div class="settings-item-label">Preferred code language</div>
+                                    <div class="settings-item-description">Used when the question does not specify a language</div>
+                                </div>
+                                <select class="input-field" id="codingLanguage">
+                                    <option value="cpp">C++</option>
+                                    <option value="c">C</option>
+                                    <option value="python">Python</option>
+                                    <option value="java">Java</option>
+                                    <option value="javascript">JavaScript</option>
+                                    <option value="typescript">TypeScript</option>
+                                </select>
+                            </div>
+                            <div class="settings-item">
+                                <div>
+                                    <div class="settings-item-label">Active skill</div>
+                                    <div class="settings-item-description">Focus mode for answers</div>
+                                </div>
+                                <select class="input-field" id="activeSkill">
+                                    <option value="dsa">Data Structures &amp; Algorithms</option>
+                                    <option value="interview">Interview Mode</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="settings-section">
+                        <div class="settings-section-title">AI providers (BYOK)</div>
+                        <div class="settings-section-content">
+                            <div class="settings-item stack">
+                                <div>
+                                    <div class="settings-item-label">OpenAI API key</div>
+                                    <div class="settings-item-description">Optional if you use managed login. Stored in OS secure storage.</div>
+                                    <div class="provider-key-row">
+                                        <input type="password" class="input-field" id="openaiKey" placeholder="Enter a key to add or replace" autocomplete="off">
+                                        <button class="btn secondary key-toggle" data-target="openaiKey" type="button">Show</button>
+                                    </div>
+                                    <div class="provider-actions">
+                                        <span id="openaiStatus" class="settings-item-description">Not configured</span>
+                                        <button id="saveOpenAI" class="btn btn-primary" type="button">Save key</button>
+                                        <button id="removeOpenAI" class="btn secondary" type="button">Remove</button>
+                                    </div>
+                                    <div class="settings-item-label" style="margin-top:12px">OpenAI model</div>
+                                    <input type="text" class="input-field" id="openaiModel" placeholder="gpt-6.2-sol" style="max-width:100%; margin-top:6px;">
+                                </div>
+                            </div>
+                            <div class="settings-item stack">
+                                <div>
+                                    <div class="settings-item-label">Paid Gemini API key</div>
+                                    <div class="settings-item-description">Fallback after OpenAI.</div>
+                                    <div class="provider-key-row">
+                                        <input type="password" class="input-field" id="geminiPaidKey" placeholder="Enter a key to add or replace" autocomplete="off">
+                                        <button class="btn secondary key-toggle" data-target="geminiPaidKey" type="button">Show</button>
+                                    </div>
+                                    <div class="provider-actions">
+                                        <span id="geminiPaidStatus" class="settings-item-description">Not configured</span>
+                                        <button id="saveGeminiPaid" class="btn btn-primary" type="button">Save key</button>
+                                        <button id="removeGeminiPaid" class="btn secondary" type="button">Remove</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="settings-item stack">
+                                <div>
+                                    <div class="settings-item-label">Free Gemini API key</div>
+                                    <div class="settings-item-description">Last fallback.</div>
+                                    <div class="provider-key-row">
+                                        <input type="password" class="input-field" id="geminiFreeKey" placeholder="Enter a key to add or replace" autocomplete="off">
+                                        <button class="btn secondary key-toggle" data-target="geminiFreeKey" type="button">Show</button>
+                                    </div>
+                                    <div class="provider-actions">
+                                        <span id="geminiFreeStatus" class="settings-item-description">Not configured</span>
+                                        <button id="saveGeminiFree" class="btn btn-primary" type="button">Save key</button>
+                                        <button id="removeGeminiFree" class="btn secondary" type="button">Remove</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div id="providerSummary" class="settings-note">AI status will appear here.</div>
+                        </div>
+                    </div>
+
+                    <div class="settings-section">
+                        <div class="settings-section-title">Speech</div>
+                        <div class="settings-section-content">
+                            <div class="settings-item">
+                                <div>
+                                    <div class="settings-item-label">Speech provider</div>
+                                    <div class="settings-item-description">Local Whisper or Azure (BYOK). Managed users can also use cloud speech when entitled.</div>
+                                </div>
+                                <select class="input-field" id="speechProvider">
+                                    <option value="azure">Azure Speech</option>
+                                    <option value="whisper">Local Whisper</option>
+                                </select>
+                            </div>
+
+                            <button type="button" class="btn advanced-toggle" id="speechAdvancedToggle">
+                                <span>Advanced speech settings</span>
+                                <i class="fas fa-chevron-down" id="speechAdvancedChevron"></i>
+                            </button>
+
+                            <div class="advanced-body" id="speechAdvancedBody">
+                                <div id="azureFields" class="settings-group">
+                                    <div class="settings-item">
+                                        <div>
+                                            <div class="settings-item-label">Azure Speech Key</div>
+                                        </div>
+                                        <input type="password" class="input-field" id="azureKey" placeholder="Azure key">
+                                    </div>
+                                    <div class="settings-item">
+                                        <div>
+                                            <div class="settings-item-label">Azure Region</div>
+                                        </div>
+                                        <input type="text" class="input-field" id="azureRegion" placeholder="e.g. eastus">
+                                    </div>
+                                    <div id="azureFieldsNote" class="settings-note code-ok">Saved to <code>.env</code> for this machine.</div>
+                                </div>
+
+                                <div id="whisperFields" class="settings-group">
+                                    <div class="settings-item stack">
+                                        <div class="settings-item-label">Whisper command</div>
+                                        <input type="text" class="input-field" id="whisperCommand" placeholder="whisper" style="max-width:100%;">
+                                    </div>
+                                    <div class="settings-item">
+                                        <div class="settings-item-label">Model</div>
+                                        <input type="text" class="input-field" id="whisperModel" placeholder="tiny">
+                                    </div>
+                                    <div class="settings-item">
+                                        <div class="settings-item-label">Language</div>
+                                        <input type="text" class="input-field" id="whisperLanguage" placeholder="en">
+                                    </div>
+                                    <div class="settings-item">
+                                        <div class="settings-item-label">Device</div>
+                                        <select class="input-field" id="whisperDevice">
+                                            <option value="auto">Auto</option>
+                                            <option value="cpu">CPU</option>
+                                            <option value="cuda">CUDA</option>
+                                        </select>
+                                    </div>
+                                    <div class="settings-item">
+                                        <div class="settings-item-label">Capture mode</div>
+                                        <select class="input-field" id="whisperCaptureMode">
+                                            <option value="vad">Automatic (VAD)</option>
+                                            <option value="manual">Manual start/stop</option>
+                                        </select>
+                                    </div>
+                                    <div class="settings-item">
+                                        <div class="settings-item-label">Voice response target</div>
+                                        <select class="input-field" id="whisperResponseTarget">
+                                            <option value="both">Chat and overlay</option>
+                                            <option value="chat">Chat only</option>
+                                            <option value="overlay">Overlay only</option>
+                                        </select>
+                                    </div>
+                                    <div class="settings-item">
+                                        <div class="settings-item-label">Segment length (ms)</div>
+                                        <input type="number" class="input-field" id="whisperSegmentMs" placeholder="2000" min="1000" step="500">
+                                    </div>
+                                    <div class="settings-note">Requires a local Whisper CLI install.</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
