@@ -46,6 +46,7 @@ router.post('/sessions', requireAuth, async (req, res) => {
   const prompt = String(req.body?.prompt || '');
   const history = Array.isArray(req.body?.history) ? req.body.history : [];
   const skill = String(req.body?.skill || 'interview');
+  // English-only STT — Hindi/multilingual LID mangled technical interview terms.
   const language = String(req.body?.language || 'en-US');
   const autoRespond = req.body?.autoRespond !== false;
 

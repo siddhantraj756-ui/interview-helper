@@ -1,5 +1,8 @@
 const sdk = require('microsoft-cognitiveservices-speech-sdk');
 
+/** Interview speech is English-only; multilingual LID mangled technical terms. */
+const DEFAULT_SPEECH_LANGUAGE = 'en-US';
+
 function getAzureSpeechConfig() {
   const key = String(process.env.AZURE_SPEECH_KEY || '').trim();
   const region = String(process.env.AZURE_SPEECH_REGION || '').trim();
@@ -25,10 +28,30 @@ function getSegmentationSilenceTimeoutMs() {
   return Math.min(Math.floor(raw), 5000);
 }
 
-function createAzureRecognizer({ onInterim, onFinal, onError, language = 'en-US' }) {
+/**
+ * Resolve a single Azure STT locale.
+ * Multilingual / Hindi auto-detect is intentionally not used: it transliterates
+ * English technical terms into Devanagari and hurts interview accuracy.
+ */
+function resolveSpeechLanguage(language) {
+  const raw = String(language || DEFAULT_SPEECH_LANGUAGE).trim();
+  if (!raw || /^auto$/i.test(raw) || /^multi$/i.test(raw)) {
+    return DEFAULT_SPEECH_LANGUAGE;
+  }
+  // If a list was passed, keep the first English locale (or first entry).
+  const parts = raw.split(/[,+|]/).map((part) => part.trim()).filter(Boolean);
+  const english = parts.find((locale) => /^en(-|$)/i.test(locale));
+  const chosen = english || parts[0] || DEFAULT_SPEECH_LANGUAGE;
+  // Never run Hindi STT for interviews — it transliterates English tech terms.
+  if (/^hi(-|$)/i.test(chosen)) return DEFAULT_SPEECH_LANGUAGE;
+  return chosen;
+}
+
+function createAzureRecognizer({ onInterim, onFinal, onError, language = DEFAULT_SPEECH_LANGUAGE }) {
   const { key, region } = getAzureSpeechConfig();
+  const locale = resolveSpeechLanguage(language);
   const speechConfig = sdk.SpeechConfig.fromSubscription(key, region);
-  speechConfig.speechRecognitionLanguage = language || 'en-US';
+  speechConfig.speechRecognitionLanguage = locale;
   speechConfig.setProperty(
     sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs,
     String(getSegmentationSilenceTimeoutMs())
@@ -59,6 +82,8 @@ function createAzureRecognizer({ onInterim, onFinal, onError, language = 'en-US'
   };
 
   return {
+    language: locale,
+    languages: [locale],
     write(pcmBuffer) {
       pushStream.write(pcmBuffer);
     },
@@ -87,4 +112,6 @@ module.exports = {
   isAzureSpeechConfigured,
   createAzureRecognizer,
   getSegmentationSilenceTimeoutMs,
+  resolveSpeechLanguage,
+  DEFAULT_SPEECH_LANGUAGE,
 };

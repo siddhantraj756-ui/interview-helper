@@ -156,6 +156,11 @@ function onSpeechInterim(session, text) {
 async function attachRecognizer(session) {
   if (session.recognizer) return session.recognizer;
 
+  const pendingAudio = [];
+  let pendingBytes = 0;
+  const maxPendingBytes = 16000 * 2 * 4; // ~4s of PCM16 mono @ 16kHz
+  let azureReady = false;
+
   const recognizer = createAzureRecognizer({
     language: session.language,
     onInterim: (text) => onSpeechInterim(session, text),
@@ -163,10 +168,43 @@ async function attachRecognizer(session) {
     onError: (message) => send(session, { type: 'error', message: String(message || 'Speech recognition error') }),
   });
 
-  session.recognizer = recognizer;
-  await recognizer.start();
+  // Accept audio immediately while Azure continuous recognition connects.
+  const wrapped = {
+    languages: recognizer.languages,
+    write(pcmBuffer) {
+      if (!pcmBuffer || !pcmBuffer.length) return;
+      if (azureReady) {
+        recognizer.write(pcmBuffer);
+        return;
+      }
+      while (pendingAudio.length && pendingBytes + pcmBuffer.length > maxPendingBytes) {
+        pendingBytes -= pendingAudio.shift().length;
+      }
+      if (pendingBytes + pcmBuffer.length <= maxPendingBytes) {
+        pendingAudio.push(pcmBuffer);
+        pendingBytes += pcmBuffer.length;
+      }
+    },
+    async start() {
+      return recognizer.start();
+    },
+    async stop() {
+      return recognizer.stop();
+    },
+  };
+
+  session.recognizer = wrapped;
+  // Tell the desktop to start capturing before Azure handshake finishes.
   send(session, { type: 'ready', sessionId: session.id, autoRespond: session.autoRespond });
-  return recognizer;
+
+  await recognizer.start();
+  azureReady = true;
+  for (const chunk of pendingAudio) {
+    recognizer.write(chunk);
+  }
+  pendingAudio.length = 0;
+  pendingBytes = 0;
+  return wrapped;
 }
 
 async function handleControlMessage(session, msg) {

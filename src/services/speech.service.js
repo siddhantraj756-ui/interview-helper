@@ -467,11 +467,15 @@ class SpeechService extends EventEmitter {
       this.speechConfig = sdk.SpeechConfig.fromSubscription(subscriptionKey, region);
 
       const azureConfig = config.get('speech.azure') || {};
-      this.speechConfig.speechRecognitionLanguage = azureConfig.language || 'en-US';
+      this.azureRecognitionLanguages = this._resolveAzureSpeechLanguages(azureConfig.language);
       this.speechConfig.outputFormat = sdk.OutputFormat.Detailed;
       this.speechConfig.setProperty(sdk.PropertyId.SpeechServiceConnection_InitialSilenceTimeoutMs, '2000');
       this.speechConfig.setProperty(sdk.PropertyId.SpeechServiceConnection_EndSilenceTimeoutMs, '500');
       this.speechConfig.setProperty(sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs, '500');
+
+      if (this.azureRecognitionLanguages.length === 1) {
+        this.speechConfig.speechRecognitionLanguage = this.azureRecognitionLanguages[0];
+      }
 
       if (azureConfig.enableDictation) {
         this.speechConfig.enableDictation();
@@ -484,7 +488,7 @@ class SpeechService extends EventEmitter {
       this.available = true;
       logger.info('Azure Speech service initialized successfully', {
         region,
-        language: azureConfig.language || 'en-US'
+        languages: this.azureRecognitionLanguages
       });
       this.emit('status', 'Azure Speech Services ready');
     } catch (error) {
@@ -585,6 +589,36 @@ class SpeechService extends EventEmitter {
     }
   }
 
+  _resolveAzureSpeechLanguages(language) {
+    const DEFAULT_LANGUAGE = 'en-US';
+    const raw = String(language || DEFAULT_LANGUAGE).trim();
+    if (!raw || /^auto$/i.test(raw) || /^multi$/i.test(raw)) {
+      return [DEFAULT_LANGUAGE];
+    }
+
+    const parts = raw
+      .split(/[,+|]/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+
+    if (parts.length === 0) return [DEFAULT_LANGUAGE];
+
+    // Prefer a single English locale — do not enable Hindi/multilingual LID.
+    const english = parts.find((locale) => /^en(-|$)/i.test(locale));
+    const chosen = english || parts[0] || DEFAULT_LANGUAGE;
+    if (/^hi(-|$)/i.test(chosen)) return [DEFAULT_LANGUAGE];
+    return [chosen];
+  }
+
+  _createAzureSpeechRecognizer(audioConfig) {
+    const languages = Array.isArray(this.azureRecognitionLanguages) && this.azureRecognitionLanguages.length
+      ? this.azureRecognitionLanguages
+      : this._resolveAzureSpeechLanguages('en-US');
+
+    this.speechConfig.speechRecognitionLanguage = languages[0] || 'en-US';
+    return new sdk.SpeechRecognizer(this.speechConfig, audioConfig);
+  }
+
   _startAzureRecording() {
     if (!this.speechConfig) {
       throw new Error('Azure Speech client not initialized');
@@ -597,7 +631,7 @@ class SpeechService extends EventEmitter {
       this.pushStream = sdk.AudioInputStream.createPushStream();
       this.audioConfig = sdk.AudioConfig.fromStreamInput(this.pushStream);
       this.useRendererCapture = true;
-      this.recognizer = new sdk.SpeechRecognizer(this.speechConfig, this.audioConfig);
+      this.recognizer = this._createAzureSpeechRecognizer(this.audioConfig);
     } catch (error) {
       logger.error('Failed to start Azure recording session', { error: error.message });
       this.emit('error', `Audio configuration failed: ${error.message}`);
@@ -1187,7 +1221,7 @@ class SpeechService extends EventEmitter {
       }
 
       const audioConfig = sdk.AudioConfig.fromWavFileInput(audioFilePath);
-      const recognizer = new sdk.SpeechRecognizer(this.speechConfig, audioConfig);
+      const recognizer = this._createAzureSpeechRecognizer(audioConfig);
 
       return await new Promise((resolve, reject) => {
         recognizer.recognizeOnceAsync(
@@ -1220,7 +1254,7 @@ class SpeechService extends EventEmitter {
 
       try {
         const audioConfig = sdk.AudioConfig.fromDefaultMicrophoneInput();
-        const recognizer = new sdk.SpeechRecognizer(this.speechConfig, audioConfig);
+        const recognizer = this._createAzureSpeechRecognizer(audioConfig);
         recognizer.close();
         audioConfig.close();
         return { success: true, message: 'Azure connection test successful' };

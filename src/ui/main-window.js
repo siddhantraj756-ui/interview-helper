@@ -952,17 +952,23 @@ class MainWindowUI {
                 outputSampleRate: 16000
             });
         } catch (error) {
+            const aborted = error?.name === 'AbortError'
+              || /AbortError|Error starting capture/i.test(String(error?.message || ''));
+            // A superseded/aborted getDisplayMedia (e.g. rapid re-request) should not
+            // tear down an in-flight listen session — that caused the AbortError storm.
+            const stillCurrent = generation === this._captureGeneration;
             logger.error('Failed to start renderer audio capture', {
                 component: 'MainWindowUI',
                 errorName: error.name,
                 error: error.message,
+                aborted,
+                stillCurrent,
                 stack: error.stack
             });
-            if (generation === this._captureGeneration && window.electronAPI && window.electronAPI.reportAudioCaptureError) {
+            if (stillCurrent && !aborted && window.electronAPI && window.electronAPI.reportAudioCaptureError) {
                 window.electronAPI.reportAudioCaptureError(`${error.name || 'Error'}: ${error.message}`);
             }
-            // Notify main process so it can stop the recording state
-            if (generation === this._captureGeneration) {
+            if (stillCurrent && !aborted) {
                 try {
                     await window.electronAPI.stopSpeechRecognition();
                 } catch (_) { /* ignore */ }

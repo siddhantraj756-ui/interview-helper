@@ -94,6 +94,14 @@
         color: #ff7b86;
         background: rgba(255, 71, 87, 0.12);
       }
+      .activity-status[data-state="listening"][data-speech-mode="cloud"] {
+        color: #7dd3a7;
+        background: rgba(45, 180, 120, 0.14);
+      }
+      .activity-status[data-state="listening"][data-speech-mode="local"] {
+        color: #9ec1ff;
+        background: rgba(80, 130, 220, 0.14);
+      }
       .activity-status[data-state="processing"] {
         color: #f2cc60;
         background: rgba(242, 204, 96, 0.12);
@@ -126,6 +134,16 @@
         color: rgba(210, 216, 226, 0.75);
         background: rgba(255, 255, 255, 0.06);
         border-color: rgba(255, 255, 255, 0.12);
+      }
+      .mode-badge[data-speech-mode="cloud"] {
+        color: #7dd3a7;
+        background: rgba(45, 180, 120, 0.16);
+        border-color: rgba(125, 211, 167, 0.45);
+      }
+      .mode-badge[data-speech-mode="local"] {
+        color: #9ec1ff;
+        background: rgba(80, 130, 220, 0.16);
+        border-color: rgba(158, 193, 255, 0.45);
       }
       .message-mode-chip {
         display: inline-flex;

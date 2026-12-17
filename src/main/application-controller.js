@@ -612,10 +612,14 @@ class ApplicationController {
       } catch (_) {
         framePathMatchesMain = false;
       }
+      // Parallel cloud start arms capture before WS/Azure sets isRecording.
+      // Treat the connecting pipeline as active so getDisplayMedia is not aborted.
       const speechCaptureActive = this._usingCloudSpeech
-        ? cloudSpeechClient.getStatus().isRecording
+        ? (cloudSpeechClient.getStatus().isRecording || cloudSpeechClient.isAudioPipelineArmed())
         : speechService.getStatus().isRecording;
-      const captureRequestActive = this._systemAudioCaptureArmed && speechCaptureActive;
+      const captureRequestActive = this._systemAudioCaptureArmed && (
+        speechCaptureActive || (this._usingCloudSpeech && cloudSpeechClient.isAudioPipelineArmed())
+      );
       const frameIdentityFallbackAllowed = (!requestFrame || !requestFrameUrl)
         && captureRequestActive
         && originMatches;
@@ -624,7 +628,7 @@ class ApplicationController {
         : (framePathMatchesMain || frameIdentityFallbackAllowed) && captureRequestActive;
       const isTrustedRequester = isMainAppWindowTrusted
         && this._systemAudioCaptureArmed
-        && speechCaptureActive
+        && captureRequestActive
         && originMatches
         && frameMatchesMain;
 
@@ -733,26 +737,14 @@ class ApplicationController {
 
   setupServiceEventHandlers() {
     const onCaptureRequested = () => {
-      const mainWindow = windowManager.getWindow("main");
-      if (!mainWindow || mainWindow.isDestroyed() || !this.isTrustedAppContents(mainWindow.webContents)) {
-        this._systemAudioCaptureArmed = false;
-        logger.error("Cannot start system audio capture: trusted main window is unavailable");
+      // Capture may already be running from parallel start; this is a safe re-request.
+      if (!this._requestSpeechAudioCapture()) {
         if (this._usingCloudSpeech) {
           cloudSpeechClient.stopSession().catch(() => {});
         } else {
           speechService.stopRecording();
         }
-        return;
       }
-      logger.info("Requesting speech audio capture in trusted main window", {
-        platform: process.platform,
-        route: process.platform === "win32" ? "display-media-loopback" : "microphone",
-        webContentsId: mainWindow.webContents.id,
-        frameUrl: mainWindow.webContents.getURL(),
-        origin: mainWindow.webContents.mainFrame.origin,
-        mode: this._usingCloudSpeech ? "cloud" : "local"
-      });
-      mainWindow.webContents.send("system-audio-capture-requested");
     };
 
     speechService.on("recording-started", () => {
@@ -866,7 +858,9 @@ class ApplicationController {
       }
     }
     const cachedOk = cloudSpeechClient.getStatus()?.available;
-    const status = await cloudSpeechClient.fetchStatus({ force: !cachedOk });
+    // Warm cache: skip the status round-trip on the mic-start critical path.
+    if (cachedOk) return true;
+    const status = await cloudSpeechClient.fetchStatus({ force: true });
     if (!status.available) {
       logger.info("Cloud speech not used — /v1/speech/status unavailable", {
         reason: status.reason || null,
@@ -874,6 +868,25 @@ class ApplicationController {
       });
       return false;
     }
+    return true;
+  }
+
+  _requestSpeechAudioCapture() {
+    const mainWindow = windowManager.getWindow("main");
+    if (!mainWindow || mainWindow.isDestroyed() || !this.isTrustedAppContents(mainWindow.webContents)) {
+      this._systemAudioCaptureArmed = false;
+      logger.error("Cannot start system audio capture: trusted main window is unavailable");
+      return false;
+    }
+    logger.info("Requesting speech audio capture in trusted main window", {
+      platform: process.platform,
+      route: process.platform === "win32" ? "display-media-loopback" : "microphone",
+      webContentsId: mainWindow.webContents.id,
+      frameUrl: mainWindow.webContents.getURL(),
+      origin: mainWindow.webContents.mainFrame.origin,
+      mode: this._usingCloudSpeech ? "cloud" : "local",
+    });
+    mainWindow.webContents.send("system-audio-capture-requested");
     return true;
   }
 
@@ -922,7 +935,7 @@ class ApplicationController {
       // Ensure any prior cloud session is fully torn down before opening another
       // Azure recognizer (free tier / concurrency limit → websocket 4429).
       try {
-        await cloudSpeechClient.stopSession({ flush: false, waitMs: 1500 });
+        await cloudSpeechClient.stopSession({ flush: false, waitMs: 0 });
       } catch (_) { /* ignore if already idle */ }
 
       const useCloud = await this.shouldUseCloudSpeech();
@@ -933,6 +946,9 @@ class ApplicationController {
         try {
           this._usingCloudSpeech = true;
           this._cloudSpeechAutoRespond = process.env.OPENCLUELY_CLOUD_SPEECH_AUTO_LLM !== "0";
+          // Start OS audio immediately while HTTP/WS/Azure connect (biggest perceived lag).
+          cloudSpeechClient.armAudioPipeline();
+          this._requestSpeechAudioCapture();
           const history = sessionManager.getConversationHistory(15).map((entry) => ({
             role: entry.role === "model" || entry.role === "assistant" ? "assistant" : "user",
             content: entry.content,
@@ -967,6 +983,7 @@ class ApplicationController {
 
       this._usingCloudSpeech = false;
       this._cloudSpeechAutoRespond = false;
+      // Local: startRecording sets isRecording before capture-requested (display-media trust).
       speechService.startRecording();
       const status = speechService.getStatus();
       if (!status.isRecording) this._systemAudioCaptureArmed = false;

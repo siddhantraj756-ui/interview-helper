@@ -238,26 +238,37 @@
         return `<span class="message-mode-chip ${resolved}">${label}</span>`;
       }
 
+      function currentSpeechModeLabel() {
+        return activeSpeechMode === 'cloud' ? 'Cloud' : 'Local';
+      }
+
       function setConnectionModeBadge(mode, { speech = false } = {}) {
         if (!connectionModeBadge) return;
         const resolved = resolveModeLabel(mode);
+        const listeningNow = speech || isRecording || isCaptureStarting || isCapturePreparing;
         connectionModeBadge.dataset.mode = resolved;
-        if (speech && isRecording) {
+        connectionModeBadge.dataset.speechMode = listeningNow ? activeSpeechMode : '';
+        if (listeningNow) {
+          const micTag = activeSpeechMode === 'cloud' ? 'Cloud listening' : 'Local listening';
           if (resolved === 'managed') {
-            connectionModeBadge.textContent = activeSpeechMode === 'cloud'
-              ? 'Managed · Cloud mic'
-              : 'Managed · Local mic';
+            connectionModeBadge.textContent = `Managed · ${micTag}`;
           } else {
-            connectionModeBadge.textContent = 'BYOK · Local mic';
+            connectionModeBadge.textContent = `BYOK · ${micTag}`;
           }
+          connectionModeBadge.title = activeSpeechMode === 'cloud'
+            ? 'Listening with cloud Azure speech (managed server)'
+            : 'Listening with local speech on this device';
         } else if (isProcessing) {
           connectionModeBadge.textContent = resolved === 'managed' ? 'Managed · Answering' : 'BYOK · Answering';
+          connectionModeBadge.title = resolved === 'managed'
+            ? 'Using OpenCluely server (managed AI / cloud speech)'
+            : 'Using your local keys / Whisper (BYOK)';
         } else {
           connectionModeBadge.textContent = resolved === 'managed' ? 'Managed' : 'BYOK';
+          connectionModeBadge.title = resolved === 'managed'
+            ? 'Using OpenCluely server (managed AI / cloud speech)'
+            : 'Using your local keys / Whisper (BYOK)';
         }
-        connectionModeBadge.title = resolved === 'managed'
-          ? 'Using OpenCluely server (managed AI / cloud speech)'
-          : 'Using your local keys / Whisper (BYOK)';
       }
 
       async function refreshAccountMode({ retry = true } = {}) {
@@ -458,26 +469,30 @@
 
       function updateActivityStatus() {
         if (!activityStatus) return;
+        const startingListen = !isRecording && (isCaptureStarting || isCapturePreparing);
         const state = isCancelling
           ? 'processing'
-          : isRecording
+          : (isRecording || startingListen)
             ? 'listening'
             : isProcessing
               ? 'processing'
               : 'stopped';
-        const speechLabel = activeSpeechMode === 'cloud' ? 'Cloud' : 'Local';
+        const speechLabel = currentSpeechModeLabel();
         const labels = {
-          listening: `Listening · ${speechLabel}`,
+          listening: startingListen
+            ? `Starting · ${speechLabel}`
+            : `${speechLabel} listening`,
           processing: isCancelling ? 'Cancelling' : 'Processing',
           stopped: 'Stopped'
         };
         activityStatus.dataset.state = state;
+        activityStatus.dataset.speechMode = (isRecording || startingListen) ? activeSpeechMode : '';
         activityStatus.textContent = labels[state];
         setConnectionModeBadge(
-          isRecording
+          (isRecording || startingListen || activeSpeechMode === 'cloud')
             ? (accountManaged || activeSpeechMode === 'cloud' ? 'managed' : 'byok')
             : activeResponseMode,
-          { speech: isRecording }
+          { speech: isRecording || startingListen }
         );
         updateCancelButtonVisibility();
       }
@@ -655,6 +670,7 @@
           activeRequestId = crypto.randomUUID();
           isCaptureStarting = true;
           // Optimistic UI so the badge/mic update immediately (cloud session setup can take ~1s).
+          // Prefer showing Cloud when managed access is known; otherwise keep last known mode.
           if (accountManaged) {
             activeSpeechMode = 'cloud';
             activeResponseMode = 'managed';
@@ -663,7 +679,7 @@
             micButton.classList.add('recording');
             micButton.setAttribute('aria-pressed', 'true');
           }
-          updateActivityStatus();
+          updateActivityStatus(); // shows "Starting · Cloud/Local" until mode is confirmed
           startWatchdog = setTimeout(() => {
             if (isCaptureStarting && !isRecording) {
               console.warn('Mic start watchdog: clearing stuck starting state');
