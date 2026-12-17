@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('stop-speech-recognition', options);
   },
   flushSpeechForSubmit: (requestId) => ipcRenderer.invoke('flush-speech-for-submit', requestId),
+  cancelActiveProcessing: () => ipcRenderer.invoke('cancel-active-processing'),
   discardPendingSpeechTranscripts: () => ipcRenderer.invoke('discard-pending-speech-transcripts'),
   sendAudioChunk: (buffer) => ipcRenderer.send('audio-chunk', { buffer }),
   reportAudioCaptureError: (message) => ipcRenderer.send('audio-capture-error', String(message || 'System audio capture failed')),
@@ -164,6 +165,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onSystemAudioCaptureRequested: (callback) => ipcRenderer.on('system-audio-capture-requested', callback),
   onRecordingStopped: (callback) => ipcRenderer.on('recording-stopped', callback),
   onAudioWorkflowState: (callback) => ipcRenderer.on('audio-workflow-state', callback),
+  onProcessingCancelled: (callback) => ipcRenderer.on('processing-cancelled', callback),
   onCodingLanguageChanged: (callback) => ipcRenderer.on('coding-language-changed', callback),
   onMainWindowShown: (callback) => ipcRenderer.on('main-window-shown', callback),
   

@@ -6,6 +6,7 @@
       const messageInput = document.getElementById('messageInput');
       const sendButton = document.getElementById('sendButton');
       const micButton = document.getElementById('micButton');
+      const cancelProcessButton = document.getElementById('cancelProcessButton');
       const chatContainer = document.getElementById('chatContainer');
       const listeningIndicator = document.getElementById('listeningIndicator');
       const listeningDuration = document.getElementById('listeningDuration');
@@ -19,6 +20,7 @@
 
       let isRecording = false;
       let isProcessing = false;
+      let isCancelling = false;
       let accountManaged = false;
       let activeSpeechMode = 'local'; // cloud | local
       let activeResponseMode = 'byok'; // managed | byok
@@ -33,6 +35,7 @@
       let startListeningAfterSubmission = false;
       let lastSubmittedQuestion = '';
       let activeRequestId = null;
+      let minAcceptedGeneration = 0;
       let workflowState = 'idle';
       const streamingMessages = new Map();
       const reportedFirstRender = new Set();
@@ -132,6 +135,7 @@
       // Also capture generic LLM responses (from OCR/screenshot flows)
       if (whysperAPI && whysperAPI.onLlmResponse) {
         whysperAPI.onLlmResponse((event, data) => {
+          if (isStaleUiEvent(data) || isStaleUiEvent(data?.metadata)) return;
           try { hideThinkingIndicator(); } catch (_) {}
           setProcessing(false);
           if (data && data.response) {
@@ -141,6 +145,22 @@
             if (!finalized) renderAssistantResponse(data.response, data.metadata);
             reportFirstResponseRendered(data.metadata && data.metadata.requestId);
           }
+        });
+      }
+
+      if (whysperAPI && whysperAPI.onProcessingCancelled) {
+        whysperAPI.onProcessingCancelled((_event, data) => {
+          if (data?.generation != null) {
+            minAcceptedGeneration = Number(data.generation);
+          } else if (data?.cancelledGeneration != null) {
+            minAcceptedGeneration = Number(data.cancelledGeneration) + 1;
+          }
+          if (data?.cancelledMessageId) {
+            removeStreamingMessage(data.cancelledMessageId);
+          }
+          resetToIdleAfterCancel();
+          isCancelling = false;
+          updateActivityStatus();
         });
       }
 
@@ -410,13 +430,45 @@
         listeningStartTime = null;
       }
 
+      function isBusyWorkflow() {
+        return !!(
+          isRecording
+          || isProcessing
+          || isCaptureStarting
+          || isCapturePreparing
+          || isCaptureStopping
+          || chatSubmissionPending
+          || isCancelling
+          || streamingMessages.size > 0
+        );
+      }
+
+      function updateCancelButtonVisibility() {
+        if (!cancelProcessButton) return;
+        const show = isBusyWorkflow();
+        cancelProcessButton.hidden = !show;
+        cancelProcessButton.classList.toggle('is-visible', show);
+        cancelProcessButton.disabled = isCancelling;
+        const icon = cancelProcessButton.querySelector('i');
+        if (icon) {
+          icon.className = isCancelling ? 'fas fa-spinner' : 'fas fa-times';
+        }
+        cancelProcessButton.title = isCancelling ? 'Cancelling…' : 'Cancel current process';
+      }
+
       function updateActivityStatus() {
         if (!activityStatus) return;
-        const state = isRecording ? 'listening' : isProcessing ? 'processing' : 'stopped';
+        const state = isCancelling
+          ? 'processing'
+          : isRecording
+            ? 'listening'
+            : isProcessing
+              ? 'processing'
+              : 'stopped';
         const speechLabel = activeSpeechMode === 'cloud' ? 'Cloud' : 'Local';
         const labels = {
           listening: `Listening · ${speechLabel}`,
-          processing: 'Processing',
+          processing: isCancelling ? 'Cancelling' : 'Processing',
           stopped: 'Stopped'
         };
         activityStatus.dataset.state = state;
@@ -427,11 +479,73 @@
             : activeResponseMode,
           { speech: isRecording }
         );
+        updateCancelButtonVisibility();
       }
 
       function setProcessing(active) {
         isProcessing = active;
         updateActivityStatus();
+      }
+
+      function clearStreamingUi() {
+        for (const messageId of [...streamingMessages.keys()]) {
+          removeStreamingMessage(messageId);
+        }
+        try { hideThinkingIndicator(); } catch (_) {}
+        showInterimText('');
+      }
+
+      function resetToIdleAfterCancel() {
+        chatSubmissionPending = false;
+        startListeningAfterSubmission = false;
+        isProcessing = false;
+        isCapturePreparing = false;
+        isCaptureStarting = false;
+        isCaptureStopping = false;
+        isRecording = false;
+        activeRequestId = null;
+        lastSubmittedQuestion = '';
+        clearStreamingUi();
+        if (micButton) {
+          micButton.disabled = false;
+          micButton.classList.remove('recording');
+          micButton.setAttribute('aria-pressed', 'false');
+        }
+        if (recordingIndicator) recordingIndicator.style.display = 'none';
+        hideListeningAnimation();
+        updateActivityStatus();
+      }
+
+      async function cancelCurrentProcess() {
+        if (isCancelling || !isBusyWorkflow()) return;
+        if (!whysperAPI?.cancelActiveProcessing) {
+          addMessage('Cancel is unavailable in this build.', 'error');
+          return;
+        }
+        isCancelling = true;
+        updateActivityStatus();
+        clearStreamingUi();
+        try {
+          const result = await whysperAPI.cancelActiveProcessing();
+          if (result?.generation != null) {
+            minAcceptedGeneration = Number(result.generation);
+          } else if (result?.cancelledGeneration != null) {
+            minAcceptedGeneration = Number(result.cancelledGeneration) + 1;
+          }
+          resetToIdleAfterCancel();
+          addMessage('Processing cancelled. Ready for a new question.', 'system');
+        } catch (error) {
+          addMessage(`Cancel failed: ${error.message || error}`, 'error');
+          resetToIdleAfterCancel();
+        } finally {
+          isCancelling = false;
+          updateActivityStatus();
+        }
+      }
+
+      function isStaleUiEvent(data = {}) {
+        if (data?.generation == null) return false;
+        return Number(data.generation) < minAcceptedGeneration;
       }
 
       function showInterimText(text) {
@@ -806,6 +920,7 @@
 
         if (whysperAPI.onLlmError) {
           whysperAPI.onLlmError((event, data) => {
+            if (isStaleUiEvent(data)) return;
             hideThinkingIndicator();
             setProcessing(false);
             if (data && data.error) {
@@ -841,6 +956,7 @@
 
         // Replace transcription LLM handler to store text + snippets
         whysperAPI.onTranscriptionLlmResponse((event, data) => {
+          if (isStaleUiEvent(data) || isStaleUiEvent(data?.metadata)) return;
           setProcessing(false);
           if (data && data.response) {
             try { hideThinkingIndicator(); } catch (_) {}
@@ -855,6 +971,7 @@
         if (whysperAPI.onTranscriptionLlmResponseStart) {
           whysperAPI.onTranscriptionLlmResponseStart((_event, data) => {
             if (!data || !data.messageId) return;
+            if (isStaleUiEvent(data)) return;
             setProcessing(true);
             hideThinkingIndicator();
             const mode = resolveModeLabel(data.mode || activeResponseMode);
@@ -873,12 +990,19 @@
             chatMessages.appendChild(bubble);
             // Pin to the start of this answer; later chunks must not scroll away.
             revealMessageStart(bubble);
-            streamingMessages.set(data.messageId, { bubble, body, requestId: data.requestId, firstDelta: false });
+            streamingMessages.set(data.messageId, {
+              bubble,
+              body,
+              requestId: data.requestId,
+              generation: data.generation,
+              firstDelta: false,
+            });
           });
         }
 
         if (whysperAPI.onTranscriptionLlmResponseChunk) {
           whysperAPI.onTranscriptionLlmResponseChunk((_event, data) => {
+            if (isStaleUiEvent(data)) return;
             const stream = data && streamingMessages.get(data.messageId);
             if (!stream) return;
             if (data.reset) {
@@ -1000,6 +1124,16 @@
         confirmClearHistoryBtn.addEventListener('click', () => {
           clearChatHistory();
           clearHistoryDialog.close();
+        });
+      }
+
+      if (cancelProcessButton) {
+        cancelProcessButton.addEventListener('click', async () => {
+          if (!isInteractive) {
+            addMessage('Window is in non-interactive mode. Press Alt+A to enable interaction.', 'error');
+            return;
+          }
+          await cancelCurrentProcess();
         });
       }
 

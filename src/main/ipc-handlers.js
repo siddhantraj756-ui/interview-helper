@@ -115,6 +115,21 @@ function registerIpcHandlers(ctrl, deps) {
       };
     });
 
+    ipcMain.handle("cancel-active-processing", async (event) => {
+      const sourceWindow = ctrl.getApplicationWindowType(event.sender);
+      if (!ctrl.isTrustedAppContents(event.sender) || !["main", "chat"].includes(sourceWindow)) {
+        logger.warn("Rejected cancel-processing from untrusted window", {
+          senderId: event.sender && event.sender.id,
+          sourceWindow,
+        });
+        throw new Error("Cancel is only available from the app conversation UI.");
+      }
+      if (typeof ctrl.cancelActiveProcessing === "function") {
+        return ctrl.cancelActiveProcessing({ reason: "user" });
+      }
+      return { success: false, reason: "cancel_unavailable" };
+    });
+
     ipcMain.handle("discard-pending-speech-transcripts", (event) => {
       if (!ctrl.isChatCapableWindow(event.sender)
         || !ctrl.isTrustedAppContents(event.sender)) {

@@ -14,12 +14,18 @@ function isTransientNetworkError(err) {
   );
 }
 
-function requestSseOnce(method, urlString, { headers = {}, bodyObj, onEvent } = {}) {
+function requestSseOnce(method, urlString, { headers = {}, bodyObj, onEvent, signal } = {}) {
   const body = bodyObj === undefined ? null : JSON.stringify(bodyObj);
   const url = new URL(urlString);
   const lib = url.protocol === 'https:' ? https : http;
 
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      const err = Object.assign(new Error('Managed AI request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+      reject(err);
+      return;
+    }
+
     const req = lib.request(
       {
         protocol: url.protocol,
@@ -57,7 +63,24 @@ function requestSseOnce(method, urlString, { headers = {}, bodyObj, onEvent } = 
 
         let buffer = '';
         let finalPayload = null;
+        let settled = false;
+        const fail = (err) => {
+          if (settled) return;
+          settled = true;
+          reject(err);
+        };
+        const succeed = (payload) => {
+          if (settled) return;
+          settled = true;
+          resolve(payload);
+        };
+
         res.on('data', (chunk) => {
+          if (signal?.aborted) {
+            res.destroy();
+            fail(Object.assign(new Error('Managed AI request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+            return;
+          }
           buffer += chunk.toString('utf8');
           let boundary;
           while ((boundary = /\r?\n\r?\n/.exec(buffer)) !== null) {
@@ -74,7 +97,7 @@ function requestSseOnce(method, urlString, { headers = {}, bodyObj, onEvent } = 
             onEvent?.(event);
             if (event.type === 'done') finalPayload = event;
             if (event.type === 'error') {
-              reject(Object.assign(new Error(event.message || 'Managed AI failed'), {
+              fail(Object.assign(new Error(event.message || 'Managed AI failed'), {
                 code: event.error || 'MANAGED_AI_ERROR',
               }));
             }
@@ -82,17 +105,30 @@ function requestSseOnce(method, urlString, { headers = {}, bodyObj, onEvent } = 
         });
         res.on('end', () => {
           if (!finalPayload?.response) {
-            reject(new Error('Managed AI stream ended without a response'));
+            fail(new Error('Managed AI stream ended without a response'));
             return;
           }
-          resolve(finalPayload);
+          succeed(finalPayload);
         });
-        res.on('error', reject);
+        res.on('error', fail);
       }
     );
 
+    const onAbort = () => {
+      try { req.destroy(Object.assign(new Error('Managed AI request aborted'), { name: 'AbortError', code: 'ABORT_ERR' })); } catch (_) {}
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
     req.setTimeout(90000, () => req.destroy(new Error('Managed AI request timed out')));
-    req.on('error', reject);
+    req.on('error', (err) => {
+      if (signal?.aborted) {
+        reject(Object.assign(new Error('Managed AI request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+        return;
+      }
+      reject(err);
+    });
     if (body) req.write(body);
     req.end();
   });
@@ -102,9 +138,14 @@ async function requestSse(method, urlString, options = {}) {
   try {
     return await requestSseOnce(method, urlString, options);
   } catch (err) {
+    // Do not retry user cancellations.
+    if (err?.name === 'AbortError' || err?.code === 'ABORT_ERR' || options.signal?.aborted) throw err;
     // One retry for brief API restarts / proxy blips (common "read ECONNRESET").
     if (!isTransientNetworkError(err)) throw err;
     await new Promise((r) => setTimeout(r, 400));
+    if (options.signal?.aborted) {
+      throw Object.assign(new Error('Managed AI request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+    }
     return requestSseOnce(method, urlString, options);
   }
 }
@@ -122,7 +163,7 @@ class ManagedAiClient {
       .replace('://localhost', '://127.0.0.1');
   }
 
-  async generateText({ prompt, history, text, skill, imageBase64 = null, mimeType = null, onDelta }) {
+  async generateText({ prompt, history, text, skill, imageBase64 = null, mimeType = null, onDelta, signal } = {}) {
     const token = this.getAccessToken();
     if (!token) {
       throw Object.assign(new Error('Not signed in for managed AI'), {
@@ -142,7 +183,9 @@ class ManagedAiClient {
       result = await requestSse('POST', `${this.baseUrl}/v1/ai/responses`, {
         headers: { Authorization: `Bearer ${token}` },
         bodyObj,
+        signal,
         onEvent: (event) => {
+          if (signal?.aborted) return;
           if (event.type === 'delta' && event.delta) {
             if (firstTokenMs === null) firstTokenMs = performance.now() - startedAt;
             onDelta?.(event.delta);

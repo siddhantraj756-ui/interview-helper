@@ -101,6 +101,7 @@ class ProviderManager {
       imageBase64: textRequest.imageBase64 || null,
       mimeType: textRequest.mimeType || null,
       onDelta: options.onDelta,
+      signal: options.signal,
     });
     options.onFirstToken?.('OpenCluely Managed');
     return {
@@ -154,10 +155,13 @@ class ProviderManager {
     return run;
   }
 
-  async _attempt(request, { activeSkill, programmingLanguage, onDelta, onFirstToken, onRequestStart, apiKey, provider, operation }) {
+  async _attempt(request, { activeSkill, programmingLanguage, onDelta, onFirstToken, onRequestStart, apiKey, provider, operation, signal }) {
+    if (signal?.aborted) {
+      throw Object.assign(new Error('LLM request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+    }
     if (provider === 'OpenAI') {
       onRequestStart?.(provider);
-      return this.openai.generate({ ...request, apiKey, onDelta, onFirstToken });
+      return this.openai.generate({ ...request, apiKey, onDelta, onFirstToken, signal });
     }
     return this._geminiWithKey(apiKey, async () => {
       onRequestStart?.(provider);
@@ -172,6 +176,7 @@ class ProviderManager {
       if (managed) return managed;
     } catch (error) {
       const code = error?.code || '';
+      if (error?.name === 'AbortError' || code === 'ABORT_ERR') throw error;
       // Fall through to BYOK only for auth/entitlement problems; provider failures stay visible.
       if (!['AUTH_REQUIRED', 'ENTITLEMENT_REQUIRED'].includes(code)) throw error;
     }
@@ -207,6 +212,9 @@ class ProviderManager {
         options.onDelta?.(delta);
       };
       try {
+        if (options.signal?.aborted) {
+          throw Object.assign(new Error('LLM request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+        }
         const attemptOptions = {
           ...options,
           provider: provider.name,
@@ -214,7 +222,8 @@ class ProviderManager {
           onDelta: onProviderDelta,
           onRequestStart: () => options.onRequestStart?.(provider.name),
           onFirstToken: markFirstToken,
-          operation: options.geminiOperation
+          operation: options.geminiOperation,
+          signal: options.signal,
         };
         let result;
         try {
@@ -268,6 +277,7 @@ class ProviderManager {
       .filter(Boolean).join('\n\n');
     const run = requestToRun => this._run(requestToRun, {
       requestId: timing.requestId,
+      signal: timing.signal,
       activeSkill,
       programmingLanguage: responseLanguage,
       onDelta,
@@ -337,6 +347,8 @@ class ProviderManager {
       mimeType: safeMime,
     };
     return this._run(request, {
+      requestId: timing.requestId,
+      signal: timing.signal,
       activeSkill,
       programmingLanguage,
       onDelta,
