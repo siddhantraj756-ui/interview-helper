@@ -261,7 +261,9 @@ class AuthService {
     } catch (err) {
       return {
         ok: false,
+        status: 0,
         error: 'API_UNREACHABLE',
+        apiReachable: false,
         message: `Cannot reach API at ${url} (${err.code || err.message})`,
       };
     }
@@ -273,11 +275,15 @@ class AuthService {
         this.clearSession();
         this.clearEntitlementCache();
       }
+      const isAuth = response.status === 401 || response.status === 403;
       return {
         ok: false,
         status: response.status,
-        error: response.body.error || 'AUTH_REQUIRED',
-        message: response.body.message || 'Could not load account',
+        error: response.body.error || (isAuth ? 'AUTH_REQUIRED' : 'ME_FAILED'),
+        message: isAuth
+          ? (response.body.message || 'Session expired. Please log in again.')
+          : (response.body.message || 'Could not load account'),
+        needsReauth: isAuth,
       };
     }
 
@@ -316,16 +322,20 @@ class AuthService {
         },
       };
     }
+    const needsReauth = !!(me.needsReauth || me.status === 401 || me.status === 403);
     return {
       loggedIn: !!me.ok || hasToken,
       sessionPresent: hasToken,
       apiBaseUrl: this.getApiBaseUrlValue(),
       loginUrl: this.getLoginUrl(),
-      apiReachable: ping.ok,
+      apiReachable: ping.ok && me.error !== 'API_UNREACHABLE',
       user: me.ok ? me.user : null,
+      needsReauth: needsReauth && !me.ok,
       error: me.ok
         ? null
-        : (me.message || 'Signed in locally, but account details could not be refreshed'),
+        : (needsReauth
+          ? (me.message || 'Session expired. Please log in again.')
+          : (me.message || 'Signed in locally, but account details could not be refreshed')),
     };
   }
 
@@ -343,21 +353,35 @@ class AuthService {
     // logging users out every ~60s when a short Clerk JWT expired mid-session.
     const me = await this.fetchMe({ clearOnUnauthorized: false });
     if (!me.ok) {
-      // Keep the previous entitlement decision briefly so a transient /me failure
-      // (or expired legacy JWT before re-login) does not immediately drop managed AI.
-      if (this._entitlementCache?.value?.entitled) {
+      const isAuthFailure = !!(
+        me.needsReauth
+        || me.status === 401
+        || me.status === 403
+        || me.error === 'AUTH_REQUIRED'
+      );
+      const isApiUnreachable = me.error === 'API_UNREACHABLE' || me.apiReachable === false;
+
+      // Keep prior entitlement only for transient API/network failures.
+      // Confirmed auth failures must not keep advertising managed Cloud mode.
+      if (!isAuthFailure && this._entitlementCache?.value?.entitled) {
         return {
           ...this._entitlementCache.value,
           stale: true,
+          apiReachable: !isApiUnreachable,
           error: me.message,
         };
       }
+
       const value = {
         entitled: false,
         mode: 'byok',
-        user: null,
-        error: me.message,
+        user: isAuthFailure ? (this._entitlementCache?.value?.user || null) : null,
+        error: isAuthFailure
+          ? (me.message || 'Session expired. Please log in again.')
+          : me.message,
         sessionPresent: this.isLoggedIn(),
+        needsReauth: isAuthFailure,
+        apiReachable: !isApiUnreachable,
       };
       this._entitlementCache = { at: now, value };
       return value;
