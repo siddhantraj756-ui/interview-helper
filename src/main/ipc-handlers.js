@@ -673,12 +673,18 @@ function registerIpcHandlers(ctrl, deps) {
         // Do not open Settings after login during first-run onboarding —
         // the wizard already has a Sign-in path and Settings would steal focus
         // (and can flash a taskbar icon on Windows).
-        if (me.ok && !ctrl.isFirstRun) {
-          try {
-            windowManager.showSettings();
-          } catch (_) {}
+        if (me.ok) {
+          if (typeof ctrl.syncAuthCachesAfterLogin === "function") {
+            await ctrl.syncAuthCachesAfterLogin();
+          } else {
+            authService.clearEntitlementCache();
+          }
+          if (!ctrl.isFirstRun) {
+            try {
+              windowManager.showSettings();
+            } catch (_) {}
+          }
         }
-        authService.clearEntitlementCache();
         logger.info("Desktop login poll finished", {
           loggedIn: !!me.ok,
           email: me.user?.email || null,
@@ -709,6 +715,14 @@ function registerIpcHandlers(ctrl, deps) {
         cloudSpeechClient.clearStatusCache?.();
         const payload = { success: true, loggedOut: true, user: null };
         ctrl.broadcastAuthChanged(payload);
+        try {
+          await ctrl.refreshSpeechAvailability();
+          BrowserWindow.getAllWindows().forEach((win) => {
+            if (!win.isDestroyed()) {
+              win.webContents.send("speech-availability", { available: ctrl.speechAvailable });
+            }
+          });
+        } catch (_) { /* ignore */ }
         return payload;
       } catch (error) {
         return { success: false, error: error.message };

@@ -58,17 +58,42 @@ const authService = new AuthService({
       appRoot: APP_ROOT,
     }),
 });
+/** Set once ApplicationController constructs so auth expiry can stop speech. */
+let activeController = null;
+
 function handleManagedAuthExpired(message) {
+  const error = message || "Session expired. Please log in again.";
   authService.clearSession();
   authService.clearEntitlementCache();
   try {
+    cloudSpeechClient.clearStatusCache?.();
+  } catch (_) {}
+  try {
     windowManager.broadcastToAllWindows("auth-changed", {
       success: false,
+      loggedOut: true,
+      sessionExpired: true,
       user: null,
-      error: message || "Session expired. Please log in again.",
+      error,
     });
   } catch (_) {}
-  logger.warn("Cleared expired managed auth session", { message });
+  const ctrl = activeController;
+  if (ctrl) {
+    void Promise.resolve().then(async () => {
+      try {
+        ctrl._usingCloudSpeech = false;
+        ctrl._cloudSpeechAutoRespond = false;
+        await ctrl.cancelActiveProcessing({ reason: "auth-expired" });
+      } catch (_) { /* ignore */ }
+      try {
+        await ctrl.refreshSpeechAvailability();
+        windowManager.broadcastToAllWindows("speech-availability", {
+          available: ctrl.speechAvailable,
+        });
+      } catch (_) { /* ignore */ }
+    });
+  }
+  logger.warn("Cleared expired managed auth session", { message: error });
 }
 
 const managedAiClient = new ManagedAiClient({
@@ -100,6 +125,7 @@ const sessionManager = require("../managers/session.manager");
 
 class ApplicationController {
   constructor() {
+    activeController = this;
     this.isReady = false;
     this.starting = false;
     this.activeSkill = normalizeActiveSkill(process.env.ACTIVE_SKILL) || "dsa";
@@ -236,6 +262,29 @@ class ApplicationController {
     });
   }
 
+  /**
+   * After a successful login: drop stale BYOK entitlement/speech caches,
+   * warm managed access + cloud speech status, and push mic availability.
+   */
+  async syncAuthCachesAfterLogin() {
+    authService.clearEntitlementCache();
+    try {
+      cloudSpeechClient.clearStatusCache?.();
+    } catch (_) { /* ignore */ }
+    try {
+      await authService.getManagedAccess({ force: true });
+    } catch (_) { /* ignore */ }
+    try {
+      await cloudSpeechClient.fetchStatus({ force: true });
+    } catch (_) { /* ignore */ }
+    try {
+      await this.refreshSpeechAvailability();
+      windowManager.broadcastToAllWindows("speech-availability", {
+        available: this.speechAvailable,
+      });
+    } catch (_) { /* ignore */ }
+  }
+
   async handleAuthCallbackUrl(rawUrl) {
     try {
       const params = authService.extractCallbackParams(rawUrl);
@@ -252,6 +301,7 @@ class ApplicationController {
       };
       this.broadcastAuthChanged(payload);
       if (me.ok) {
+        await this.syncAuthCachesAfterLogin();
         try {
           windowManager.showSettings();
         } catch (_) {
@@ -865,6 +915,10 @@ class ApplicationController {
     // Prefer cached entitlement + speech status so mic start feels instant.
     // Only force-refresh when we have no positive cache (or prior failure).
     const access = await authService.getManagedAccess({ force: false });
+    if (access?.needsReauth) {
+      logger.info("Cloud speech not used — session needs re-auth");
+      return false;
+    }
     if (!access.entitled) {
       // One forced retry in case login just completed and cache is empty/stale BYOK.
       const forced = await authService.getManagedAccess({ force: true });
@@ -1416,17 +1470,23 @@ class ApplicationController {
         logger.info("Screenshot OCR cancelled", { requestId, duration: Date.now() - startTime });
         return;
       }
+      const raw = String(error.message || "Screenshot processing failed");
+      const friendly = /session expired|log in again|AUTH_REQUIRED/i.test(raw)
+        ? "Session expired. Please log in again."
+        : /API_UNREACHABLE|API is unreachable|Cannot reach API|ECONNREFUSED|ETIMEDOUT/i.test(raw)
+          ? "Managed AI API is unreachable. Check your network, or wait ~30s for the server to wake up, then try again."
+          : raw;
       logger.error("Screenshot OCR process failed", {
-        error: error.message,
+        error: raw,
         duration: Date.now() - startTime,
       });
 
       windowManager.hideLLMResponse();
-      this.broadcastOCRError(error.message);
+      this.broadcastOCRError(friendly);
       
       sessionManager.addConversationEvent({
         role: 'system',
-        content: `Screenshot OCR failed: ${error.message}`,
+        content: `Screenshot OCR failed: ${friendly}`,
         action: 'ocr_error',
         metadata: {
           error: error.message

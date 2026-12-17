@@ -476,14 +476,20 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         } else if (status.sessionPresent || status.loggedIn) {
             // Token still on device; /v1/me just failed (API down / needs re-login for new session format).
-            authStatusEl.textContent = status.error
-                ? `Signed in (session saved). ${status.error}`
-                : 'Signed in (session saved). Could not refresh account details.';
+            if (status.needsReauth) {
+                authStatusEl.textContent = status.error || 'Session expired. Please log in again.';
+            } else {
+                authStatusEl.textContent = status.error
+                    ? `Signed in (session saved). ${status.error}`
+                    : 'Signed in (session saved). Could not refresh account details.';
+            }
             if (planStatusEl) {
                 planStatusEl.style.display = 'block';
                 planStatusEl.textContent = status.apiReachable === false
                     ? 'API offline — wait a moment and refresh (hosted server may be waking up), or check your network.'
-                    : 'If managed AI stopped working, Sign out and Log in once to refresh your session.';
+                    : (status.needsReauth
+                        ? 'Session expired — click Log in to refresh your managed access.'
+                        : 'If managed AI stopped working, Sign out and Log in once to refresh your session.');
             }
             if (authLoginButton) authLoginButton.style.display = 'inline-flex';
             if (authLogoutButton) authLogoutButton.style.display = 'inline-flex';

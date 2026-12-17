@@ -148,6 +148,14 @@
         });
       }
 
+      if (whysperAPI && whysperAPI.onOcrError) {
+        whysperAPI.onOcrError((_event, data) => {
+          try { hideThinkingIndicator(); } catch (_) {}
+          setProcessing(false);
+          if (data?.error) addMessage(String(data.error), 'error');
+        });
+      }
+
       if (whysperAPI && whysperAPI.onProcessingCancelled) {
         whysperAPI.onProcessingCancelled((_event, data) => {
           if (data?.generation != null) {
@@ -275,19 +283,28 @@
         try {
           if (!whysperAPI?.authGetStatus) {
             accountManaged = false;
+            activeResponseMode = 'byok';
             setConnectionModeBadge('byok');
             return;
           }
           const status = await whysperAPI.authGetStatus();
           let entitlements = status?.user?.entitlements || {};
+          let access = null;
           // Prefer dedicated entitlement probe when /me user payload is missing.
           if ((!status?.user || entitlements.managedAi == null) && whysperAPI.authGetManagedAccess) {
-            const access = await whysperAPI.authGetManagedAccess().catch(() => null);
+            access = await whysperAPI.authGetManagedAccess().catch(() => null);
             if (access?.entitled) {
               entitlements = { ...entitlements, managedAi: true, ...(access.user?.entitlements || {}) };
             } else if (access && access.entitled === false && status?.user) {
               entitlements = { ...entitlements, managedAi: false };
             }
+          }
+          if (status?.needsReauth || access?.needsReauth) {
+            accountManaged = false;
+            activeSpeechMode = 'local';
+            activeResponseMode = 'byok';
+            setConnectionModeBadge('byok', { speech: isRecording });
+            return;
           }
           const managed = !!(
             entitlements.managedAi
@@ -940,7 +957,13 @@
             hideThinkingIndicator();
             setProcessing(false);
             if (data && data.error) {
-              addMessage(`LLM Error: ${data.error}`, 'error');
+              const raw = String(data.error);
+              const friendly = /session expired|log in again|AUTH_REQUIRED/i.test(raw)
+                ? 'Session expired. Please log in again.'
+                : /API_UNREACHABLE|API is unreachable|Cannot reach API|ECONNREFUSED|ETIMEDOUT/i.test(raw)
+                  ? 'Managed AI API is unreachable. Check your network, or wait ~30s for the server to wake up, then try again.'
+                  : raw;
+              addMessage(`LLM Error: ${friendly}`, 'error');
               removeStreamingMessagesForRequest(data.requestId);
               if (lastSubmittedQuestion && !messageInput.value.trim()) {
                 messageInput.value = lastSubmittedQuestion;
@@ -1048,7 +1071,25 @@
         }
 
         if (whysperAPI.onAuthChanged) {
-          whysperAPI.onAuthChanged(() => {
+          whysperAPI.onAuthChanged((payload) => {
+            if (payload?.sessionExpired || payload?.loggedOut) {
+              accountManaged = false;
+              activeSpeechMode = 'local';
+              activeResponseMode = 'byok';
+              setConnectionModeBadge('byok', { speech: isRecording });
+              if (payload?.sessionExpired && payload?.error) {
+                addMessage(payload.error, 'system');
+              }
+            } else if (payload?.success && payload?.user) {
+              const entitlements = payload.user.entitlements || {};
+              accountManaged = !!(
+                entitlements.managedAi
+                || entitlements.complimentary
+                || entitlements.managedSpeech
+              );
+              activeResponseMode = accountManaged ? 'managed' : 'byok';
+              setConnectionModeBadge(activeResponseMode, { speech: isRecording });
+            }
             void refreshAccountMode();
           });
         }

@@ -197,6 +197,20 @@ class ManagedAiClient {
         try {
           this.onUnauthorized?.(err.message || 'Session expired. Please log in again.');
         } catch (_) {}
+        throw err;
+      }
+      if (
+        isTransientNetworkError(err)
+        || err?.code === 'ENOTFOUND'
+        || err?.code === 'EAI_AGAIN'
+        || /timed out|unreachable|ENOTFOUND/i.test(String(err?.message || ''))
+      ) {
+        throw Object.assign(
+          new Error(
+            'Managed AI API is unreachable. Check your network, or wait ~30s for the hosted server to wake up, then try again.'
+          ),
+          { code: 'API_UNREACHABLE', cause: err }
+        );
       }
       throw err;
     }
