@@ -143,6 +143,8 @@ class ApplicationController {
     this._pendingSpeechTranscripts = [];
     this._speechToggleInFlight = null;
     this._activeAudioRequestId = null;
+    this._cloudPromptCache = null;
+    this._warmManagedInFlight = null;
     this.requestLifecycle = new RequestLifecycle();
     this._activeLlmGeneration = null;
     this._cloudLlmGeneration = null;
@@ -272,18 +274,62 @@ class ApplicationController {
     try {
       cloudSpeechClient.clearStatusCache?.();
     } catch (_) { /* ignore */ }
-    try {
-      await authService.getManagedAccess({ force: true });
-    } catch (_) { /* ignore */ }
-    try {
-      await cloudSpeechClient.fetchStatus({ force: true });
-    } catch (_) { /* ignore */ }
-    try {
-      await this.refreshSpeechAvailability();
-      windowManager.broadcastToAllWindows("speech-availability", {
-        available: this.speechAvailable,
-      });
-    } catch (_) { /* ignore */ }
+    await this.warmManagedServices({ reason: "login", force: true });
+  }
+
+  /**
+   * Wake the hosted API and warm entitlement / cloud-speech caches so the
+   * first mic click does not pay Railway cold-start + /me + /speech/status.
+   */
+  async warmManagedServices({ reason = "startup", force = false } = {}) {
+    if (this._warmManagedInFlight) {
+      return this._warmManagedInFlight;
+    }
+    const run = (async () => {
+      const startedAt = Date.now();
+      let loggedIn = false;
+      try {
+        loggedIn = !!authService.isLoggedIn();
+        if (loggedIn) {
+          try {
+            await authService.pingApi({ retries: 2, timeoutMs: 12000 });
+          } catch (_) { /* ignore */ }
+          try {
+            await authService.getManagedAccess({ force: !!force });
+          } catch (_) { /* ignore */ }
+          try {
+            await cloudSpeechClient.fetchStatus({ force: !!force });
+          } catch (_) { /* ignore */ }
+          // Build cloud prompt off the mic-start path.
+          try {
+            this.buildCloudSpeechPrompt({ force: true });
+          } catch (_) { /* ignore */ }
+        }
+        await this.refreshSpeechAvailability();
+        try {
+          windowManager.broadcastToAllWindows("speech-availability", {
+            available: this.speechAvailable,
+          });
+        } catch (_) { /* ignore */ }
+        logger.info("Warmed managed services", {
+          reason,
+          loggedIn,
+          speechAvailable: this.speechAvailable,
+          durationMs: Date.now() - startedAt,
+        });
+        return { ok: true, loggedIn, speechAvailable: this.speechAvailable };
+      } catch (error) {
+        logger.warn("Managed service warm-up failed", {
+          reason,
+          error: error.message,
+        });
+        return { ok: false, error: error.message };
+      }
+    })();
+    this._warmManagedInFlight = run.finally(() => {
+      if (this._warmManagedInFlight === run) this._warmManagedInFlight = null;
+    });
+    return this._warmManagedInFlight;
   }
 
   async handleAuthCallbackUrl(rawUrl) {
@@ -408,6 +454,9 @@ class ApplicationController {
 
       this.starting = false;
       this.isReady = true;
+
+      // Background: wake Railway + warm speech entitlement so first listen is snappy.
+      void this.warmManagedServices({ reason: "app-ready", force: true });
 
       // Launch the onboarding wizard if this is the first run.
       if (this.isFirstRun) {
@@ -993,7 +1042,21 @@ class ApplicationController {
     }
   }
 
-  buildCloudSpeechPrompt() {
+  invalidateCloudPromptCache() {
+    this._cloudPromptCache = null;
+  }
+
+  buildCloudSpeechPrompt({ force = false } = {}) {
+    const cacheKey = `${this.activeSkill}|${this.codingLanguage}`;
+    const cached = this._cloudPromptCache;
+    if (
+      !force
+      && cached
+      && cached.key === cacheKey
+      && Date.now() - cached.at < 60_000
+    ) {
+      return cached.prompt;
+    }
     try {
       const { promptLoader } = require("../../prompt-loader");
       const { buildInterviewInstructions } = require("../services/prompt-builder");
@@ -1005,7 +1068,9 @@ class ApplicationController {
         existingInstructions: skillPrompt,
         hasSpeechTranscript: true,
       });
-      return [skillPrompt, interviewExtras].filter(Boolean).join("\n\n");
+      const prompt = [skillPrompt, interviewExtras].filter(Boolean).join("\n\n");
+      this._cloudPromptCache = { key: cacheKey, prompt, at: Date.now() };
+      return prompt;
     } catch (err) {
       logger.warn("Could not build cloud speech prompt", { error: err.message });
       return "";
@@ -1430,6 +1495,7 @@ class ApplicationController {
       sessionManager.setActiveSkill(skill);
     }
     if (previousSkill !== skill) {
+      this.invalidateCloudPromptCache();
       windowManager.broadcastToAllWindows(eventName, { skill });
       logger.info("Active skill changed", { from: previousSkill, to: skill });
     }
@@ -1974,7 +2040,11 @@ class ApplicationController {
       }
       // ── In-memory updates + window broadcasts ──
       if (settings.codingLanguage) {
-        this.codingLanguage = normalizeCodingLanguage(settings.codingLanguage);
+        const nextLanguage = normalizeCodingLanguage(settings.codingLanguage);
+        if (nextLanguage !== this.codingLanguage) {
+          this.codingLanguage = nextLanguage;
+          this.invalidateCloudPromptCache();
+        }
         windowManager.broadcastToAllWindows("coding-language-changed", {
           language: this.codingLanguage,
         });
