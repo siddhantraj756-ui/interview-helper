@@ -136,10 +136,63 @@ function clearSavedPersonalContext(persistFn) {
   }
 }
 
+/**
+ * Remove keys from the active .env file (and process.env). Used to clear
+ * poisoned OPENCLUELY_API_URL=http://127.0.0.1:8787 entries that first-run
+ * copied from env.example into packaged userData.
+ */
+function removeEnvKeys(keys, opts = {}) {
+  const logger = opts.logger || console;
+  const list = Array.isArray(keys) ? keys.filter(Boolean) : [];
+  if (list.length === 0) return [];
+
+  const envPath = ENV_PATH;
+  let existing = "";
+  try {
+    existing = fs.readFileSync(envPath, "utf8");
+  } catch (_) {
+    for (const key of list) delete process.env[key];
+    return list;
+  }
+
+  const removeSet = new Set(list);
+  const existingLines = existing.length > 0 ? existing.split(/\r?\n/) : [];
+  const outLines = [];
+  const removed = [];
+
+  for (const line of existingLines) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=/);
+    if (m && removeSet.has(m[1])) {
+      removed.push(m[1]);
+      continue;
+    }
+    outLines.push(line);
+  }
+
+  if (removed.length === 0) {
+    for (const key of list) delete process.env[key];
+    return [];
+  }
+
+  try {
+    const tmpPath = envPath + ".tmp";
+    fs.writeFileSync(tmpPath, outLines.join("\n"), "utf8");
+    fs.renameSync(tmpPath, envPath);
+  } catch (e) {
+    logger.error("Failed to remove .env keys", { error: e.message, keys: removed });
+    return [];
+  }
+
+  for (const key of removed) delete process.env[key];
+  logger.info("Removed .env keys", { keys: removed });
+  return removed;
+}
+
 module.exports = {
   resolveEnvPath,
   ENV_PATH,
   formatEnvValue,
   persistEnvUpdates,
+  removeEnvKeys,
   clearSavedPersonalContext,
 };

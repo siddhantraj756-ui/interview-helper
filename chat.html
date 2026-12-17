@@ -1108,21 +1108,34 @@
           : 'Using your local keys / Whisper (BYOK)';
       }
 
+      function applyByokAccountState() {
+        accountManaged = false;
+        activeSpeechMode = 'local';
+        activeResponseMode = 'byok';
+        setConnectionModeBadge('byok', { speech: isRecording });
+        updateActivityStatus();
+      }
+
       async function refreshAccountMode({ retry = true } = {}) {
         try {
           if (!whysperAPI?.authGetStatus) {
-            accountManaged = false;
-            setConnectionModeBadge('byok');
+            applyByokAccountState();
             return;
           }
           const status = await whysperAPI.authGetStatus();
+          const loggedOut = !status?.loggedIn && !status?.sessionPresent;
+          if (loggedOut) {
+            applyByokAccountState();
+            return;
+          }
+
           let entitlements = status?.user?.entitlements || {};
           // Prefer dedicated entitlement probe when /me user payload is missing.
           if ((!status?.user || entitlements.managedAi == null) && whysperAPI.authGetManagedAccess) {
             const access = await whysperAPI.authGetManagedAccess().catch(() => null);
             if (access?.entitled) {
               entitlements = { ...entitlements, managedAi: true, ...(access.user?.entitlements || {}) };
-            } else if (access && access.entitled === false && status?.user) {
+            } else if (access && access.entitled === false) {
               entitlements = { ...entitlements, managedAi: false };
             }
           }
@@ -1131,16 +1144,19 @@
             || entitlements.complimentary
             || entitlements.managedSpeech
           );
-          if (status?.user || entitlements.managedAi) {
+          if (status?.user) {
             accountManaged = managed;
           } else if (status?.sessionPresent || status?.loggedIn) {
-            // Keep prior Managed if session exists but /me is briefly unavailable.
-            accountManaged = accountManaged || managed;
+            // Keep prior Managed only while a session token still exists.
+            accountManaged = managed ? true : accountManaged;
             if (retry && !accountManaged) {
               setTimeout(() => void refreshAccountMode({ retry: false }), 1500);
             }
-          } else if (!status?.loggedIn && !status?.sessionPresent) {
+          } else {
             accountManaged = false;
+          }
+          if (!accountManaged && activeSpeechMode !== 'cloud') {
+            activeSpeechMode = 'local';
           }
           activeResponseMode = accountManaged ? 'managed' : 'byok';
           setConnectionModeBadge(activeResponseMode, { speech: isRecording });
@@ -1148,6 +1164,7 @@
             void whysperAPI.prefetchCloudSpeechStatus();
           }
         } catch (_) {
+          // On failure while we already believe BYOK, stay BYOK.
           setConnectionModeBadge(accountManaged ? 'managed' : 'byok');
           if (retry) setTimeout(() => void refreshAccountMode({ retry: false }), 1500);
         }
@@ -1291,7 +1308,7 @@
         activityStatus.textContent = labels[state];
         setConnectionModeBadge(
           isRecording
-            ? (accountManaged || activeSpeechMode === 'cloud' ? 'managed' : 'byok')
+            ? (activeSpeechMode === 'cloud' ? 'managed' : (accountManaged ? 'managed' : 'byok'))
             : activeResponseMode,
           { speech: isRecording }
         );
@@ -1408,10 +1425,13 @@
           await whysperAPI.discardPendingSpeechTranscripts();
           activeRequestId = crypto.randomUUID();
           isCaptureStarting = true;
-          // Optimistic UI so the badge/mic update immediately (cloud session setup can take ~1s).
+          // Optimistic UI only when we still believe Managed is entitled.
           if (accountManaged) {
             activeSpeechMode = 'cloud';
             activeResponseMode = 'managed';
+          } else {
+            activeSpeechMode = 'local';
+            activeResponseMode = 'byok';
           }
           if (micButton) {
             micButton.classList.add('recording');
@@ -1429,9 +1449,11 @@
             }
           }, 12000);
           const status = await whysperAPI.startSpeechRecognition(activeRequestId);
+          // Trust the backend mode — never keep a stale Managed/cloud UI after logout.
           if (status?.mode === 'cloud') {
             activeSpeechMode = 'cloud';
             activeResponseMode = 'managed';
+            accountManaged = true;
           } else {
             activeSpeechMode = 'local';
             activeResponseMode = accountManaged ? 'managed' : 'byok';
@@ -1776,8 +1798,23 @@
         }
 
         if (whysperAPI.onAuthChanged) {
-          whysperAPI.onAuthChanged(() => {
-            void refreshAccountMode();
+          whysperAPI.onAuthChanged((payload) => {
+            if (payload?.loggedOut || (!payload?.user && payload?.success)) {
+              applyByokAccountState();
+            } else if (payload?.user?.entitlements?.managedAi) {
+              accountManaged = true;
+              activeResponseMode = 'managed';
+              setConnectionModeBadge('managed');
+            }
+            void refreshAccountMode({ retry: !!payload?.user });
+          });
+        }
+
+        if (whysperAPI.onSpeechReadyForSubmit) {
+          whysperAPI.onSpeechReadyForSubmit(() => {
+            if (chatSubmissionPending || isRecording || isCaptureStarting) return;
+            if (activeSpeechMode === 'cloud') return;
+            void submitCurrentQuestion({ expectSpeech: true, requestId: activeRequestId });
           });
         }
       }
@@ -1802,7 +1839,7 @@
         const mode = resolveModeLabel(metadata.mode || metadata.source || activeResponseMode);
         activeResponseMode = mode;
         setConnectionModeBadge(mode);
-        if (mode === 'managed') accountManaged = true;
+        // Do not flip accountManaged from a single response — logout must own that.
 
         const blocks = extractCodeBlocks(response);
         const textOnly = stripCodeBlocks(response, blocks);
@@ -1889,10 +1926,10 @@
           }
 
           if (isRecording || isCaptureStarting || isCapturePreparing) {
-            // Cloud auto-respond answers on the server. Stopping should flush
-            // the buffered transcript there — do not require a local Whisper buffer
-            // or the chat shows a false "No speech was recognized".
-            if (activeSpeechMode === 'cloud' || accountManaged) {
+            // Cloud auto-respond answers on the server. Local BYOK buffers for
+            // Submit — must call submitCurrentQuestion or no answer is generated.
+            // Route by the *actual* capture mode, not a sticky accountManaged flag.
+            if (activeSpeechMode === 'cloud') {
               await stopCapture({ flush: true, waitMs: 2500 });
             } else {
               await submitCurrentQuestion({ expectSpeech: true, requestId: activeRequestId });

@@ -637,11 +637,16 @@ function registerIpcHandlers(ctrl, deps) {
 
       ctrl._authLoginInFlight = true;
       try {
-        const ping = await authService.pingApi();
+        const ping = await authService.pingApi({ retries: 4, timeoutMs: 20000 });
         if (!ping.ok) {
+          const apiUrl = authService.getApiBaseUrlValue();
+          const isLocal = /127\.0\.0\.1|localhost/i.test(apiUrl);
+          const hint = isLocal
+            ? 'Start the local API with: cd server && npm run dev'
+            : 'The hosted API may be waking up — wait ~30s and try Log in again. If it keeps failing, check Railway status / your network.';
           return {
             success: false,
-            error: `API not reachable at ${authService.getApiBaseUrlValue()} (${ping.error || ping.status}). Start the server with: cd server && npm run dev`,
+            error: `API not reachable at ${apiUrl} (${ping.error || ping.status}). ${hint}`,
           };
         }
 
@@ -691,9 +696,18 @@ function registerIpcHandlers(ctrl, deps) {
 
     ipcMain.handle("auth-logout", async () => {
       try {
+        // Drop managed speech/AI state so the next session is clean BYOK.
+        try {
+          if (ctrl._usingCloudSpeech || cloudSpeechClient.getStatus().isRecording) {
+            await ctrl.stopSpeechCapture({ flush: false, waitMs: 500 });
+          }
+        } catch (_) { /* ignore */ }
+        ctrl._usingCloudSpeech = false;
+        ctrl._cloudSpeechAutoRespond = false;
         authService.clearSession();
         authService.clearEntitlementCache();
-        const payload = { success: true, user: null };
+        cloudSpeechClient.clearStatusCache?.();
+        const payload = { success: true, loggedOut: true, user: null };
         ctrl.broadcastAuthChanged(payload);
         return payload;
       } catch (error) {

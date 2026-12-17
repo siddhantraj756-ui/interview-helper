@@ -1,6 +1,6 @@
 {
   "name": "opencluely",
-  "version": "1.0.14",
+  "version": "1.0.23",
   "description": "AI Problem Solving Assistant",
   "main": "main.js",
   "scripts": {
@@ -102,6 +102,7 @@
       "darkModeSupport": true,
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
+      "identity": null,
       "extendInfo": {
         "NSMicrophoneUsageDescription": "OpenCluely uses the microphone for speech recognition during interviews and meetings on macOS.",
         "NSCameraUsageDescription": "OpenCluely does not record video; this entitlement is only present for media-capture compatibility.",
@@ -125,7 +126,8 @@
           ]
         }
       ],
-      "sign": null
+      "sign": null,
+      "signAndEditExecutable": false
     },
     "linux": {
       "target": [
@@ -173,7 +175,7 @@
       "artifactName": "OpenCluely-Setup-${version}.${ext}"
     },
     "dmg": {
-      "title": "OpenCluely Interview Assistant",
+      "title": "OpenCluely",
       "backgroundColor": "#000000",
       "window": {
         "width": 600,

@@ -164,6 +164,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onRecordingStarted: (callback) => ipcRenderer.on('recording-started', callback),
   onSystemAudioCaptureRequested: (callback) => ipcRenderer.on('system-audio-capture-requested', callback),
   onRecordingStopped: (callback) => ipcRenderer.on('recording-stopped', callback),
+  onSpeechReadyForSubmit: (callback) => ipcRenderer.on('speech-ready-for-submit', callback),
   onAudioWorkflowState: (callback) => ipcRenderer.on('audio-workflow-state', callback),
   onProcessingCancelled: (callback) => ipcRenderer.on('processing-cancelled', callback),
   onCodingLanguageChanged: (callback) => ipcRenderer.on('coding-language-changed', callback),

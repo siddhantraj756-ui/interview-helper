@@ -5,10 +5,13 @@ const { URL } = require('url');
 
 const TOKEN_KEY = 'clerkAccessToken';
 
-function requestJson(method, urlString, { headers = {}, bodyObj } = {}) {
+function requestJson(method, urlString, { headers = {}, bodyObj, timeoutMs = 15000 } = {}) {
   const body = bodyObj === undefined ? null : JSON.stringify(bodyObj);
   const url = new URL(urlString);
   const lib = url.protocol === 'https:' ? https : http;
+  const timeout = Number.isFinite(Number(timeoutMs))
+    ? Math.min(Math.max(3000, Number(timeoutMs)), 60000)
+    : 15000;
 
   return new Promise((resolve, reject) => {
     const req = lib.request(
@@ -49,7 +52,7 @@ function requestJson(method, urlString, { headers = {}, bodyObj } = {}) {
       }
     );
 
-    req.setTimeout(15000, () => {
+    req.setTimeout(timeout, () => {
       req.destroy(new Error('API request timed out'));
     });
     req.on('error', reject);
@@ -126,23 +129,49 @@ class AuthService {
     }
   }
 
-  async pingApi() {
-    const url = `${this.getApiBaseUrlValue()}/health`;
-    try {
-      const response = await requestJson('GET', url);
-      return {
-        ok: !!response.ok,
-        url,
-        status: response.status,
-        body: response.body,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        url,
-        error: err.code || err.message,
-      };
+  async pingApi({ retries = 4, timeoutMs = 20000 } = {}) {
+    // Prefer /healthz (no DB) so Neon/Railway cold starts do not look like downtime.
+    // Fall back to /health for older server deploys that lack /healthz.
+    const base = this.getApiBaseUrlValue();
+    const paths = ['/healthz', '/health'];
+    let last = { ok: false, url: `${base}/healthz`, error: 'unreachable' };
+
+    for (let attempt = 1; attempt <= retries; attempt++) {
+      for (const path of paths) {
+        const url = `${base}${path}`;
+        try {
+          const response = await requestJson('GET', url, { timeoutMs });
+          if (response.ok) {
+            return {
+              ok: true,
+              url,
+              status: response.status,
+              body: response.body,
+              attempts: attempt,
+            };
+          }
+          last = {
+            ok: false,
+            url,
+            status: response.status,
+            error: response.body?.error || `HTTP ${response.status}`,
+            body: response.body,
+          };
+        } catch (err) {
+          last = {
+            ok: false,
+            url,
+            error: err.code || err.message,
+          };
+        }
+      }
+      // Railway / edge cold start — wait and retry before failing login.
+      if (attempt < retries) {
+        await sleep(Math.min(2000 * attempt, 6000));
+      }
     }
+
+    return { ...last, attempts: retries };
   }
 
   async exchangeHandoffCode(code) {

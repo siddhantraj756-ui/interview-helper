@@ -144,6 +144,11 @@ class CloudSpeechClient extends EventEmitter {
     };
   }
 
+  clearStatusCache() {
+    this._statusCache = null;
+    this._statusAt = 0;
+  }
+
   _clearStartAudioBuffer() {
     this._startAudioBuffer = [];
     this._startAudioBytes = 0;

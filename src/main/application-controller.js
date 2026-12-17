@@ -3,8 +3,9 @@ const fs = require("fs");
 const { fileURLToPath } = require("url");
 const { randomUUID } = require("crypto");
 const { app, BrowserWindow, globalShortcut, session } = require("electron");
-const { ENV_PATH, persistEnvUpdates: persistEnvUpdatesToDisk, clearSavedPersonalContext: clearSavedPersonalContextFromDisk } = require("./env");
+const { ENV_PATH, persistEnvUpdates: persistEnvUpdatesToDisk, removeEnvKeys, clearSavedPersonalContext: clearSavedPersonalContextFromDisk } = require("./env");
 const { registerIpcHandlers } = require("./ipc-handlers");
+const { resolveApiBaseUrl, readBakedApiUrl, isLoopbackApiUrl } = require("../core/api-base-url");
 
 const APP_ROOT = path.join(__dirname, "..", "..");
 
@@ -27,21 +28,35 @@ const { sumTranscriptionProcessingMs } = require("../services/timing");
 const { AudioPerformanceTracker } = require("../services/audio-performance");
 const { RequestLifecycle, isAbortError } = require("../services/request-lifecycle");
 const credentialStore = new CredentialStore();
+
+// Packaged installs used to copy env.example into userData with
+// OPENCLUELY_API_URL=http://127.0.0.1:8787, which overrode the baked Railway URL
+// after the first launch. Strip that before AuthService resolves the base URL.
+(function sanitizePackagedApiUrlEnv() {
+  try {
+    if (!app.isPackaged) return;
+    const fromEnv = process.env.OPENCLUELY_API_URL;
+    if (!fromEnv || !isLoopbackApiUrl(fromEnv)) return;
+    const removed = removeEnvKeys(["OPENCLUELY_API_URL"], { logger });
+    delete process.env.OPENCLUELY_API_URL;
+    logger.info("Cleared loopback OPENCLUELY_API_URL from packaged userData .env", {
+      removed,
+      baked: readBakedApiUrl(APP_ROOT) || null,
+    });
+  } catch (e) {
+    try {
+      delete process.env.OPENCLUELY_API_URL;
+    } catch (_) { /* ignore */ }
+  }
+})();
+
 const authService = new AuthService({
   credentialStore,
-  getApiBaseUrl: () => {
-    if (process.env.OPENCLUELY_API_URL) {
-      return String(process.env.OPENCLUELY_API_URL).trim().replace(/\/$/, "");
-    }
-    // Packaged releases bake the URL via `npm run build:*:prod` → config/opencluely-api-url.json
-    try {
-      const baked = require("../../config/opencluely-api-url.json");
-      if (baked && baked.apiUrl) {
-        return String(baked.apiUrl).trim().replace(/\/$/, "");
-      }
-    } catch (_) { /* use localhost default */ }
-    return "http://127.0.0.1:8787";
-  },
+  getApiBaseUrl: () =>
+    resolveApiBaseUrl({
+      isPackaged: app.isPackaged,
+      appRoot: APP_ROOT,
+    }),
 });
 function handleManagedAuthExpired(message) {
   authService.clearSession();
@@ -843,6 +858,10 @@ class ApplicationController {
 
   async shouldUseCloudSpeech() {
     if (process.env.OPENCLUELY_CLOUD_SPEECH === "0") return false;
+    if (!authService.isLoggedIn()) {
+      cloudSpeechClient.clearStatusCache?.();
+      return false;
+    }
     // Prefer cached entitlement + speech status so mic start feels instant.
     // Only force-refresh when we have no positive cache (or prior failure).
     const access = await authService.getManagedAccess({ force: false });
@@ -1170,13 +1189,23 @@ class ApplicationController {
       return;
     }
     // Single entry for Alt+R — same path as chat mic IPC (serialized below).
-    const recording = this._usingCloudSpeech
+    const wasCloud = !!(this._usingCloudSpeech || cloudSpeechClient.getStatus().isRecording);
+    const recording = wasCloud
       ? cloudSpeechClient.getStatus().isRecording
       : speechService.getStatus().isRecording;
     if (recording || this._systemAudioCaptureArmed) {
       try {
         await this.stopSpeechCapture({ flush: true, waitMs: 2500 });
-        logger.info("Speech recognition stopped via global shortcut");
+        logger.info("Speech recognition stopped via global shortcut", { mode: wasCloud ? "cloud" : "local" });
+        // Local BYOK buffers transcripts for Submit — ask chat to finalize/answer
+        // the same way the chat mic does (cloud auto-responds on the server).
+        if (!wasCloud && this._pendingSpeechTranscripts.length) {
+          windowManager.showChatWindow();
+          windowManager.broadcastToAllWindows("speech-ready-for-submit", {
+            reason: "shortcut-stop",
+            pendingCount: this._pendingSpeechTranscripts.length,
+          });
+        }
       } catch (error) {
         logger.error("Error stopping speech recognition:", error);
       }

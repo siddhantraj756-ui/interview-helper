@@ -482,7 +482,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (planStatusEl) {
                 planStatusEl.style.display = 'block';
                 planStatusEl.textContent = status.apiReachable === false
-                    ? 'API offline — start local server or check OPENCLUELY_API_URL.'
+                    ? 'API offline — wait a moment and refresh (hosted server may be waking up), or check your network.'
                     : 'If managed AI stopped working, Sign out and Log in once to refresh your session.';
             }
             if (authLoginButton) authLoginButton.style.display = 'inline-flex';
@@ -490,7 +490,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (authSubscribeButton) authSubscribeButton.style.display = 'none';
         } else {
             const apiNote = status.apiReachable === false
-                ? ' API offline — check Railway / local server.'
+                ? ' API offline — retry in ~30s (server may be cold-starting).'
                 : '';
             authStatusEl.textContent = status.error
                 ? `Not signed in (${status.error}).${apiNote}`
