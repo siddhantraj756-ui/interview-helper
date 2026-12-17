@@ -682,7 +682,12 @@ class SpeechService extends EventEmitter {
         } else if (details.includes('Forbidden')) {
           this.emit('error', 'Access denied. Please check your Azure Speech service subscription and region.');
         } else if (details.includes('AudioInputMicrophone_InitializationFailure')) {
-          this.emit('error', 'Microphone initialization failed. Please check microphone permissions and availability.');
+          this.emit(
+            'error',
+            process.platform === 'win32'
+              ? 'System audio capture failed to start. Allow OpenCluely when Windows asks to share screen/system audio, then tap the mic again.'
+              : 'Microphone initialization failed. Please check microphone permissions and availability.'
+          );
         } else {
           this.emit('error', `Recognition error: ${details}`);
         }

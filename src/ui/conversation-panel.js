@@ -152,7 +152,11 @@
         whysperAPI.onOcrError((_event, data) => {
           try { hideThinkingIndicator(); } catch (_) {}
           setProcessing(false);
-          if (data?.error) addMessage(String(data.error), 'error');
+          if (data?.error) {
+            const text = String(data.error);
+            const id = typeof data.requestId === 'string' ? data.requestId.trim() : '';
+            addMessage(id && !/\bRef:\s*/i.test(text) ? `${text} (Ref: ${id})` : text, 'error');
+          }
         });
       }
 
@@ -934,15 +938,24 @@
           }
         });
 
+        function withUiSupportRef(message, requestId) {
+          const text = String(message || '').trim();
+          const id = typeof requestId === 'string' ? requestId.trim() : '';
+          if (!text) return id ? `Ref: ${id}` : '';
+          if (!id || /\bRef:\s*/i.test(text)) return text;
+          return `${text} (Ref: ${id})`;
+        }
+
         // Listen for speech errors
         whysperAPI.onSpeechError((event, data) => {
           if (data && data.error) {
             setProcessing(false);
+            const shown = withUiSupportRef(data.error, data.requestId);
             if (data.mode === 'local-fallback') {
               activeSpeechMode = 'local';
-              addMessage(`${data.error}`, 'system');
+              addMessage(shown, 'system');
             } else {
-              addMessage(data.error, 'error');
+              addMessage(shown, 'error');
             }
             isCaptureStarting = false;
             isCaptureStopping = false;
@@ -963,7 +976,7 @@
                 : /API_UNREACHABLE|API is unreachable|Cannot reach API|ECONNREFUSED|ETIMEDOUT/i.test(raw)
                   ? 'Managed AI API is unreachable. Check your network, or wait ~30s for the server to wake up, then try again.'
                   : raw;
-              addMessage(`LLM Error: ${friendly}`, 'error');
+              addMessage(`LLM Error: ${withUiSupportRef(friendly, data.requestId)}`, 'error');
               removeStreamingMessagesForRequest(data.requestId);
               if (lastSubmittedQuestion && !messageInput.value.trim()) {
                 messageInput.value = lastSubmittedQuestion;

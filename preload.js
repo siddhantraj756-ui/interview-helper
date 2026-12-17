@@ -22,7 +22,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   cancelActiveProcessing: () => ipcRenderer.invoke('cancel-active-processing'),
   discardPendingSpeechTranscripts: () => ipcRenderer.invoke('discard-pending-speech-transcripts'),
   sendAudioChunk: (buffer) => ipcRenderer.send('audio-chunk', { buffer }),
-  reportAudioCaptureError: (message) => ipcRenderer.send('audio-capture-error', String(message || 'System audio capture failed')),
+  reportAudioCaptureError: (message, requestId = null) => ipcRenderer.send('audio-capture-error', {
+    message: String(message || 'System audio capture failed'),
+    requestId: typeof requestId === 'string' ? requestId : null,
+  }),
   reportSystemAudioCaptureReady: (details) => ipcRenderer.send('system-audio-capture-ready', details || {}),
   reportSystemAudioCaptureStopped: (requestId) => ipcRenderer.send('audio-capture-stopped', requestId),
   reportAudioPerformanceEvent: (requestId, stage) => ipcRenderer.send('report-audio-performance-event', { requestId, stage }),
