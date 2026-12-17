@@ -777,6 +777,28 @@ class MainWindowUI {
         return navigator.platform.toLowerCase().includes('win');
     }
 
+    _windowsSystemAudioHelp() {
+        return 'OpenCluely listens to system audio on Windows (not the microphone). Allow OpenCluely when prompted to share your screen/system audio, then tap the mic again.';
+    }
+
+    _friendlyAudioCaptureError(error, { microphoneRequested = false } = {}) {
+        const name = String(error?.name || '');
+        const message = String(error?.message || error || 'Audio capture failed');
+        const denied = name === 'NotAllowedError'
+            || /notallowed|permission|denied|not allowed/i.test(`${name} ${message}`);
+        if (this._usesWindowsLoopback() && !microphoneRequested) {
+            if (denied) return this._windowsSystemAudioHelp();
+            if (/did not provide a live audio track|ended before capture was ready|system audio capture permissions/i.test(message)) {
+                return `${message} ${this._windowsSystemAudioHelp()}`;
+            }
+            return message;
+        }
+        if (denied) {
+            return 'Microphone access was blocked. Allow microphone permission for OpenCluely in System Settings, then try again.';
+        }
+        return message;
+    }
+
     /**
      * Acquire audio for speech: Windows uses system-wide display-media loopback;
      * macOS/Linux use the microphone via getUserMedia (Electron has no loopback).
@@ -850,7 +872,7 @@ class MainWindowUI {
                 throw new Error(
                     microphoneRequested
                         ? 'Microphone did not provide a live audio track. Check microphone permissions in System Settings.'
-                        : 'System audio loopback did not provide a live audio track. Check system audio capture permissions.'
+                        : `System audio loopback did not provide a live audio track. ${this._windowsSystemAudioHelp()}`
                 );
             }
             if (stopVideoTracks) {
@@ -929,7 +951,7 @@ class MainWindowUI {
                 throw new Error(
                     microphoneRequested
                         ? 'Microphone ended before capture was ready.'
-                        : 'System audio loopback ended before capture was ready.'
+                        : `System audio loopback ended before capture was ready. ${this._windowsSystemAudioHelp()}`
                 );
             }
             this._captureActive = true;
@@ -966,7 +988,10 @@ class MainWindowUI {
                 stack: error.stack
             });
             if (stillCurrent && !aborted && window.electronAPI && window.electronAPI.reportAudioCaptureError) {
-                window.electronAPI.reportAudioCaptureError(`${error.name || 'Error'}: ${error.message}`);
+                const friendly = this._friendlyAudioCaptureError(error, {
+                    microphoneRequested: !this._usesWindowsLoopback(),
+                });
+                window.electronAPI.reportAudioCaptureError(friendly, requestId || this._captureRequestId);
             }
             if (stillCurrent && !aborted) {
                 try {

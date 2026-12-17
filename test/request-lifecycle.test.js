@@ -4,6 +4,7 @@ const {
   RequestLifecycle,
   mergeAbortSignals,
   isAbortError,
+  withSupportRef,
 } = require('../src/services/request-lifecycle');
 
 describe('RequestLifecycle', () => {
@@ -64,6 +65,12 @@ describe('abort helpers', () => {
     assert.equal(merged.aborted, false);
     b.abort('stop');
     assert.equal(merged.aborted, true);
+  });
+
+  it('withSupportRef appends Ref once', () => {
+    assert.equal(withSupportRef('Audio failed', 'abc-123'), 'Audio failed (Ref: abc-123)');
+    assert.equal(withSupportRef('Audio failed (Ref: abc-123)', 'abc-123'), 'Audio failed (Ref: abc-123)');
+    assert.equal(withSupportRef('Audio failed', null), 'Audio failed');
   });
 });
 

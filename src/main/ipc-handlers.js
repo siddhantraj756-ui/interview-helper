@@ -1,6 +1,7 @@
 const { randomUUID } = require("crypto");
 const { ipcMain, globalShortcut, BrowserWindow } = require("electron");
 const { extractPdfText } = require("./pdf-text");
+const { withSupportRef } = require("../services/request-lifecycle");
 
 /**
  * Register all Electron IPC handlers for the desktop app.
@@ -42,7 +43,7 @@ function registerIpcHandlers(ctrl, deps) {
       return ctrl.refreshSpeechAvailability();
     });
 
-    ipcMain.handle("start-speech-recognition", async (event) => {
+    ipcMain.handle("start-speech-recognition", async (event, requestId = null) => {
       const sourceWindow = ctrl.getApplicationWindowType(event.sender);
       if (!ctrl.isTrustedAppContents(event.sender) || !["main", "chat"].includes(sourceWindow)) {
         logger.warn("Rejected speech toggle from untrusted window", {
@@ -53,9 +54,10 @@ function registerIpcHandlers(ctrl, deps) {
       }
       logger.info("System audio capture armed by app toggle", {
         sourceWindow,
-        senderId: event.sender.id
+        senderId: event.sender.id,
+        requestId: typeof requestId === "string" ? requestId : null,
       });
-      return ctrl.startSpeechCapture();
+      return ctrl.startSpeechCapture(typeof requestId === "string" ? requestId : null);
     });
 
     ipcMain.handle("stop-speech-recognition", async (event, options = {}) => {
@@ -197,7 +199,7 @@ function registerIpcHandlers(ctrl, deps) {
       }
     });
 
-    ipcMain.on("audio-capture-error", (event, message) => {
+    ipcMain.on("audio-capture-error", (event, payload) => {
       const mainWindow = windowManager.getWindow("main");
       if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
         logger.warn("Ignored audio capture error from an unexpected renderer", {
@@ -205,11 +207,48 @@ function registerIpcHandlers(ctrl, deps) {
         });
         return;
       }
+      const message = typeof payload === "string"
+        ? payload
+        : (payload?.message || "unknown error");
+      const requestId = (typeof payload === "object" && payload?.requestId)
+        || ctrl._activeAudioRequestId
+        || null;
       ctrl._systemAudioCaptureArmed = false;
-      logger.error("Renderer system audio capture failed", { error: String(message || "unknown error") });
-      windowManager.broadcastToAllWindows("speech-error", {
-        error: `Audio capture failed: ${String(message || 'unknown error')}`
+      logger.error("Renderer system audio capture failed", {
+        error: String(message),
+        requestId,
       });
+      windowManager.broadcastToAllWindows("speech-error", {
+        error: withSupportRef(String(message), requestId),
+        requestId,
+      });
+    });
+
+    ipcMain.on("audio-capture-stopped", (event, requestId) => {
+      const mainWindow = windowManager.getWindow("main");
+      if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+        return;
+      }
+      const id = typeof requestId === "string" ? requestId : ctrl._activeAudioRequestId;
+      if (id && ctrl.performanceTracker?.recordStage) {
+        try {
+          ctrl.performanceTracker.recordStage(id, "audio_capture_stopped");
+        } catch (_) { /* ignore */ }
+      }
+    });
+
+    ipcMain.on("report-audio-performance-event", (event, payload = {}) => {
+      const mainWindow = windowManager.getWindow("main");
+      if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+        return;
+      }
+      const id = payload?.requestId || ctrl._activeAudioRequestId;
+      const stage = payload?.stage;
+      if (id && stage && ctrl.performanceTracker?.recordStage) {
+        try {
+          ctrl.performanceTracker.recordStage(id, stage);
+        } catch (_) { /* ignore */ }
+      }
     });
 
     ipcMain.on("system-audio-capture-ready", (event, details = {}) => {

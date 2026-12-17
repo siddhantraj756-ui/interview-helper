@@ -108,8 +108,18 @@ function isAbortError(error) {
   return /aborted|abort(ed)?|cancelled|canceled/i.test(message);
 }
 
+/** Append a short support Ref so logs and chat errors can be correlated. */
+function withSupportRef(message, requestId) {
+  const text = String(message || '').trim();
+  const id = typeof requestId === 'string' ? requestId.trim() : '';
+  if (!text) return id ? `Ref: ${id}` : '';
+  if (!id || /\bRef:\s*/i.test(text)) return text;
+  return `${text} (Ref: ${id})`;
+}
+
 module.exports = {
   RequestLifecycle,
   mergeAbortSignals,
   isAbortError,
+  withSupportRef,
 };
