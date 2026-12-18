@@ -1,3 +1,8 @@
 package.json
 package-lock.json
 node_modules
+wrangler.toml
+wrangler.json
+wrangler.jsonc
+opencluely-assets-worker.js
+.assetsignore

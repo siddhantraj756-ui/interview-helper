@@ -1,7 +1,7 @@
 {
   "name": "opencluely-webapp",
   "private": true,
-  "description": "Static marketing site for OpenCluely (no framework build step)",
+  "description": "Static marketing site for OpenCluely (Cloudflare Workers assets)",
   "scripts": {
     "build": "node ../scripts/validate-webapp.js",
     "validate": "node ../scripts/validate-webapp.js"

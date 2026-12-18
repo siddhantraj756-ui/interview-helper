@@ -1,0 +1,14 @@
+# webapp/ layout (Cloudflare Root directory = "webapp")
+name = "interview-helper"
+account_id = "2015e9a445c1a36b887f26302fe48c25"
+main = "./opencluely-assets-worker.js"
+compatibility_date = "2025-12-01"
+workers_dev = true
+
+[assets]
+directory = "."
+binding = "ASSETS"
+html_handling = "auto-trailing-slash"
+not_found_handling = "404-page"
+
+[previews]
