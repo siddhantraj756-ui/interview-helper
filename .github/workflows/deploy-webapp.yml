@@ -1,0 +1,48 @@
+name: Deploy Webapp
+
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - "webapp/**"
+      - "scripts/validate-webapp.js"
+      - "wrangler.toml"
+      - ".github/workflows/deploy-webapp.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate static webapp
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate webapp assets + JSON-LD
+        run: node scripts/validate-webapp.js
+
+  deploy:
+    name: Deploy to Cloudflare Pages
+    needs: validate
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Deploy webapp/
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy webapp --project-name=interview-helper --commit-dirty=true
+        # If secrets are missing, this job fails with a clear auth error.
+        # Add CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID in repo Settings → Secrets.

@@ -6,9 +6,9 @@
 
 # TEAM
 
-  Developer & maintainer: TechyCSR
-  Site: https://techycsr.dev
-  GitHub: https://github.com/TechyCSR
+  Developer & maintainer: Kodrise Tech
+  Site: https://www.kodrise.com/
+  GitHub: https://github.com/siddhantraj756-ui/interview-helper
 
 # SITE
 

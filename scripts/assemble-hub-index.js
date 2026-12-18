@@ -211,7 +211,7 @@ ${settingsMarkup}
         </table>
         <div class="shortcuts-footer">
           <span>Tip: Use the bar buttons for Chat and Settings — shortcuts are optional.</span>
-          <a href="https://techycsr.dev" target="_blank" rel="noreferrer noopener">Made by @TechyCSR</a>
+          <a href="https://www.kodrise.com/" target="_blank" rel="noreferrer noopener">Made by Kodrise Tech</a>
         </div>
       </div>
     </div>

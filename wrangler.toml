@@ -1,0 +1,7 @@
+# Cloudflare Pages / Workers static site for the marketing webapp.
+# Dashboard tip: if Git auto-build is enabled, set Root directory = webapp
+# and Build command empty (or `npm run build` inside webapp/). Do NOT run
+# the repo-root `npm run build` (that is electron-builder and will fail).
+name = "interview-helper"
+compatibility_date = "2025-12-01"
+pages_build_output_dir = "webapp"

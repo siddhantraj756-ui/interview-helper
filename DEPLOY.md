@@ -145,3 +145,39 @@ GitHub Actions builds macOS on `macos-latest` when you push a `v*` tag
 
 Unsigned DMGs need Right-click → Open the first time (Gatekeeper).
 Apple Developer signing + notarization removes that warning later.
+
+## Marketing webapp (Cloudflare)
+
+Static site lives in [`webapp/`](webapp/). There is **no Electron build** for it.
+
+Local check:
+
+```bash
+node scripts/validate-webapp.js
+```
+
+GitHub Action [`.github/workflows/deploy-webapp.yml`](.github/workflows/deploy-webapp.yml):
+
+1. Validates HTML / JSON-LD / required assets on every push that touches `webapp/`
+2. On `main`, deploys `webapp/` to Cloudflare Pages project `interview-helper`
+
+Repo secrets required for deploy:
+
+- `CLOUDFLARE_API_TOKEN`
+- `CLOUDFLARE_ACCOUNT_ID`
+
+### If Cloudflare Git auto-build keeps failing
+
+The marketing site is often connected to this whole monorepo. If the Pages project runs the **repo-root** `npm run build`, that is **electron-builder** and will fail every push.
+
+Fix in the Cloudflare dashboard:
+
+| Setting | Value |
+|--------|--------|
+| Root directory | `webapp` |
+| Build command | empty, or `npm run build` (uses `webapp/package.json` → validate only) |
+| Output directory | `/` (or leave default for static root) |
+
+Or turn off Git auto-build and rely on the GitHub Action + Wrangler deploy above.
+
+See also root [`wrangler.toml`](wrangler.toml) (`pages_build_output_dir = "webapp"`).

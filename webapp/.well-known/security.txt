@@ -2,7 +2,7 @@
 # https://interview-helper.siddhant-raj756.workers.dev/.well-known/security.txt
 # Format: https://securitytxt.org/
 
-Contact: mailto:security@opencluely.techycsr.dev
+Contact: mailto:hr@kodrise.com
 Contact: https://github.com/siddhantraj756-ui/interview-helper/security/advisories/new
 Contact: https://github.com/siddhantraj756-ui/interview-helper/issues
 
