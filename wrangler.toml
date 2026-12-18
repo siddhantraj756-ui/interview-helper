@@ -1,12 +1,9 @@
-# Cloudflare Workers Builds deploys this as a static-assets Worker
-# (not Pages). Do NOT use pages_build_output_dir — Workers Builds runs
-# `wrangler deploy` and serves [assets].directory.
+# Cloudflare Workers Builds — static marketing site (webapp/).
+# Production (main):  npx wrangler deploy
+# PR / other branches: npx wrangler preview  → requires empty [previews]
 #
-# Dashboard (Workers → interview-helper → Settings → Builds):
-#   Root directory:  (repo root)
-#   Build command:   empty  OR  node scripts/validate-webapp.js
-#   Deploy command:  npx wrangler deploy
-# Never set Build command to `npm run build` — that is electron-builder.
+# Dashboard Build command: leave empty, OR node scripts/validate-webapp.js
+# Never use repo-root `npm run build` (that is electron-builder).
 name = "interview-helper"
 compatibility_date = "2025-12-01"
 workers_dev = true
@@ -15,3 +12,7 @@ workers_dev = true
 directory = "./webapp"
 html_handling = "auto-trailing-slash"
 not_found_handling = "404-page"
+
+# Required for Workers Builds preview checks on non-main branches / PRs.
+# Can be empty when Preview inherits top-level assets with no extra bindings.
+[previews]

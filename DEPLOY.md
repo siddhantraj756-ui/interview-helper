@@ -158,7 +158,8 @@ Local check:
 node scripts/validate-webapp.js
 ```
 
-Config: root [`wrangler.toml`](wrangler.toml) — assets-only Worker serving `./webapp`.
+Config: root [`wrangler.toml`](wrangler.toml) — assets-only Worker serving `./webapp`,
+plus an empty `[previews]` block so PR checks can run `npx wrangler preview`.
 
 GitHub Action [`.github/workflows/deploy-webapp.yml`](.github/workflows/deploy-webapp.yml)
 validates the site on pushes that touch `webapp/`. The Cloudflare GitHub App
@@ -173,12 +174,14 @@ Workers → **interview-helper** → Settings → Builds:
 | Root directory | *(repo root — leave empty)* |
 | Build command | **empty**, or `node scripts/validate-webapp.js` |
 | Deploy command | `npx wrangler deploy` (default) |
+| Preview command | `npx wrangler preview` (default) |
 
-**Never** set Build command to `npm run build` — that is electron-builder and
-fails every push.
+If Build command is still `npm run build`, that is OK now: under `WORKERS_CI=1`
+it only validates the webapp (see `scripts/cf-webapp-build.js`). Local Electron
+installers use `npm run build:electron`.
 
-### Why the check used to fail in ~6s
+### Why the PR check failed in ~6–8s
 
-`pages_build_output_dir` is for **Pages**. This project is a **Worker**, so
-Workers Builds ignored that and could not deploy static files. Use `[assets]`
-instead (already set in `wrangler.toml`).
+1. Wrong Pages key (`pages_build_output_dir`) on a **Workers** project.
+2. Missing empty `[previews]` — Workers Builds runs `wrangler preview` on
+   non-`main` branches and exits immediately without that block.

@@ -86,7 +86,7 @@ detect_os() {
     macos) PLATFORM_BUILD_SCRIPT="build:mac" ;;
     windows) PLATFORM_BUILD_SCRIPT="build:win" ;;
     linux) PLATFORM_BUILD_SCRIPT="build:linux" ;;
-    *) PLATFORM_BUILD_SCRIPT="build" ;;
+    *) PLATFORM_BUILD_SCRIPT="build:electron" ;;
   esac
 
   case "$OS_NAME" in
