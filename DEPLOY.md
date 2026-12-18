@@ -146,9 +146,11 @@ GitHub Actions builds macOS on `macos-latest` when you push a `v*` tag
 Unsigned DMGs need Right-click → Open the first time (Gatekeeper).
 Apple Developer signing + notarization removes that warning later.
 
-## Marketing webapp (Cloudflare)
+## Marketing webapp (Cloudflare Workers)
 
-Static site lives in [`webapp/`](webapp/). There is **no Electron build** for it.
+Static site lives in [`webapp/`](webapp/). Cloudflare connects this repo as a
+**Workers Builds** project named `interview-helper` (not Pages). There is
+**no Electron build** for the site.
 
 Local check:
 
@@ -156,28 +158,27 @@ Local check:
 node scripts/validate-webapp.js
 ```
 
-GitHub Action [`.github/workflows/deploy-webapp.yml`](.github/workflows/deploy-webapp.yml):
+Config: root [`wrangler.toml`](wrangler.toml) — assets-only Worker serving `./webapp`.
 
-1. Validates HTML / JSON-LD / required assets on every push that touches `webapp/`
-2. On `main`, deploys `webapp/` to Cloudflare Pages project `interview-helper`
+GitHub Action [`.github/workflows/deploy-webapp.yml`](.github/workflows/deploy-webapp.yml)
+validates the site on pushes that touch `webapp/`. The Cloudflare GitHub App
+runs the real deploy (`Workers Builds: interview-helper`).
 
-Repo secrets required for deploy:
+### Required Cloudflare dashboard settings
 
-- `CLOUDFLARE_API_TOKEN`
-- `CLOUDFLARE_ACCOUNT_ID`
-
-### If Cloudflare Git auto-build keeps failing
-
-The marketing site is often connected to this whole monorepo. If the Pages project runs the **repo-root** `npm run build`, that is **electron-builder** and will fail every push.
-
-Fix in the Cloudflare dashboard:
+Workers → **interview-helper** → Settings → Builds:
 
 | Setting | Value |
 |--------|--------|
-| Root directory | `webapp` |
-| Build command | empty, or `npm run build` (uses `webapp/package.json` → validate only) |
-| Output directory | `/` (or leave default for static root) |
+| Root directory | *(repo root — leave empty)* |
+| Build command | **empty**, or `node scripts/validate-webapp.js` |
+| Deploy command | `npx wrangler deploy` (default) |
 
-Or turn off Git auto-build and rely on the GitHub Action + Wrangler deploy above.
+**Never** set Build command to `npm run build` — that is electron-builder and
+fails every push.
 
-See also root [`wrangler.toml`](wrangler.toml) (`pages_build_output_dir = "webapp"`).
+### Why the check used to fail in ~6s
+
+`pages_build_output_dir` is for **Pages**. This project is a **Worker**, so
+Workers Builds ignored that and could not deploy static files. Use `[assets]`
+instead (already set in `wrangler.toml`).

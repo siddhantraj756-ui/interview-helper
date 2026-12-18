@@ -29,20 +29,20 @@ jobs:
       - name: Validate webapp assets + JSON-LD
         run: node scripts/validate-webapp.js
 
+  # Optional backup deploy. Primary deploy is Cloudflare Workers Builds
+  # (GitHub App check: "Workers Builds: interview-helper").
   deploy:
-    name: Deploy to Cloudflare Pages
+    name: Deploy Worker (optional)
     needs: validate
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && vars.ENABLE_GH_WORKER_DEPLOY == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Deploy webapp/
+      - name: Deploy with wrangler
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy webapp --project-name=interview-helper --commit-dirty=true
-        # If secrets are missing, this job fails with a clear auth error.
-        # Add CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID in repo Settings → Secrets.
+          command: deploy

@@ -1,7 +1,17 @@
-# Cloudflare Pages / Workers static site for the marketing webapp.
-# Dashboard tip: if Git auto-build is enabled, set Root directory = webapp
-# and Build command empty (or `npm run build` inside webapp/). Do NOT run
-# the repo-root `npm run build` (that is electron-builder and will fail).
+# Cloudflare Workers Builds deploys this as a static-assets Worker
+# (not Pages). Do NOT use pages_build_output_dir — Workers Builds runs
+# `wrangler deploy` and serves [assets].directory.
+#
+# Dashboard (Workers → interview-helper → Settings → Builds):
+#   Root directory:  (repo root)
+#   Build command:   empty  OR  node scripts/validate-webapp.js
+#   Deploy command:  npx wrangler deploy
+# Never set Build command to `npm run build` — that is electron-builder.
 name = "interview-helper"
 compatibility_date = "2025-12-01"
-pages_build_output_dir = "webapp"
+workers_dev = true
+
+[assets]
+directory = "./webapp"
+html_handling = "auto-trailing-slash"
+not_found_handling = "404-page"
