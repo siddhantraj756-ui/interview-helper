@@ -120,7 +120,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('install-progress', wrapped);
     return () => ipcRenderer.removeListener('install-progress', wrapped);
   },
-  updateAppIcon: (iconKey) => ipcRenderer.invoke('update-app-icon', iconKey),
   updateActiveSkill: (skill) => ipcRenderer.invoke('update-active-skill', skill),
   restartAppForStealth: () => ipcRenderer.invoke('restart-app-for-stealth'),
   closeWindow: () => ipcRenderer.invoke('close-window'),

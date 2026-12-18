@@ -323,6 +323,7 @@ class WindowManager {
       },
       show: false, // Never show during creation, use showOnCurrentDesktop instead
       title: windowConfig.title,
+      icon: config.get('app.icon'),
       skipTaskbar: true,
       alwaysOnTop: true,
       visibleOnAllWorkspaces: true,

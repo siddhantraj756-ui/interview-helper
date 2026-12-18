@@ -25,6 +25,7 @@ const { normalizeCodingLanguage, normalizeActiveSkill } = require('./selection-v
  */
 
 const http  = require('http');
+const fs    = require('fs');
 const os    = require('os');
 const path  = require('path');
 const crypto = require('crypto');
@@ -37,12 +38,15 @@ const { EventEmitter } = require('events');
 // ── Inline control panel HTML ─────────────────────────────────────────────────
 // Served as a single file; uses Marked + Prism via CDN so no build step is
 // needed.  The WebSocket URL is injected at serve-time.
+const owl = fs.readFileSync(path.join(__dirname, '../../assests/branding/listening-owl.svg'), 'base64');
+const iconUrl = `data:image/svg+xml;base64,${owl}`;
 const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>OpenCluely · Remote Control</title>
+<link rel="icon" type="image/svg+xml" href="${iconUrl}" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css" />
@@ -96,6 +100,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
   }
+  .app-icon { vertical-align: middle; margin-right: 0.35em; }
   #pin-screen p { color: var(--text-dim); text-align: center; max-width: 320px; }
   #pin-input {
     width: 200px;
@@ -448,7 +453,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
 
 <!-- PIN screen -->
 <div id="pin-screen">
-  <h1>🔐 OpenCluely</h1>
+  <h1><img class="app-icon" src="${iconUrl}" width="36" height="36" alt="">OpenCluely</h1>
   <p>Enter the PIN shown in the terminal on the host machine to connect.</p>
   <input id="pin-input" type="password" maxlength="8" placeholder="••••••" autocomplete="off" />
   <div id="pin-error"></div>
@@ -458,7 +463,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
 <div id="app">
   <!-- Status bar -->
   <div id="status-bar">
-    <span class="logo">OpenCluely</span>
+    <span class="logo"><img class="app-icon" src="${iconUrl}" width="22" height="22" alt="">OpenCluely</span>
     <div class="status-dot connecting" id="conn-dot" title="Connection status"></div>
     <span id="status-label">Connecting…</span>
     <span class="badge active" id="skill-badge">DSA</span>

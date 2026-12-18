@@ -12,6 +12,8 @@ class ConfigManager {
     this.config = {
       app: {
         name: 'OpenCluely',
+        appUserModelId: 'com.opencluely.app',
+        icon: path.join(__dirname, '../../assests/branding/listening-owl.png'),
         version: '1.0.0',
         processTitle: 'OpenCluely',
         dataDir: this.appDataDir,

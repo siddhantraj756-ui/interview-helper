@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <title>Listening owl</title>
+  <defs>
+    <linearGradient id="mint" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#92FAC4"/>
+      <stop offset="1" stop-color="#18E8D6"/>
+    </linearGradient>
+  </defs>
+  <rect width="16" height="16" rx="3.5" fill="#0D172B"/>
+  <path fill="url(#mint)" fill-rule="evenodd" d="
+    M8 4 Q7 3.45 5.25 3.35 Q3.5 3.25 2.5 2.1 Q2 3.8 3.4 4.85
+    Q2 6.35 2 7.9 Q2 9.95 4.65 10.85 Q5 11 5 11.35 V12.15
+    A.6 .6 0 0 0 6.2 12.15 V10.75 A.45 .45 0 0 1 7.1 10.75 V13.2
+    A.9 .9 0 0 0 8.9 13.2 V10.75 A.45 .45 0 0 1 9.8 10.75 V12.15
+    A.6 .6 0 0 0 11 12.15 V11.35 Q11 11 11.35 10.85 Q14 9.95 14 7.9
+    Q14 6.35 12.6 4.85 Q14 3.8 13.5 2.1 Q12.5 3.25 10.75 3.35 Q9 3.45 8 4 Z
+    M3.6 5.5 Q4.05 5.65 5.35 5.65 C6.5 5.65 7.2 6.4 7.2 7.4
+    A1.8 1.8 0 1 1 4.1 6.15 Z
+    M12.4 5.5 Q11.95 5.65 10.65 5.65 C9.5 5.65 8.8 6.4 8.8 7.4
+    A1.8 1.8 0 1 0 11.9 6.15 Z
+    M7.1 8.6 H8.9 L8 10 Z"/>
+  <g fill="#FFF6DB"><circle cx="5.5" cy="7.5" r=".81"/><circle cx="10.5" cy="7.5" r=".81"/></g>
+</svg>

@@ -960,10 +960,6 @@ function registerIpcHandlers(ctrl, deps) {
       return ctrl.saveSettings(settings);
     });
 
-    ipcMain.handle("update-app-icon", (event, iconKey) => {
-      return ctrl.updateAppIcon(iconKey);
-    });
-
     ipcMain.handle("update-active-skill", (event, skill) => {
       return ctrl.activateSkill(skill, "skill-changed");
     });

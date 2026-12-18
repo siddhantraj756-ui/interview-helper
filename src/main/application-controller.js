@@ -193,6 +193,11 @@ class ApplicationController {
   }
 
   setupStealth() {
+    // Match the installer shortcuts even when the window title changes.
+    if (process.platform === "win32") {
+      app.setAppUserModelId(config.get("app.appUserModelId"));
+    }
+
     if (config.get("stealth.disguiseProcess")) {
       process.title = config.get("app.processTitle");
     }
@@ -400,6 +405,12 @@ class ApplicationController {
     this.starting = true;
     this.registerAuthProtocol();
 
+    // Packaged apps inherit the .icns from the bundle. In development
+    // Electron would otherwise display its own Dock icon.
+    if (process.platform === "darwin" && !app.isPackaged && app.dock) {
+      app.dock.setIcon(config.get("app.icon"));
+    }
+
     // Force stealth mode IMMEDIATELY when app is ready
     app.setName("Terminal ");
     process.title = "Terminal ";
@@ -460,8 +471,8 @@ class ApplicationController {
       await windowManager.initializeWindows({ showMainWindow: !isFirstRun });
       this.setupGlobalShortcuts();
 
-      // Initialize default stealth mode with terminal icon
-      this.updateAppIcon("terminal");
+      // Keep the existing window titles independent of the application icon.
+      this.updateAppName("Terminal ");
 
       this.starting = false;
       this.isReady = true;
@@ -2097,8 +2108,6 @@ class ApplicationController {
     return {
       codingLanguage: this.codingLanguage || "cpp",
       activeSkill: this.activeSkill || "dsa",
-      appIcon: this.appIcon || "terminal",
-      selectedIcon: this.appIcon || "terminal",
       windowGap: windowManager.windowGap,
 
       speechProvider: speechService.provider || "whisper",
@@ -2147,13 +2156,6 @@ class ApplicationController {
       }
       if (settings.activeSkill) {
         this.activateSkill(settings.activeSkill, "skill-updated");
-      }
-      if (settings.appIcon) {
-        this.appIcon = settings.appIcon;
-      }
-      if (settings.selectedIcon) {
-        this.appIcon = settings.selectedIcon;
-        this.updateAppIcon(settings.selectedIcon);
       }
       if (settings.windowGap !== undefined) {
         const gap = Number(settings.windowGap);
@@ -2326,93 +2328,7 @@ class ApplicationController {
     return persistEnvUpdatesToDisk(updates, { logger });
   }
 
-  updateAppIcon(iconKey) {
-    try {
-      const { app } = require("electron");
-      const path = require("path");
-      const fs = require("fs");
-
-      // Icon mapping for available icons in assests/icons folder
-      const iconPaths = {
-        terminal: "assests/icons/terminal.png",
-        activity: "assests/icons/activity.png",
-        settings: "assests/icons/settings.png",
-      };
-
-      // App name mapping for stealth mode
-      const appNames = {
-        terminal: "Terminal ",
-        activity: "Activity Monitor ",
-        settings: "System Settings ",
-      };
-
-      const iconPath = iconPaths[iconKey];
-      const appName = appNames[iconKey];
-
-      if (!iconPath) {
-        logger.error("Invalid icon key", { iconKey });
-        return { success: false, error: "Invalid icon key" };
-      }
-
-      const fullIconPath = path.resolve(APP_ROOT, iconPath);
-
-      if (!fs.existsSync(fullIconPath)) {
-        logger.error("Icon file not found", {
-          iconKey,
-          iconPath: fullIconPath,
-        });
-        return { success: false, error: "Icon file not found" };
-      }
-
-      // Set app icon for dock/taskbar
-      if (process.platform === "darwin") {
-        // macOS - update dock icon (only if dock is available)
-        if (app.dock) {
-          app.dock.setIcon(fullIconPath);
-
-          // Force dock refresh with multiple attempts
-          const retryDockIcon = () => {
-            try { app.dock.setIcon(fullIconPath); } catch (_) { /* dock may not exist */ }
-          };
-          setTimeout(retryDockIcon, 100);
-          setTimeout(retryDockIcon, 500);
-        }
-      } else {
-        // Windows/Linux - update overlay/chat icons only. Applying setIcon to
-        // Settings/onboarding can force a visible taskbar entry that hangs the UI.
-        windowManager.windows.forEach((window, type) => {
-          if (!window || window.isDestroyed()) return;
-          if (type === "settings" || type === "onboarding") return;
-          try {
-            window.setIcon(fullIconPath);
-            window.setSkipTaskbar(true);
-          } catch (_) { /* ignore */ }
-        });
-      }
-
-      // Update app name for stealth mode
-      this.updateAppName(appName, iconKey);
-
-      logger.info("App icon and name updated successfully", {
-        iconKey,
-        appName,
-        iconPath: fullIconPath,
-        platform: process.platform,
-        fileExists: fs.existsSync(fullIconPath),
-      });
-
-      this.appIcon = iconKey;
-      return { success: true };
-    } catch (error) {
-      logger.error("Failed to update app icon", {
-        error: error.message,
-        stack: error.stack,
-      });
-      return { success: false, error: error.message };
-    }
-  }
-
-  updateAppName(appName, iconKey) {
+  updateAppName(appName) {
     try {
       const { app } = require("electron");
 
@@ -2427,18 +2343,7 @@ class ApplicationController {
         // Clear dock badge and reset
         if (app.dock) {
           app.dock.setBadge("");
-          // Force dock refresh
-          setTimeout(() => {
-            app.dock.setIcon(
-              path.resolve(APP_ROOT, `assests/icons/${iconKey}.png`)
-            );
-          }, 50);
         }
-      }
-
-      // Set app user model ID for Windows taskbar grouping (Windows only)
-      if (process.platform === "win32") {
-        app.setAppUserModelId(`${appName.trim()}-${iconKey}`);
       }
 
       // Update all window titles to match the new app name
@@ -2470,7 +2375,6 @@ class ApplicationController {
         appName,
         processTitle: process.title,
         appGetName: app.getName(),
-        iconKey,
         platform: process.platform,
       });
     } catch (error) {
