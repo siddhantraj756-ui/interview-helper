@@ -24,9 +24,9 @@
     "postinstall": "electron-builder install-app-deps"
   },
   "author": {
-    "name": "TechyCSR",
-    "email": "info@techycsr.dev",
-    "url": "https://techycsr.dev"
+    "name": "Kodrise Tech",
+    "email": "hr@kodrise.com",
+    "url": "https://www.kodrise.com/"
   },
   "repository": {
     "type": "git",

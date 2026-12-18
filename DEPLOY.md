@@ -145,3 +145,40 @@ GitHub Actions builds macOS on `macos-latest` when you push a `v*` tag
 
 Unsigned DMGs need Right-click → Open the first time (Gatekeeper).
 Apple Developer signing + notarization removes that warning later.
+
+## Marketing webapp (Cloudflare Workers)
+
+Static site lives in [`webapp/`](webapp/). Cloudflare connects this repo as a
+**Workers Builds** project named `interview-helper` (not Pages). There is
+**no Electron build** for the site.
+
+Local check:
+
+```bash
+node scripts/validate-webapp.js
+```
+
+Config: root [`wrangler.toml`](wrangler.toml) — assets-only Worker serving `./webapp`.
+
+GitHub Action [`.github/workflows/deploy-webapp.yml`](.github/workflows/deploy-webapp.yml)
+validates the site on pushes that touch `webapp/`. The Cloudflare GitHub App
+runs the real deploy (`Workers Builds: interview-helper`).
+
+### Required Cloudflare dashboard settings
+
+Workers → **interview-helper** → Settings → Builds:
+
+| Setting | Value |
+|--------|--------|
+| Root directory | *(repo root — leave empty)* |
+| Build command | **empty**, or `node scripts/validate-webapp.js` |
+| Deploy command | `npx wrangler deploy` (default) |
+
+**Never** set Build command to `npm run build` — that is electron-builder and
+fails every push.
+
+### Why the check used to fail in ~6s
+
+`pages_build_output_dir` is for **Pages**. This project is a **Worker**, so
+Workers Builds ignored that and could not deploy static files. Use `[assets]`
+instead (already set in `wrangler.toml`).

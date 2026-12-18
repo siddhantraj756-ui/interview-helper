@@ -1,0 +1,9 @@
+{
+  "name": "opencluely-webapp",
+  "private": true,
+  "description": "Static marketing site for OpenCluely (no framework build step)",
+  "scripts": {
+    "build": "node ../scripts/validate-webapp.js",
+    "validate": "node ../scripts/validate-webapp.js"
+  }
+}

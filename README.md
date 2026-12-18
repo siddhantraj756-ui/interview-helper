@@ -232,6 +232,6 @@ Released under the MIT License. See [LICENSE](LICENSE) for details.
 
 <div align="center">
 
-Built by [TechyCSR](https://techycsr.dev). If OpenCluely helped you, consider giving it a star ⭐
+Built by [Kodrise Tech](https://www.kodrise.com/). If OpenCluely helped you, consider giving it a star ⭐
 
 </div> -->
