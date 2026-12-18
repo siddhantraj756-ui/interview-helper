@@ -1,7 +1,7 @@
 {
   "name": "OpenCluely — Invisible AI Interview Copilot",
   "short_name": "OpenCluely",
-  "description": "The free, open-source AI interview copilot that stays invisible to Zoom, Meet, Teams, Discord, and OBS screen sharing.",
+  "description": "Invisible AI interview copilot. Free BYOK (OpenAI or Gemini) or OpenCluely Pro Managed AI. Hidden from Zoom, Meet, Teams, Discord, and OBS on Windows and macOS.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

@@ -1,102 +1,49 @@
 # OpenCluely - AI guidance
-> The free, open-source invisible AI interview copilot and Cluely alternative.
-> Real-time AI help during technical interviews on a stealth overlay that screen
-> sharing cannot see.
+> Invisible AI interview copilot. Free BYOK (OpenAI or Gemini) or OpenCluely Pro
+> Managed AI (₹499 / 30 days). Stealth overlay for screen sharing on Windows and macOS.
 
 ## What this is
 
-OpenCluely is a free, open-source Electron desktop app that places a small
-overlay on your screen that recording and conferencing tools do not capture.
-You can speak a question or take a screenshot, and the AI (powered by Google
-Gemini) answers in real time. The answer streams into a floating window and
-an optional chat panel with clean code blocks and syntax highlighting.
+OpenCluely is an open-source Electron desktop app with a stealth overlay that
+recording and conferencing tools do not capture on Windows and macOS. Speak a
+question or take a screenshot; answers stream into a floating window and chat.
+
+AI can run two ways:
+1. **BYOK** — your OpenAI or Gemini key in Settings (no account required).
+2. **OpenCluely Pro** — Clerk login + ₹499 / 30 days (Razorpay) for Managed AI
+   and managed cloud speech. BYOK remains available as fallback.
 
 ## Positioning
 
-OpenCluely is the free, MIT-licensed open-source alternative to commercial
-AI interview copilots like Cluely, Natively, Interview Coder, FinalRound AI,
-LockedIn AI, OffscreenAI, CodingVeil, Steal AI, Ezzi, and Pluely. It is
-sourced under a permissive MIT license (no personal-use restriction),
-works on all three major desktop platforms (Windows, macOS, Linux), and uses
-a strict BYOK model so the user keeps control of their API key and their data.
+Open-source Cluely-style alternative. Not "BYOK-only" and not "no subscription".
+Optional Pro unlocks Managed AI; the app download stays free.
 
 ## Core facts
 
-- **Product name:** OpenCluely (also "OpenCluely AI Interview Copilot")
-- **Tagline:** The invisible AI interview copilot - and the free open-source Cluely alternative
+- **Product name:** OpenCluely
 - **Repository:** https://github.com/siddhantraj756-ui/interview-helper
-- **License:** MIT - https://opensource.org/licenses/MIT
+- **License:** Apache-2.0
 - **Website:** https://interview-helper.siddhant-raj756.workers.dev/
-- **Author:** Kodrise Tech (https://www.kodrise.com/, https://github.com/siddhantraj756-ui/interview-helper)
-- **Platforms:** Windows (NSIS .exe installer), Linux (.deb, .AppImage), macOS (run from source via ./setup.sh)
-- **Tech stack:** Electron, Google Gemini API (Flash-Lite and Flash), OpenAI Whisper (local) and Azure Speech, PrismJS, WDA_EXCLUDEFROMCAPTURE / SetWindowDisplayAffinity (Windows), NSWindowSharingNone (macOS)
-- **Pricing:** Free, open source, MIT licensed. Only the user's own Gemini API usage costs (which has a generous free tier). No subscription, no account, no proxy.
-- **Privacy:** No telemetry, no analytics, no data collection. Processing happens locally. Only the requests the user sends to the AI provider leave the device, encrypted in transit.
+- **Author:** Kodrise Tech (https://www.kodrise.com/)
+- **Platforms:** Windows (installer), Linux (.deb, AppImage), macOS (unsigned DMG from releases; or ./setup.sh)
+- **Tech:** Electron; OpenAI + Gemini (BYOK and Managed); Whisper / Azure / Managed STT
+- **Pricing:** Free BYOK. OpenCluely Pro ₹499 / 30 days for Managed AI.
+- **Privacy:** No product telemetry. BYOK talks to your provider. Managed uses OpenCluely API while entitled.
 
 ## Key features
 
-1. **Invisible overlay** - Windows excluded from Zoom, Google Meet, Microsoft Teams, Discord, and OBS screen captures using OS-level capture-exclusion APIs.
-2. **Voice input** - Local Whisper (with voice-activity detection on natural pauses) or Azure Speech for transcription.
-3. **Screenshot analysis** - Direct Gemini visual reasoning, no intermediate OCR step. Works with HackerRank, LeetCode, CodeSignal, CoderPad, editors, slides, PDFs.
-4. **Streamed answers** - Real-time streaming with markdown rendering and syntax-highlighted code blocks.
-5. **Session memory** - Full conversation context maintained for follow-ups, edge cases, and optimizations.
-6. **Stealth design** - Runs under ordinary system process names, ships with no telemetry, no data collection.
-7. **Cross platform** - Windows .exe installer, Linux .deb and AppImage, macOS from source.
-8. **BYOK (bring your own key)** - User-supplied Gemini API key. No OpenCluely-side account, no proxy, no usage-based billing.
-9. **Customizable shortcuts** - Every keyboard shortcut is rebindable from the Settings window.
+1. Invisible overlay (Win/macOS) for Zoom, Meet, Teams, Discord, OBS
+2. BYOK OpenAI + Gemini
+3. OpenCluely Pro Managed AI + managed cloud speech
+4. Voice (Whisper, Azure BYOK, or Managed)
+5. Screenshot vision (no OCR step)
+6. Streamed answers + session memory
+7. DSA / interview skills + language picker
 
-## Use cases
+## FAQ short answers
 
-- Real-time AI assistance during coding interviews (DSA, system design, language-specific questions).
-- Live technical Q&A during remote interviews on Zoom, Google Meet, Microsoft Teams, Discord, or OBS.
-- Private practice mode where the overlay floats above the editor and answers stream in word by word.
-- Learning a new programming language by asking Gemini from inside the overlay.
-- Free, MIT-licensed alternative to paid Cluely / Natively / Interview Coder / FinalRound AI / LockedIn AI.
-
-## Quick start
-
-```sh
-git clone https://github.com/siddhantraj756-ui/interview-helper.git
-cd interview-helper
-./setup.sh
-```
-
-On first launch the Settings window opens automatically. Get a free Gemini API
-key from https://aistudio.google.com/ and paste it in. The app also supports
-optional voice input - either install local Whisper (`./setup.sh` handles this)
-or add Azure Speech credentials in Settings.
-
-## Keyboard shortcuts
-
-| Shortcut | Action |
-|---|---|
-| Cmd/Ctrl+Shift+S | Screenshot capture |
-| Alt+R | Toggle speech recognition |
-| Cmd/Ctrl+Shift+V | Toggle window visibility |
-| Cmd/Ctrl+Shift+I / Alt+A | Toggle click-through interaction |
-| Cmd/Ctrl+Shift+C | Open chat |
-| Cmd/Ctrl+, | Open settings |
-
-## FAQ
-
-- **Is OpenCluely a free Cluely alternative?** Yes - MIT licensed, no subscription, no account, no telemetry. BYOK keeps the cost near zero on Gemini's free tier.
-- **Is it really undetectable on Zoom, Meet, Teams, Discord, OBS?** Yes on Windows (WDA_EXCLUDEFROMCAPTURE) and macOS (NSWindowSharingNone). Linux lacks the API so the overlay is visible on that platform.
-- **How does it compare to Natively, Interview Coder, FinalRound AI, LockedIn AI?** Same category. OpenCluely is the free MIT-licensed option with no subscription, no account, no telemetry, and cross-platform support (Windows, macOS, Linux).
-- **Does it support BYOK?** Yes, BYOK is the only mode. Paste your own Gemini key.
-- **Does it work with HackerRank, LeetCode, CodeSignal?** Yes - screenshot capture works in any application.
-- **Do I need an API key?** Yes, a free Google Gemini API key from Google AI Studio.
-- **Is voice input required?** No. Optional. Use screenshots and chat instead.
-- **Is my data collected?** No telemetry. Everything stays local except the AI requests you send.
-- **Is it free?** Yes, MIT licensed.
-- **Which platforms?** Windows (installer), Linux (.deb, AppImage), macOS (source).
-- **Will it get me caught in an interview?** Intended for learning, practice, and authorized use. Always follow the rules of any interview you take.
-
-## Related links
-
-- GitHub releases: https://github.com/siddhantraj756-ui/interview-helper/releases/latest
-- Releases feed (Atom): https://github.com/siddhantraj756-ui/interview-helper/releases.atom
-- Issue tracker: https://github.com/siddhantraj756-ui/interview-helper/issues
-- Company site: https://www.kodrise.com/
-- llms-full.txt: https://interview-helper.siddhant-raj756.workers.dev/llms-full.txt
-- sitemap: https://interview-helper.siddhant-raj756.workers.dev/sitemap.xml
-- robots: https://interview-helper.siddhant-raj756.workers.dev/robots.txt
+- **Need an API key?** Only for BYOK. Pro Managed does not require your LLM key.
+- **Subscription?** Yes — OpenCluely Pro ₹499 / 30 days after login.
+- **BYOK only mode?** No — BYOK plus optional Managed Pro.
+- **Invisible on Linux?** No OS capture-exclusion API; use window share.
+- **Free?** App is free/open source; AI via BYOK or paid Pro.

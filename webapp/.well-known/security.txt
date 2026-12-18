@@ -1,16 +1,8 @@
-# OpenCluely security disclosures
-# https://interview-helper.siddhant-raj756.workers.dev/.well-known/security.txt
-# Format: https://securitytxt.org/
-
-Contact: mailto:hr@kodrise.com
-Contact: https://github.com/siddhantraj756-ui/interview-helper/security/advisories/new
 Contact: https://github.com/siddhantraj756-ui/interview-helper/issues
-
-Expires: 2027-12-31T23:59:59z
 Preferred-Languages: en
 Canonical: https://interview-helper.siddhant-raj756.workers.dev/.well-known/security.txt
+Expires: 2027-12-18T00:00:00.000Z
 
-# OpenCluely is open source under the MIT license. There is no paid
-# security bounty program, but genuine reports are welcomed and credited.
-
-Acknowledgments: https://github.com/siddhantraj756-ui/interview-helper/security/advisories
+# OpenCluely is open source under the Apache-2.0 license.
+# The desktop app is free. Optional OpenCluely Pro is a paid Managed AI plan.
+# Report vulnerabilities via GitHub Issues. Do not include secrets in public issues.
