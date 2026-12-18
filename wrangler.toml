@@ -1,9 +1,11 @@
-# Cloudflare Workers Builds — static marketing site (webapp/).
-# Production (main):  npx wrangler deploy
-# PR / other branches: npx wrangler preview  → requires empty [previews]
+# Used when Cloudflare Workers Builds "Root directory" is the repo root.
+# If the dashboard Root directory is `webapp`, see webapp/wrangler.toml instead.
 #
-# Dashboard Build command: leave empty, OR node scripts/validate-webapp.js
-# Never use repo-root `npm run build` (that is electron-builder).
+# Production (main):   npx wrangler deploy
+# PR / other branches: npx wrangler preview (needs empty [previews])
+#
+# Build command: empty OR node scripts/validate-webapp.js
+# (npm run build under WORKERS_CI=1 also validates only — see scripts/cf-webapp-build.js)
 name = "interview-helper"
 compatibility_date = "2025-12-01"
 workers_dev = true
@@ -13,6 +15,4 @@ directory = "./webapp"
 html_handling = "auto-trailing-slash"
 not_found_handling = "404-page"
 
-# Required for Workers Builds preview checks on non-main branches / PRs.
-# Can be empty when Preview inherits top-level assets with no extra bindings.
 [previews]

@@ -171,8 +171,8 @@ Workers → **interview-helper** → Settings → Builds:
 
 | Setting | Value |
 |--------|--------|
-| Root directory | *(repo root — leave empty)* |
-| Build command | **empty**, or `node scripts/validate-webapp.js` |
+| Root directory | leave empty **or** `webapp` (both have a `wrangler.toml`) |
+| Build command | **empty**, or `node scripts/validate-webapp.js` / `npm run build` inside `webapp` |
 | Deploy command | `npx wrangler deploy` (default) |
 | Preview command | `npx wrangler preview` (default) |
 

@@ -1,0 +1,12 @@
+# Used when Cloudflare Workers Builds "Root directory" is set to `webapp`.
+# Keep in sync with the repo-root wrangler.toml (used when root is the repo).
+name = "interview-helper"
+compatibility_date = "2025-12-01"
+workers_dev = true
+
+[assets]
+directory = "."
+html_handling = "auto-trailing-slash"
+not_found_handling = "404-page"
+
+[previews]
