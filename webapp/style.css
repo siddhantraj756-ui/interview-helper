@@ -65,7 +65,85 @@ img, video, svg { display: block; max-width: 100%; }
 }
 .section .grid-3, .section .steps, .section .faq,
 .section .dl-grid, .section .video-frame, .section .install-list,
-.section .dl-recommend, .section .dl-version, .section .dl-foot { margin-top: clamp(2.5rem, 5vw, 4rem); }
+.section .dl-recommend, .section .dl-version, .section .dl-foot,
+.section .plans { margin-top: clamp(2.5rem, 5vw, 4rem); }
+
+/* ---------- Pricing ---------- */
+.plans {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  max-width: 920px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.plan {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 28px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: border-color .2s;
+}
+.plan:hover { border-color: var(--border-2); }
+.plan-featured {
+  background: linear-gradient(165deg, #141414 0%, #0c0c0c 55%);
+  border-color: rgba(255,255,255,0.28);
+  box-shadow: 0 0 0 1px rgba(255,255,255,0.04);
+}
+.plan-eyebrow {
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+  font-weight: 600;
+}
+.plan h3 { font-size: 1.35rem; font-weight: 800; letter-spacing: -0.4px; }
+.plan-price {
+  font-size: clamp(1.8rem, 4vw, 2.35rem);
+  font-weight: 800;
+  letter-spacing: -1px;
+  line-height: 1;
+}
+.plan-price span { font-size: 0.95rem; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.plan-lead { color: var(--muted); font-size: 0.95rem; max-width: 36ch; }
+.plan-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 8px 0 6px;
+  flex: 1;
+}
+.plan-list li {
+  position: relative;
+  padding-left: 1.15rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.plan-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.55em;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+}
+.plan-cta { width: 100%; justify-content: center; margin-top: 8px; }
+.plans-note {
+  text-align: center;
+  color: var(--muted-2);
+  font-size: 0.85rem;
+  max-width: 52ch;
+  margin: 22px auto 0;
+}
+@media (max-width: 760px) {
+  .plans { grid-template-columns: 1fr; }
+}
 
 /* ---------- Nav ---------- */
 .nav {
