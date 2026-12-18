@@ -3,6 +3,8 @@ const https = require('https');
 const crypto = require('crypto');
 const { URL } = require('url');
 
+const { clientVersionHeaders } = require('../core/client-version');
+
 const TOKEN_KEY = 'clerkAccessToken';
 
 function requestJson(method, urlString, { headers = {}, bodyObj, timeoutMs = 15000 } = {}) {
@@ -23,6 +25,7 @@ function requestJson(method, urlString, { headers = {}, bodyObj, timeoutMs = 150
         method,
         headers: {
           Accept: 'application/json',
+          ...clientVersionHeaders(),
           ...(body
             ? {
                 'Content-Type': 'application/json',

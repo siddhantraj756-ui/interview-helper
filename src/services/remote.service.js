@@ -1049,6 +1049,11 @@ class RemoteControlService extends EventEmitter {
   }
 
   async _handleClientMessage(ws, msg) {
+    const block = this.app.getAppUpdateHardBlock?.();
+    if (block && ['send-message', 'take-screenshot', 'toggle-speech'].includes(msg.type)) {
+      this._send(ws, { type: 'llm-error', error: block.error + ' ' + block.update.releaseUrl });
+      return;
+    }
     switch (msg.type) {
       case 'send-message':
         await this._handleSendMessage(msg.text);

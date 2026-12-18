@@ -403,6 +403,55 @@
         background: rgba(255, 255, 255, 0.14);
         color: #fff;
       }
+      .app-update-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin: 8px 10px 0;
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(255,255,255,0.16);
+        background: rgba(20, 20, 20, 0.96);
+        color: #f2f2f2;
+        font-size: 12px;
+        line-height: 1.35;
+      }
+      .app-update-banner[hidden] { display: none !important; }
+      .app-update-banner[data-level="soft"] {
+        border-color: rgba(255,255,255,0.22);
+      }
+      .app-update-banner[data-level="hard"] {
+        border-color: rgba(255, 120, 120, 0.55);
+        background: rgba(48, 16, 16, 0.96);
+      }
+      .app-update-banner-text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+      .app-update-banner-text strong { font-size: 12px; }
+      .app-update-banner-text span { color: rgba(255,255,255,0.72); }
+      .app-update-banner-actions {
+        display: flex;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+      .app-update-banner .btn {
+        font-size: 11px;
+        padding: 6px 10px;
+        border-radius: 8px;
+        border: 1px solid rgba(255,255,255,0.18);
+        background: rgba(255,255,255,0.08);
+        color: #fff;
+        cursor: pointer;
+      }
+      .app-update-banner .btn-primary {
+        background: #fff;
+        color: #111;
+        border-color: #fff;
+      }
 
     </style>
   </head>
@@ -450,6 +499,17 @@
         </div>
         <div class="command-separator"></div>
         <div class="status-dot non-interactive" id="statusDot"></div>
+      </div>
+
+      <div id="appUpdateBanner" class="app-update-banner" hidden data-level="none" role="status" aria-live="polite">
+        <div class="app-update-banner-text">
+          <strong id="appUpdateTitle">Update available</strong>
+          <span id="appUpdateMessage"></span>
+        </div>
+        <div class="app-update-banner-actions">
+          <button type="button" class="btn btn-primary" id="appUpdateActionBtn">Update</button>
+          <button type="button" class="btn" id="appUpdateLaterBtn">Later</button>
+        </div>
       </div>
 
       <div id="hubPanel" class="hub-panel" data-tab="conversation" aria-hidden="true">
@@ -539,6 +599,25 @@
             <div class="settings-content">
                 <!-- Account -->
                 <div class="settings-panel active" id="panel-account">
+                    <div class="settings-section">
+                        <div class="settings-section-title">App updates</div>
+                        <div class="settings-section-content">
+                            <div class="settings-item stack">
+                                <div>
+                                    <div class="settings-item-label">Desktop version</div>
+                                    <div class="settings-item-description">
+                                        Soft updates are optional. Hard updates are required when the API changes — the app blocks until you install.
+                                    </div>
+                                </div>
+                                <div id="appUpdateStatusNote" class="settings-note">Checking for updates…</div>
+                                <div class="auth-actions">
+                                    <button type="button" class="btn" id="appUpdateCheckBtn">Check for updates</button>
+                                    <button type="button" class="btn btn-primary" id="appUpdateSettingsActionBtn" style="display:none;">Update</button>
+                                    <button type="button" class="btn" id="appUpdateOpenReleaseBtn">Open releases</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                     <div class="settings-section">
                         <div class="settings-section-title">Account login</div>
                         <div class="settings-section-content">

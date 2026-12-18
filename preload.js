@@ -74,6 +74,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   toggleHubTab: (tab) => ipcRenderer.invoke('toggle-hub-tab', tab),
   parseContextFile: (payload) => ipcRenderer.invoke('parse-context-file', payload),
 
+  // App updates (soft banner / hard block)
+  appUpdateGetStatus: () => ipcRenderer.invoke('app-update-get-status'),
+  appUpdateCheck: () => ipcRenderer.invoke('app-update-check'),
+  appUpdateDownload: () => ipcRenderer.invoke('app-update-download'),
+  appUpdateInstall: () => ipcRenderer.invoke('app-update-install'),
+  appUpdateOpenRelease: () => ipcRenderer.invoke('app-update-open-release'),
+  onAppUpdateStatus: (callback) => {
+    const wrapped = (_event, payload) => {
+      try { callback(payload); } catch (e) { console.error('onAppUpdateStatus error:', e); }
+    };
+    ipcRenderer.on('app-update-status', wrapped);
+    return () => ipcRenderer.removeListener('app-update-status', wrapped);
+  },
+
   // Account / Clerk login (Phase 2)
   authGetStatus: () => ipcRenderer.invoke('auth-get-status'),
   authGetManagedAccess: () => ipcRenderer.invoke('auth-get-managed-access'),

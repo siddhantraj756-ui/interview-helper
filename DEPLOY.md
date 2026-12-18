@@ -146,6 +146,40 @@ GitHub Actions builds macOS on `macos-latest` when you push a `v*` tag
 Unsigned DMGs need Right-click → Open the first time (Gatekeeper).
 Apple Developer signing + notarization removes that warning later.
 
+## Desktop updates (soft vs hard)
+
+Installations through `1.0.26` need one manual upgrade from GitHub Releases.
+They have no updater or version header. Newer clients check
+`GET /v1/app/version?current=<installed-version>` at startup, every six hours
+and from Settings.
+
+| Situation | What you do | What testers see |
+|-----------|-------------|------------------|
+| UI / Electron-only release | Bump `package.json` version, ship GitHub Release. Leave `MIN_CLIENT_VERSION` unchanged. | Soft banner: **Update available** (app still works) |
+| Compatible API change | Deploy the API from `main`. Leave the minimum unchanged. | No forced update |
+| API breaking change + new client | Publish and verify the desktop release first. Deploy the API, set Railway `MIN_CLIENT_VERSION` to that release version, then redeploy. | **Update required** blocks chat, speech and screenshots on updater-enabled clients. |
+
+Optional soft hint from the API (in addition to GitHub `latest.yml`):
+
+```bash
+APP_LATEST_VERSION=1.0.27
+APP_RELEASE_URL=https://github.com/siddhantraj756-ui/interview-helper/releases/latest
+```
+
+Leave `MIN_CLIENT_VERSION` unset until the first deliberate cutover. When the
+minimum is positive, managed AI and speech return HTTP 426 for older or
+unversioned clients. Legacy installations cannot display the new banner or
+block offline BYOK use. Packaged clients remember a required upgrade across
+restarts. To roll back, restore a compatible API and the previous minimum,
+redeploy, then run **Check for updates** to refresh the saved policy.
+
+Before a hard cutover, verify that the published GitHub Release includes
+`OpenCluely-Setup-<version>.exe` and `latest.yml`. The Windows build checks
+the feed version, installer name and SHA-512 before upload. Test the download,
+restart and installed version from a previous updater-enabled Windows build.
+Linux uses `latest-linux.yml`. The optional macOS job combines both architectures
+in `latest-mac.yml`. Unsigned macOS builds open the releases page to install.
+
 ## Marketing webapp (Cloudflare Workers)
 
 Static site lives in [`webapp/`](webapp/). Cloudflare connects this repo as a

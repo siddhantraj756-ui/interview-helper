@@ -29,10 +29,14 @@ jobs:
             artifact_glob: |
               dist/*.AppImage
               dist/*.deb
+              dist/latest-linux*.yml
+              dist/*.blockmap
           - os: windows-latest
             script: win
             artifact_glob: |
-              dist/*.exe
+              dist/OpenCluely-Setup-*.exe
+              dist/latest.yml
+              dist/OpenCluely-Setup-*.exe.blockmap
 
     steps:
       - name: Checkout
@@ -112,6 +116,10 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run build:${{ matrix.script }} -- --publish never
 
+      - name: Verify Windows updater metadata and installer checksum
+        if: matrix.script == 'win'
+        run: node scripts/release-metadata.js win
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -171,13 +179,17 @@ jobs:
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --mac dmg zip --arm64 --publish never
+        run: |
+          npx electron-builder --mac dmg zip --arm64 --publish never
+          cp dist/latest-mac.yml dist/arm64-mac.yml
 
       - name: Build macOS x64
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --mac dmg zip --x64 --publish never
+        run: |
+          npx electron-builder --mac dmg zip --x64 --publish never
+          node scripts/release-metadata.js mac
 
       - name: Upload artifacts
         if: success()
@@ -187,6 +199,8 @@ jobs:
           path: |
             dist/*.dmg
             dist/*.zip
+            dist/latest-mac.yml
+            dist/*.blockmap
           if-no-files-found: warn
 
   # Attach macOS artifacts after the release exists (optional; does not block publish).
@@ -206,13 +220,15 @@ jobs:
           name: opencluely-macos
           path: macos-artifacts
 
-      - name: Upload DMGs to existing release
+      - name: Upload macOS installers and updater metadata to existing release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           files: |
             macos-artifacts/*.dmg
             macos-artifacts/*.zip
+            macos-artifacts/latest-mac.yml
+            macos-artifacts/*.blockmap
           fail_on_unmatched_files: false
 
   release:
@@ -343,34 +359,34 @@ jobs:
           echo "=== Final release body ==="
           cat RELEASE_BODY.md
 
-      - name: Download all artifacts
+      - name: Download Windows and Linux artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
+          pattern: opencluely-*-latest
           merge-multiple: true
 
       - name: Flatten artifacts
         run: |
           mkdir -p release
-          # Pick only the primary installer per platform. This intentionally drops:
-          #   - Windows portable EXE (we ship the NSIS installer)
-          #   - .blockmap files (electron-updater diff metadata)
-          #   - latest-*.yml (electron-updater channel metadata)
-          #   - Source archives (GitHub auto-generates these from the tag)
+          # Pick primary installers per platform, plus electron-updater channel
+          # metadata so in-app soft/hard updates can find the latest build.
+          # Intentionally drops: Windows portable EXE, source archives.
           #
           # The order below is the order files appear in the release page.
           find artifacts -type f -name 'OpenCluely-Setup-*.exe' \
-            -exec cp -v {} release/ \;
-          find artifacts -type f -name '*.dmg' \
             -exec cp -v {} release/ \;
           find artifacts -type f -name 'opencluely_*_amd64.deb' \
             -exec cp -v {} release/ \;
           find artifacts -type f -name '*.AppImage' \
             -exec cp -v {} release/ \;
+          # electron-updater feed + optional blockmaps for differential updates
+          find artifacts -type f \( -name 'latest*.yml' -o -name '*.blockmap' \) \
+            -exec cp -v {} release/ \;
           echo "--- Files selected for release ---"
           ls -la release/
-          if ! ls release/OpenCluely-Setup-*.exe >/dev/null 2>&1; then
-            echo "ERROR: Windows installer missing — refusing to publish an empty release"
+          if [ ! -s "release/OpenCluely-Setup-${GITHUB_REF_NAME#v}.exe" ] || [ ! -s release/latest.yml ]; then
+            echo "ERROR: Windows installer or latest.yml missing — refusing to publish"
             exit 1
           fi
 

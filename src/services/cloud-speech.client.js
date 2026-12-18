@@ -2,6 +2,7 @@ const http = require('http');
 const https = require('https');
 const { EventEmitter } = require('events');
 const { URL } = require('url');
+const { clientVersionHeaders } = require('../core/client-version');
 
 function requestJson(method, urlString, { headers = {}, bodyObj } = {}) {
   const body = bodyObj === undefined ? null : JSON.stringify(bodyObj);
@@ -18,6 +19,7 @@ function requestJson(method, urlString, { headers = {}, bodyObj } = {}) {
         method,
         headers: {
           Accept: 'application/json',
+          ...clientVersionHeaders(),
           ...(body
             ? {
                 'Content-Type': 'application/json',
@@ -58,11 +60,12 @@ function getWebSocket() {
 }
 
 class CloudSpeechClient extends EventEmitter {
-  constructor({ getApiBaseUrl, getAccessToken, onUnauthorized = null }) {
+  constructor({ getApiBaseUrl, getAccessToken, onUnauthorized = null, onUpdateRequired }) {
     super();
     this.getApiBaseUrl = getApiBaseUrl;
     this.getAccessToken = getAccessToken;
     this.onUnauthorized = onUnauthorized;
+    this.onUpdateRequired = onUpdateRequired;
     this.isRecording = false;
     this.sessionId = null;
     this.ws = null;
@@ -106,6 +109,7 @@ class CloudSpeechClient extends EventEmitter {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
+        if (res.status === 426) this.onUpdateRequired?.(res.body);
         // Status polls must not wipe the desktop session on 401 (expired
         // legacy Clerk JWT / brief API mismatch). Only session start/use does.
         this._statusCache = {
@@ -232,6 +236,7 @@ class CloudSpeechClient extends EventEmitter {
     if (!created.ok) {
       this._starting = false;
       this._clearStartAudioBuffer();
+      if (created.status === 426) this.onUpdateRequired?.(created.body);
       if (created.status === 401) {
         this._handleUnauthorized(created.body.message);
       }

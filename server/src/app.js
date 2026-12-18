@@ -9,6 +9,8 @@ const billingRouter = require('./routes/billing');
 const webhooksRouter = require('./routes/webhooks');
 const aiRouter = require('./routes/ai');
 const speechRouter = require('./routes/speech');
+const appRouter = require('./routes/app');
+const { requireMinClient } = require('./middleware/require-min-client');
 const { isPlatformAiConfigured } = require('./providers/platform');
 const { isAzureSpeechConfigured } = require('./speech/azure-recognizer');
 
@@ -43,10 +45,11 @@ function createApp() {
 
   app.use(healthRouter);
   app.use('/auth', authRouter);
+  app.use('/v1/app', appRouter);
   app.use('/v1/me', meRouter);
   app.use('/v1/billing', billingRouter);
-  app.use('/v1/ai', aiRouter);
-  app.use('/v1/speech', speechRouter);
+  app.use('/v1/ai', requireMinClient, aiRouter);
+  app.use('/v1/speech', requireMinClient, speechRouter);
   // Hosted checkout page
   app.use('/billing', billingRouter);
 

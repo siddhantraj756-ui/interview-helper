@@ -21,6 +21,7 @@ function registerIpcHandlers(ctrl, deps) {
     credentialStore,
     authService,
     cloudSpeechClient,
+    appUpdateService,
   } = deps;
 
   ipcMain.handle("take-screenshot", () => ctrl.triggerScreenshotOCR());
@@ -43,7 +44,40 @@ function registerIpcHandlers(ctrl, deps) {
       return ctrl.refreshSpeechAvailability();
     });
 
+    ipcMain.handle("app-update-get-status", () => {
+      return appUpdateService ? appUpdateService.getStatus() : { updateRequired: "none" };
+    });
+
+    ipcMain.handle("app-update-check", async () => {
+      if (typeof ctrl.checkForAppUpdates === "function") {
+        return ctrl.checkForAppUpdates({ reason: "manual" });
+      }
+      return appUpdateService ? appUpdateService.check() : { updateRequired: "none" };
+    });
+
+    ipcMain.handle("app-update-download", async () => {
+      if (!appUpdateService) return { ok: false, error: "Updater unavailable" };
+      return appUpdateService.download();
+    });
+
+    ipcMain.handle("app-update-install", async () => {
+      if (!appUpdateService) return { ok: false, error: "Updater unavailable" };
+      return appUpdateService.install();
+    });
+
+    ipcMain.handle("app-update-open-release", async () => {
+      if (!appUpdateService) return { ok: false };
+      return appUpdateService.openReleasePage();
+    });
+
     ipcMain.handle("start-speech-recognition", async (event, requestId = null) => {
+      const hardBlock = typeof ctrl.getAppUpdateHardBlock === "function"
+        ? ctrl.getAppUpdateHardBlock()
+        : null;
+      if (hardBlock) {
+        ctrl.broadcastAppUpdateStatus?.();
+        return { success: false, error: hardBlock.error, code: "CLIENT_UPDATE_REQUIRED" };
+      }
       const sourceWindow = ctrl.getApplicationWindowType(event.sender);
       if (!ctrl.isTrustedAppContents(event.sender) || !["main", "chat"].includes(sourceWindow)) {
         logger.warn("Rejected speech toggle from untrusted window", {
@@ -417,6 +451,13 @@ function registerIpcHandlers(ctrl, deps) {
           sourceWindow: ctrl.getApplicationWindowType(event.sender)
         });
         throw new Error("Only the app's Submit action can send a message to the LLM.");
+      }
+      const hardBlock = typeof ctrl.getAppUpdateHardBlock === "function"
+        ? ctrl.getAppUpdateHardBlock()
+        : null;
+      if (hardBlock) {
+        ctrl.broadcastAppUpdateStatus?.();
+        throw new Error(hardBlock.error);
       }
       const text = typeof submission === "string" ? submission : submission && submission.text;
       const typedText = typeof submission?.typedText === "string" ? submission.typedText.trim() : "";

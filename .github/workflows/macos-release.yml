@@ -68,21 +68,30 @@ jobs:
       - name: Build macOS arm64
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --mac dmg zip --arm64 --publish never
+        run: |
+          npx electron-builder --mac dmg zip --arm64 --publish never
+          if [ -f scripts/release-metadata.js ]; then
+            cp dist/latest-mac.yml dist/arm64-mac.yml
+          fi
 
       - name: Build macOS x64
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npx electron-builder --mac dmg zip --x64 --publish never
 
-      - name: List dist artifacts
-        run: ls -lah dist/*.{dmg,zip} 2>/dev/null || ls -lah dist/
+      - name: Collect installers and metadata for updater-enabled tags
+        run: |
+          mkdir macos-artifacts
+          cp dist/*.dmg dist/*.zip macos-artifacts/
+          if [ -f scripts/release-metadata.js ]; then
+            node scripts/release-metadata.js mac
+            cp dist/latest-mac.yml macos-artifacts/
+            find dist -maxdepth 1 -name '*.blockmap' -exec cp {} macos-artifacts/ \;
+          fi
 
       - name: Attach to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
-          files: |
-            dist/*.dmg
-            dist/*.zip
+          files: macos-artifacts/*
           fail_on_unmatched_files: true

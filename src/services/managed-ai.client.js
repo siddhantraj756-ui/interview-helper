@@ -1,6 +1,7 @@
 const http = require('http');
 const https = require('https');
 const { URL } = require('url');
+const { clientVersionHeaders } = require('../core/client-version');
 
 function isTransientNetworkError(err) {
   const code = err?.code || '';
@@ -35,6 +36,7 @@ function requestSseOnce(method, urlString, { headers = {}, bodyObj, onEvent, sig
         method,
         headers: {
           Accept: 'text/event-stream',
+          ...clientVersionHeaders(),
           ...(body
             ? {
                 'Content-Type': 'application/json',
@@ -55,6 +57,7 @@ function requestSseOnce(method, urlString, { headers = {}, bodyObj, onEvent, sig
             const err = Object.assign(new Error(json.message || `Managed AI HTTP ${res.statusCode}`), {
               status: res.statusCode,
               code: json.error || 'MANAGED_AI_ERROR',
+              updatePolicy: res.statusCode === 426 ? json : undefined,
             });
             reject(err);
           });
@@ -151,10 +154,11 @@ async function requestSse(method, urlString, options = {}) {
 }
 
 class ManagedAiClient {
-  constructor({ getApiBaseUrl, getAccessToken, onUnauthorized = null }) {
+  constructor({ getApiBaseUrl, getAccessToken, onUnauthorized = null, onUpdateRequired }) {
     this.getApiBaseUrl = getApiBaseUrl;
     this.getAccessToken = getAccessToken;
     this.onUnauthorized = onUnauthorized;
+    this.onUpdateRequired = onUpdateRequired;
   }
 
   get baseUrl() {
@@ -193,6 +197,7 @@ class ManagedAiClient {
         },
       });
     } catch (err) {
+      if (err.updatePolicy) this.onUpdateRequired?.(err.updatePolicy);
       if (err.status === 401 || err.code === 'AUTH_REQUIRED') {
         try {
           this.onUnauthorized?.(err.message || 'Session expired. Please log in again.');

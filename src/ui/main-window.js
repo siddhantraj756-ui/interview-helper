@@ -71,6 +71,8 @@ class MainWindowUI {
             if (window.electronAPI && window.electronAPI.notifyMainWindowReady) {
                 window.electronAPI.notifyMainWindowReady();
             }
+
+            this.setupAppUpdateBanner();
             
         } catch (error) {
             logger.error('Failed to initialize main window UI', {
@@ -1507,6 +1509,113 @@ class MainWindowUI {
         if (this._popoverHideTimeout) clearTimeout(this._popoverHideTimeout);
         this._popoverHideTimeout = setTimeout(() => this.hideShortcutsPopover(), 180);
     }
+
+
+    setupAppUpdateBanner() {
+        const banner = document.getElementById('appUpdateBanner');
+        const titleEl = document.getElementById('appUpdateTitle');
+        const messageEl = document.getElementById('appUpdateMessage');
+        const actionBtn = document.getElementById('appUpdateActionBtn');
+        const laterBtn = document.getElementById('appUpdateLaterBtn');
+        if (!banner || !window.electronAPI) return;
+
+        this._updateSoftDismissedVersion = null;
+
+        const runAction = async (status) => {
+            try {
+                if (status && status.downloaded && window.electronAPI.appUpdateInstall) {
+                    await window.electronAPI.appUpdateInstall();
+                    return;
+                }
+                if (window.electronAPI.appUpdateDownload) {
+                    await window.electronAPI.appUpdateDownload();
+                } else if (window.electronAPI.appUpdateOpenRelease) {
+                    await window.electronAPI.appUpdateOpenRelease();
+                }
+            } catch (error) {
+                logger.warn('Update action failed', { error: error.message });
+            }
+        };
+
+        const render = (status) => {
+            if (!status) return;
+            const level = status.updateRequired || 'none';
+            if (level === 'none') {
+                banner.hidden = true;
+                banner.dataset.level = 'none';
+                this.resizeWindowToContent();
+                return;
+            }
+            if (
+                level === 'soft'
+                && this._updateSoftDismissedVersion
+                && status.latestVersion
+                && this._updateSoftDismissedVersion === status.latestVersion
+            ) {
+                banner.hidden = true;
+                this.resizeWindowToContent();
+                return;
+            }
+
+            banner.hidden = false;
+            banner.dataset.level = level;
+            if (titleEl) {
+                titleEl.textContent = level === 'hard'
+                    ? 'Update required'
+                    : (status.downloaded ? 'Update ready' : 'Update available');
+            }
+            if (messageEl) {
+                const versionBit = status.latestVersion ? (' (' + status.latestVersion + ')') : '';
+                if (status.downloading) {
+                    const pct = status.downloadProgress && status.downloadProgress.percent;
+                    messageEl.textContent = Number.isFinite(pct)
+                        ? ('Downloading… ' + Math.round(pct) + '%')
+                        : 'Downloading update…';
+                } else if (status.downloaded) {
+                    messageEl.textContent = 'Restart to install the new version.';
+                } else {
+                    messageEl.textContent = (status.message || 'A newer OpenCluely release is available.') + versionBit;
+                }
+            }
+            if (actionBtn) {
+                actionBtn.textContent = status.downloaded
+                    ? 'Restart & install'
+                    : (status.downloading ? 'Downloading…' : 'Update');
+                actionBtn.disabled = !!status.downloading;
+            }
+            if (laterBtn) {
+                laterBtn.style.display = level === 'hard' ? 'none' : 'inline-flex';
+            }
+            this.resizeWindowToContent();
+        };
+
+        if (actionBtn) {
+            actionBtn.addEventListener('click', async () => {
+                const status = window.electronAPI.appUpdateGetStatus
+                    ? await window.electronAPI.appUpdateGetStatus()
+                    : null;
+                await runAction(status);
+            });
+        }
+        if (laterBtn) {
+            laterBtn.addEventListener('click', async () => {
+                const status = window.electronAPI.appUpdateGetStatus
+                    ? await window.electronAPI.appUpdateGetStatus()
+                    : null;
+                this._updateSoftDismissedVersion = (status && status.latestVersion) || 'soft';
+                banner.hidden = true;
+                this.resizeWindowToContent();
+            });
+        }
+
+        if (window.electronAPI.onAppUpdateStatus) {
+            window.electronAPI.onAppUpdateStatus(render);
+        }
+        if (window.electronAPI.appUpdateGetStatus) {
+            window.electronAPI.appUpdateGetStatus().then(render).catch(() => {});
+        }
+    }
+
 }
 
 // Initialize when DOM is ready

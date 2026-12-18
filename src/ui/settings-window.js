@@ -619,6 +619,76 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    const appUpdateStatusNote = document.getElementById('appUpdateStatusNote');
+    const appUpdateCheckBtn = document.getElementById('appUpdateCheckBtn');
+    const appUpdateSettingsActionBtn = document.getElementById('appUpdateSettingsActionBtn');
+    const appUpdateOpenReleaseBtn = document.getElementById('appUpdateOpenReleaseBtn');
+
+    const renderAppUpdateStatus = (status) => {
+        if (!appUpdateStatusNote || !status) return;
+        const current = status.currentVersion || '—';
+        if (status.updateRequired === 'hard') {
+            appUpdateStatusNote.textContent = `v${current} — update required${status.minimumVersion ? ` (min ${status.minimumVersion})` : ''}. ${status.message || ''}`.trim();
+        } else if (status.updateRequired === 'soft') {
+            appUpdateStatusNote.textContent = `v${current} — newer build available${status.latestVersion ? ` (${status.latestVersion})` : ''}.`;
+        } else if (status.error) {
+            appUpdateStatusNote.textContent = `v${current} — could not check for updates. Try again later.`;
+        } else if (!status.checkedAt) {
+            appUpdateStatusNote.textContent = 'Checking for updates…';
+        } else {
+            appUpdateStatusNote.textContent = `v${current} — up to date.`;
+        }
+        if (appUpdateSettingsActionBtn) {
+            const show = status.updateRequired === 'soft' || status.updateRequired === 'hard';
+            appUpdateSettingsActionBtn.style.display = show ? 'inline-flex' : 'none';
+            appUpdateSettingsActionBtn.textContent = status.downloaded
+                ? 'Restart & install'
+                : (status.downloading ? 'Downloading…' : 'Update now');
+            appUpdateSettingsActionBtn.disabled = !!status.downloading;
+        }
+    };
+
+    if (appUpdateCheckBtn && window.electronAPI?.appUpdateCheck) {
+        appUpdateCheckBtn.addEventListener('click', async () => {
+            appUpdateCheckBtn.disabled = true;
+            try {
+                const status = await window.electronAPI.appUpdateCheck();
+                renderAppUpdateStatus(status);
+            } catch (error) {
+                if (appUpdateStatusNote) appUpdateStatusNote.textContent = error.message || 'Update check failed.';
+            } finally {
+                appUpdateCheckBtn.disabled = false;
+            }
+        });
+    }
+    if (appUpdateSettingsActionBtn && window.electronAPI) {
+        appUpdateSettingsActionBtn.addEventListener('click', async () => {
+            try {
+                const status = window.electronAPI.appUpdateGetStatus
+                    ? await window.electronAPI.appUpdateGetStatus()
+                    : null;
+                if (status?.downloaded && window.electronAPI.appUpdateInstall) {
+                    await window.electronAPI.appUpdateInstall();
+                } else if (window.electronAPI.appUpdateDownload) {
+                    await window.electronAPI.appUpdateDownload();
+                }
+            } catch (error) {
+                if (appUpdateStatusNote) appUpdateStatusNote.textContent = error.message || 'Update failed.';
+            }
+        });
+    }
+    if (appUpdateOpenReleaseBtn && window.electronAPI?.appUpdateOpenRelease) {
+        appUpdateOpenReleaseBtn.addEventListener('click', () => {
+            window.electronAPI.appUpdateOpenRelease();
+        });
+    }
+    if (window.electronAPI?.onAppUpdateStatus) {
+        window.electronAPI.onAppUpdateStatus(renderAppUpdateStatus);
+    }
+    if (window.electronAPI?.appUpdateGetStatus) {
+        window.electronAPI.appUpdateGetStatus().then(renderAppUpdateStatus).catch(() => {});
+    }
+
     setTimeout(() => {
         requestCurrentSettings();
         refreshAuthStatus();

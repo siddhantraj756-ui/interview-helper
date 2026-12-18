@@ -23,6 +23,7 @@ const ProviderManager = require("../services/provider-manager");
 const AuthService = require("../services/auth.service");
 const ManagedAiClient = require("../services/managed-ai.client");
 const CloudSpeechClient = require("../services/cloud-speech.client");
+const AppUpdateService = require("../services/app-update.service");
 const { normalizeCodingLanguage, normalizeActiveSkill, SETTING_SELECT_OPTIONS, isValidSettingSelection } = require("../services/selection-validator");
 const { sumTranscriptionProcessingMs } = require("../services/timing");
 const { AudioPerformanceTracker } = require("../services/audio-performance");
@@ -50,14 +51,21 @@ const credentialStore = new CredentialStore();
   }
 })();
 
+const resolveDesktopApiBaseUrl = () =>
+  resolveApiBaseUrl({
+    isPackaged: app.isPackaged,
+    appRoot: APP_ROOT,
+  });
+
 const authService = new AuthService({
   credentialStore,
-  getApiBaseUrl: () =>
-    resolveApiBaseUrl({
-      isPackaged: app.isPackaged,
-      appRoot: APP_ROOT,
-    }),
+  getApiBaseUrl: resolveDesktopApiBaseUrl,
 });
+
+const appUpdateService = new AppUpdateService({
+  getApiBaseUrl: resolveDesktopApiBaseUrl,
+});
+
 /** Set once ApplicationController constructs so auth expiry can stop speech. */
 let activeController = null;
 
@@ -100,11 +108,13 @@ const managedAiClient = new ManagedAiClient({
   getApiBaseUrl: () => authService.getApiBaseUrlValue(),
   getAccessToken: () => authService.getAccessToken(),
   onUnauthorized: handleManagedAuthExpired,
+  onUpdateRequired: (policy) => appUpdateService.applyRequiredUpdate(policy),
 });
 const cloudSpeechClient = new CloudSpeechClient({
   getApiBaseUrl: () => authService.getApiBaseUrlValue(),
   getAccessToken: () => authService.getAccessToken(),
   onUnauthorized: handleManagedAuthExpired,
+  onUpdateRequired: (policy) => appUpdateService.applyRequiredUpdate(policy),
 });
 const providerManager = new ProviderManager({
   geminiService: llmService,
@@ -413,6 +423,7 @@ class ApplicationController {
       // Older versions saved personal context to .env. Remove those values
       // before any window or AI request can use them; new values stay in RAM.
       this.clearSavedPersonalContext();
+      this.startAppUpdateChecks();
 
       // ── Linux headless mode ──────────────────────────────────────────────
       // On Linux, setContentProtection is a no-op so the overlay is always
@@ -1107,6 +1118,8 @@ class ApplicationController {
       } catch (_) { /* ignore if already idle */ }
 
       const useCloud = await this.shouldUseCloudSpeech();
+      const hardBlock = this.getAppUpdateHardBlock();
+      if (hardBlock) return { ...hardBlock, success: false, isRecording: false };
       this._systemAudioCaptureArmed = true;
       this._audioChunkDiagnostic = { startedAt: Date.now(), chunks: 0, bytes: 0, peakRms: 0 };
 
@@ -1143,6 +1156,10 @@ class ApplicationController {
         } catch (err) {
           this._usingCloudSpeech = false;
           this._cloudSpeechAutoRespond = false;
+          if (err.status === 426 || appUpdateService.isHardRequired()) {
+            this._systemAudioCaptureArmed = false;
+            return { success: false, isRecording: false, error: err.message, code: "CLIENT_UPDATE_REQUIRED" };
+          }
           logger.warn("Cloud speech unavailable, falling back to local speech", {
             error: err.message,
             code: err.code,
@@ -1346,11 +1363,25 @@ class ApplicationController {
       credentialStore,
       authService,
       cloudSpeechClient,
+      appUpdateService,
     });
   }
 
 
   async toggleSpeechRecognition() {
+    const hardBlock = this.getAppUpdateHardBlock();
+    if (hardBlock) {
+      this.broadcastAppUpdateStatus();
+      try {
+        windowManager.broadcastToAllWindows("speech-status", {
+          status: hardBlock.error,
+          available: false,
+        });
+        windowManager.broadcastToAllWindows("llm-error", { error: hardBlock.error });
+      } catch (_) { /* ignore */ }
+      return hardBlock;
+    }
+
     const isAvailable = await this.refreshSpeechAvailability();
     if (!isAvailable) {
       logger.warn("Speech recognition unavailable; toggle ignored");
@@ -1502,10 +1533,75 @@ class ApplicationController {
     return { success: true, skill };
   }
 
+  startAppUpdateChecks() {
+    if (this._appUpdateInterval) return;
+    let blocked = appUpdateService.isHardRequired();
+    appUpdateService.onChange((status) => {
+      const wasBlocked = blocked;
+      blocked = status.updateRequired === "hard";
+      this.broadcastAppUpdateStatus(status);
+      if (blocked && !wasBlocked && this.isReady) {
+        void this.cancelActiveProcessing({ reason: "update-required" }).catch((error) => {
+          logger.warn("Unable to stop processing for required update", { error: error.message });
+        });
+      }
+    });
+    void this.checkForAppUpdates({ reason: "app-ready" });
+    this._appUpdateInterval = setInterval(() => {
+      void this.checkForAppUpdates({ reason: "interval" });
+    }, 6 * 60 * 60 * 1000);
+    this._appUpdateInterval.unref?.();
+  }
+
+  getAppUpdateHardBlock() {
+    if (!appUpdateService.isHardRequired()) return null;
+    return {
+      ok: false,
+      code: "CLIENT_UPDATE_REQUIRED",
+      error: appUpdateService.getHardBlockMessage(),
+      update: appUpdateService.getStatus(),
+    };
+  }
+
+  broadcastAppUpdateStatus(status = null) {
+    const payload = status || appUpdateService.getStatus();
+    try {
+      windowManager.broadcastToAllWindows("app-update-status", payload);
+    } catch (_) { /* ignore */ }
+    return payload;
+  }
+
+  async checkForAppUpdates({ reason = "manual" } = {}) {
+    try {
+      const status = await appUpdateService.check();
+      this.broadcastAppUpdateStatus(status);
+      logger.info("App update check finished", {
+        reason,
+        updateRequired: status.updateRequired,
+        latestVersion: status.latestVersion,
+        minimumVersion: status.minimumVersion,
+      });
+      return status;
+    } catch (error) {
+      logger.warn("App update check failed", { reason, error: error.message });
+      return appUpdateService.getStatus();
+    }
+  }
+
   async triggerScreenshotOCR() {
     if (!this.isReady) {
       logger.warn("Screenshot requested before application ready");
       return;
+    }
+
+    const hardBlock = this.getAppUpdateHardBlock();
+    if (hardBlock) {
+      logger.warn("Screenshot blocked — hard update required");
+      this.broadcastAppUpdateStatus();
+      try {
+        windowManager.broadcastToAllWindows("llm-error", { error: hardBlock.error });
+      } catch (_) { /* ignore */ }
+      return hardBlock;
     }
 
     const startTime = Date.now();
