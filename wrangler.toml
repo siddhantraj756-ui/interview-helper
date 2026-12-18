@@ -1,17 +1,13 @@
-# Used when Cloudflare Workers Builds "Root directory" is the repo root.
-# If the dashboard Root directory is `webapp`, see webapp/wrangler.toml instead.
-#
-# Production (main):   npx wrangler deploy
-# PR / other branches: npx wrangler preview (needs empty [previews])
-#
-# Build command: empty OR node scripts/validate-webapp.js
-# (npm run build under WORKERS_CI=1 also validates only — see scripts/cf-webapp-build.js)
+# Repo-root layout (Cloudflare Root directory empty / ".")
 name = "interview-helper"
+account_id = "2015e9a445c1a36b887f26302fe48c25"
+main = "./opencluely-assets-worker.js"
 compatibility_date = "2025-12-01"
 workers_dev = true
 
 [assets]
 directory = "./webapp"
+binding = "ASSETS"
 html_handling = "auto-trailing-slash"
 not_found_handling = "404-page"
 
