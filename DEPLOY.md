@@ -182,6 +182,22 @@ installers use `npm run build:electron`.
 
 ### Why the PR check failed in ~6–8s
 
+Repo-side causes we already fixed:
+
 1. Wrong Pages key (`pages_build_output_dir`) on a **Workers** project.
 2. Missing empty `[previews]` — Workers Builds runs `wrangler preview` on
    non-`main` branches and exits immediately without that block.
+3. Missing `main` / ASSETS binding for older Wrangler entry-point checks.
+
+If the GitHub check still fails in ~7 seconds after those fixes, open the
+build log from the check (“View more details on Cloudflare”). Common
+**dashboard-only** causes (cannot be fixed from git):
+
+| Log text | Fix in Cloudflare → Worker → Settings → Build |
+|----------|-----------------------------------------------|
+| build token … deleted or rolled | Create a new API token and select it |
+| Missing entry-point | Set Root directory so a `wrangler.toml` is visible (`/` or `webapp`) |
+| name … must match | Worker name must be `interview-helper` |
+| `npm ci` out of sync | Clear Build command, or use `node scripts/validate-webapp.js` |
+
+Paste the first red `✘ [ERROR]` line from that log if it still fails.
