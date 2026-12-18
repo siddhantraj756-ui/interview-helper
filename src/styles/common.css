@@ -21,6 +21,29 @@ textarea {
     font: inherit;
 }
 
+/*
+ * Stealth overlay: never switch the OS cursor to pointer.
+ * Cursor shape changes (and native title tooltips) show up in screen shares.
+ */
+button,
+a,
+[role="button"],
+select,
+summary,
+.command-item,
+.icon-button,
+.mic-button,
+.send-button,
+.cancel-process-button,
+.copy-btn,
+.btn,
+.card,
+.custom-select-trigger,
+.mode-badge,
+.clear-history-actions button {
+    cursor: default !important;
+}
+
 /* Common container styles */
 .app-container {
     width: 100%;
@@ -142,7 +165,7 @@ textarea {
     border-radius: 6px;
     padding: 6px 10px;
     color: rgba(255, 255, 255, 0.9);
-    cursor: pointer;
+    cursor: default;
     transition: all 0.2s ease;
     font-size: 12px;
     font-weight: 500;
@@ -204,7 +227,7 @@ textarea {
     border: 1px solid rgba(255, 255, 255, 0.15);
     backdrop-filter: blur(5px);
     transition: all 0.3s ease;
-    cursor: pointer;
+    cursor: default;
     position: relative;
     overflow: hidden;
 }

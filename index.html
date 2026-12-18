@@ -431,21 +431,21 @@
           </select>
         </div>
         <div class="command-separator"></div>
-        <div class="command-item" id="hubChatButton" title="Conversation">
+        <div class="command-item" id="hubChatButton" aria-label="Conversation" role="button">
           <i class="fas fa-comments"></i>
           <span>Chat</span>
         </div>
         <div class="command-separator"></div>
-        <div class="command-item" id="hubSettingsButton" title="Settings">
+        <div class="command-item" id="hubSettingsButton" aria-label="Settings" role="button">
           <i class="fas fa-cog"></i>
           <span>Settings</span>
         </div>
         <div class="command-separator"></div>
-        <div class="command-item" id="hubCollapseButton" title="Collapse panel" style="display:none;">
+        <div class="command-item" id="hubCollapseButton" aria-label="Collapse panel" role="button" style="display:none;">
           <i class="fas fa-chevron-up"></i>
         </div>
         <div class="command-separator" id="hubCollapseSep" style="display:none;"></div>
-        <div class="command-item" id="infoButton" title="Shortcuts">
+        <div class="command-item" id="infoButton" aria-label="Shortcuts" role="button">
           <i class="fas fa-circle-info"></i>
         </div>
         <div class="command-separator"></div>
@@ -463,9 +463,9 @@
           <div class="recording-indicator" id="recordingIndicator"></div>
         </div>
         <div class="header-actions">
-          <span class="mode-badge" id="connectionModeBadge" data-mode="unknown" title="Checking account…">…</span>
+          <span class="mode-badge" id="connectionModeBadge" data-mode="unknown" aria-label="Account mode">…</span>
           <span class="activity-status" id="activityStatus" data-state="stopped" role="status" aria-live="polite">Stopped</span>
-          <button class="icon-button" id="clearHistoryBtn" title="Clear chat history">
+          <button class="icon-button" id="clearHistoryBtn" type="button" aria-label="Clear chat history">
             <i class="fas fa-trash"></i>
           </button>
         </div>
@@ -484,13 +484,13 @@
             id="messageInput"
             rows="1"
           ></textarea>
-          <button class="mic-button" id="micButton" title="Start or stop listening" aria-label="Start or stop listening" aria-pressed="false">
+          <button class="mic-button" id="micButton" type="button" aria-label="Start or stop listening" aria-pressed="false">
             <i class="fas fa-microphone"></i>
           </button>
-          <button class="cancel-process-button" id="cancelProcessButton" type="button" title="Cancel current process" aria-label="Cancel current process" hidden>
+          <button class="cancel-process-button" id="cancelProcessButton" type="button" aria-label="Cancel current process" hidden>
             <i class="fas fa-times"></i>
           </button>
-          <button class="send-button" id="sendButton" title="Submit message" aria-label="Submit message">
+          <button class="send-button" id="sendButton" type="button" aria-label="Submit message">
             <i class="fas fa-paper-plane"></i>
           </button>
         </div>

@@ -267,20 +267,13 @@
           } else {
             connectionModeBadge.textContent = `BYOK · ${micTag}`;
           }
-          connectionModeBadge.title = activeSpeechMode === 'cloud'
-            ? 'Listening with cloud Azure speech (managed server)'
-            : 'Listening with local speech on this device';
+          // No native title tooltips — they appear in screen shares.
         } else if (isProcessing) {
           connectionModeBadge.textContent = resolved === 'managed' ? 'Managed · Answering' : 'BYOK · Answering';
-          connectionModeBadge.title = resolved === 'managed'
-            ? 'Using OpenCluely server (managed AI / cloud speech)'
-            : 'Using your local keys / Whisper (BYOK)';
         } else {
           connectionModeBadge.textContent = resolved === 'managed' ? 'Managed' : 'BYOK';
-          connectionModeBadge.title = resolved === 'managed'
-            ? 'Using OpenCluely server (managed AI / cloud speech)'
-            : 'Using your local keys / Whisper (BYOK)';
         }
+        connectionModeBadge.removeAttribute('title');
       }
 
       async function refreshAccountMode({ retry = true } = {}) {
@@ -485,7 +478,11 @@
         if (icon) {
           icon.className = isCancelling ? 'fas fa-spinner' : 'fas fa-times';
         }
-        cancelProcessButton.title = isCancelling ? 'Cancelling…' : 'Cancel current process';
+        cancelProcessButton.removeAttribute('title');
+        cancelProcessButton.setAttribute(
+          'aria-label',
+          isCancelling ? 'Cancelling…' : 'Cancel current process'
+        );
       }
 
       function updateActivityStatus() {

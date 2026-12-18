@@ -106,21 +106,21 @@ const html = `<!DOCTYPE html>
           </select>
         </div>
         <div class="command-separator"></div>
-        <div class="command-item" id="hubChatButton" title="Conversation">
+        <div class="command-item" id="hubChatButton" aria-label="Conversation" role="button">
           <i class="fas fa-comments"></i>
           <span>Chat</span>
         </div>
         <div class="command-separator"></div>
-        <div class="command-item" id="hubSettingsButton" title="Settings">
+        <div class="command-item" id="hubSettingsButton" aria-label="Settings" role="button">
           <i class="fas fa-cog"></i>
           <span>Settings</span>
         </div>
         <div class="command-separator"></div>
-        <div class="command-item" id="hubCollapseButton" title="Collapse panel" style="display:none;">
+        <div class="command-item" id="hubCollapseButton" aria-label="Collapse panel" role="button" style="display:none;">
           <i class="fas fa-chevron-up"></i>
         </div>
         <div class="command-separator" id="hubCollapseSep" style="display:none;"></div>
-        <div class="command-item" id="infoButton" title="Shortcuts">
+        <div class="command-item" id="infoButton" aria-label="Shortcuts" role="button">
           <i class="fas fa-circle-info"></i>
         </div>
         <div class="command-separator"></div>

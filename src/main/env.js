@@ -3,18 +3,19 @@ const fs = require("fs");
 const { app } = require("electron");
 
 // ── Resolve a stable .env location ──
-// In packaged builds process.cwd() is unstable and frequently read-only
-// (NSIS install dir, AppImage mount, .app bundle), so the canonical config
-// lives in Electron's userData directory. We still prefer an existing
-// project-local .env in development (npm start) so the dev workflow is
-// unchanged. Both onboarding (FirstRunManager) and persistEnvUpdates() write
-// to this same path so settings survive restarts on every platform.
+// Packaged builds: process.cwd() is unstable / often read-only, so config
+// lives in Electron userData. Dev (npm start): always prefer the repo `.env`
+// when it exists, so changing OPENCLUELY_API_URL in the project controls
+// which server the local Electron app hits (AppData must not override that).
 function resolveEnvPath() {
   try {
     const userDataEnv = path.join(app.getPath("userData"), ".env");
     const projectEnv = path.join(process.cwd(), ".env");
-    // Prefer a project .env only when it already exists and userData has none
-    // (i.e. a developer running from the repo). Otherwise use userData.
+    const isDev = !app.isPackaged;
+
+    if (isDev && fs.existsSync(projectEnv)) {
+      return projectEnv;
+    }
     if (!fs.existsSync(userDataEnv) && fs.existsSync(projectEnv)) {
       return projectEnv;
     }
