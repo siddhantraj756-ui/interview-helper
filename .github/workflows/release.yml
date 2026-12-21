@@ -131,6 +131,8 @@ jobs:
   # chronically oversubscribed and cancels with "not acquired". Intel still
   # packages both --arm64 and --x64 Electron apps via downloaded prebuilds.
   build-macos:
+    outputs:
+      uploaded: ${{ steps.mac-upload.outcome }}
     name: Build (macos-15-intel)
     runs-on: macos-15-intel
     continue-on-error: true
@@ -193,6 +195,7 @@ jobs:
 
       - name: Upload artifacts
         if: success()
+        id: mac-upload
         uses: actions/upload-artifact@v4
         with:
           name: opencluely-macos
@@ -230,6 +233,64 @@ jobs:
             macos-artifacts/latest-mac.yml
             macos-artifacts/*.blockmap
           fail_on_unmatched_files: false
+
+  verify-hard-update:
+    name: Check release policy and verify mandatory downloads
+    needs: [build, build-macos, release, release-macos]
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      github.repository == 'siddhantraj756-ui/interview-helper' &&
+      startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      hard: ${{ steps.policy.outputs.hard }}
+      fingerprint: ${{ steps.verify.outputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Inspect tagged commit
+        id: policy
+        env:
+          MAC_UPLOAD: ${{ needs.build-macos.outputs.uploaded }}
+          MAC_RELEASE: ${{ needs.release-macos.result }}
+        run: |
+          node scripts/release-policy.js
+      - uses: actions/setup-node@v4
+        if: steps.policy.outputs.hard == 'true'
+        with:
+          node-version: '22'
+      - name: Test update behavior and verify published files
+        id: verify
+        if: steps.policy.outputs.hard == 'true'
+        run: |
+          npm ci --ignore-scripts
+          npm ci --prefix server --ignore-scripts
+          node --test test/release-policy.test.js
+          npm run test:hard-update
+          node scripts/verify-hard-release.js
+
+  require-update:
+    name: Raise Railway minimum and check live policy
+    needs: verify-hard-update
+    if: needs.verify-hard-update.outputs.hard == 'true'
+    environment: railway-hard-update
+    concurrency: railway-production-minimum
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node scripts/require-update.js
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          VERIFIED_RELEASE: ${{ needs.verify-hard-update.outputs.fingerprint }}
 
   release:
     name: Create GitHub Release

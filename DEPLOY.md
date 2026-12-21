@@ -157,7 +157,7 @@ and from Settings.
 |-----------|-------------|------------------|
 | UI / Electron-only release | Bump `package.json` version, ship GitHub Release. Leave `MIN_CLIENT_VERSION` unchanged. | Soft banner: **Update available** (app still works) |
 | Compatible API change | Deploy the API from `main`. Leave the minimum unchanged. | No forced update |
-| API breaking change + new client | Publish and verify the desktop release first. Deploy the API, set Railway `MIN_CLIENT_VERSION` to that release version, then redeploy. | **Update required** blocks chat, speech and screenshots on updater-enabled clients. |
+| API breaking change + new client | Deploy a compatible transition API first. Mark the tagged release commit with `[hard-update]` to raise the Railway minimum after verification. | **Update required** blocks chat, speech and screenshots on updater-enabled clients. |
 
 Optional soft hint from the API (in addition to GitHub `latest.yml`):
 
@@ -179,6 +179,50 @@ the feed version, installer name and SHA-512 before upload. Test the download,
 restart and installed version from a previous updater-enabled Windows build.
 Linux uses `latest-linux.yml`. The optional macOS job combines both architectures
 in `latest-mac.yml`. Unsigned macOS builds open the releases page to install.
+
+### Automatic minimum version for tagged releases
+
+One-time setup for maintainers
+
+1. Create the GitHub environment `railway-hard-update` under Settings → Environments.
+   Restrict deployments to selected branches and tags with only a **Tag** rule
+   matching `v*.*.*`. Limit release tag creation to trusted maintainers.
+2. In Railway project **attractive-encouragement** → Settings → Tokens, create
+   a **production** project token. Store it in that GitHub environment as
+   `RAILWAY_TOKEN`. Keep it out of commits and logs. The token grants access
+   to production beyond this variable. Rotate it if exposed.
+
+For each release
+
+1. Decide whether the old app can still safely use the API. Default to soft.
+   Test a real upgrade before committing to a mandatory rollout. The workflow
+   checks downloads and simulated upgrades, and cannot test a real installed app.
+2. Bump the app and lockfile together. For example, starting from 1.0.31
+
+   ```bash
+   npm version 1.0.32 --no-git-tag-version
+   git add package.json package-lock.json
+   git commit -m "[hard-update] Release 1.0.32"
+   git tag -a v1.0.32 -m "Release 1.0.32"
+   git push origin main
+   git push origin v1.0.32
+   ```
+
+   For soft updates, omit `[hard-update]`. Only the first line of the tagged
+   commit counts. Use the exact marker separated by spaces. Earlier commits,
+   tag annotations, branch pushes and manual workflow runs cannot raise the minimum.
+3. Watch **Build & Release**. Hard releases require a commit on main, a successful
+   macOS attachment, passing update tests and the latest stable GitHub release
+   matching package.json. The verifier downloads installers, checks updater feeds
+   and hashes, then passes the verified asset list fingerprint to the protected job.
+   Run `node scripts/verify-hard-release.js` locally for a read-only download check.
+4. **Raise Railway minimum and check live policy** updates only `MIN_CLIENT_VERSION`
+   on the production interview-helper service and requests redeployment.
+   It checks that the previous version is blocked and the new one is accepted.
+   If verification fails before the write, the release can still be available as
+   a soft update. Fix the cause and rerun failed jobs on the original tag workflow.
+   If deployment confirmation fails, check Railway and `/v1/app/version?current=1.0.31`
+   first. The write may have succeeded. Retries never intentionally lower the minimum.
 
 ### Test the 1.0.31 hard update locally
 
@@ -202,7 +246,7 @@ For an automated UI check on a desktop, run
 `npm run preview:hard-update -- --verify`. It also checks blocked chat, speech
 and area capture, and saves `dist/hard-update-preview/required.png`.
 
-### Roll out the speech update
+### Manual rollout used for the 1.0.31 speech update
 
 1. Deploy the compatible API first with the existing minimum. It accepts
    legacy speech connections and the new WebSocket authorization header.
