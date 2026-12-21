@@ -427,6 +427,8 @@ class WindowManager {
         useContentSize: windowConfig.useContentSize || false,
         thickFrame: false,
         focusable: true,
+        // Keep the shared Settings/Conversation window off the taskbar even after refocus.
+        ...(process.platform === 'win32' && { type: 'toolbar' }),
         ...(process.platform === 'darwin' && {
           titleBarStyle: 'hiddenInset',
           trafficLightPosition: { x: -100, y: -100 },
@@ -888,7 +890,8 @@ class WindowManager {
         setTimeout(() => {
           if (win.isDestroyed()) return;
           if (!isLLM) {
-            win.setVisibleOnAllWorkspaces(false);
+            // Keep the Dock hidden when returning the overlay to the current Space.
+            win.setVisibleOnAllWorkspaces(false, { skipTransformProcessType: config.get('stealth.hideFromDock') });
           }
           setMacOSAlwaysOnTop();
         }, 300);
