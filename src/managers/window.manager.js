@@ -2,6 +2,7 @@ const { BrowserWindow, screen, desktopCapturer, shell } = require('electron');
 const path = require('path');
 const logger = require('../core/logger').createServiceLogger('WINDOW');
 const config = require('../core/config');
+const { MIN_WIDTH, MIN_HEIGHT, TOOLBAR_HEIGHT, fitHub, dragHub } = require('../core/hub-layout');
 
 class WindowManager {
   constructor() {
@@ -37,16 +38,13 @@ class WindowManager {
     this.boundWindowsPosition = { x: 0, y: 0 }; // Track position of bound windows
     this.hubExpanded = false;
     this.hubTab = 'conversation';
-    this.hubSizes = {
-      conversation: { width: 840, height: 520 },
-      settings: { width: 720, height: 600 },
-      collapsedHeight: 35,
-    };
-    
+    this.compactSize = { width: 690, height: TOOLBAR_HEIGHT };
+    this.expandedSize = null;
+    this.overlayDrag = null;
+
     this.windowConfigs = {
       main: {
-        width: 840,
-        height: 35,
+        ...this.compactSize,
         useContentSize: true,
         file: 'index.html',
         title: 'OpenCluely'
@@ -90,7 +88,7 @@ class WindowManager {
         titleBarStyle: 'hidden',
         transparent: true,
         skipTaskbar: true,
-        resizable: false,
+        resizable: true,
         minimizable: false,
         maximizable: false,
         closable: true,
@@ -247,6 +245,44 @@ class WindowManager {
     return !!this.hubExpanded;
   }
 
+  hubWorkArea(bounds) {
+    return screen.getDisplayMatching(bounds).workArea;
+  }
+
+  fitMainWindow(win, size) {
+    const current = win.getBounds();
+    const area = this.hubWorkArea(current);
+    const next = fitHub({ ...current, ...size }, area, this.hubExpanded);
+    if (Object.keys(next).some(key => next[key] !== current[key])) win.setBounds(next);
+  }
+
+  resizeToolbar(height) {
+    const win = this.getWindow('main');
+    if (this.hubExpanded || !win || win.isDestroyed() || !Number.isFinite(height)) return;
+    this.fitMainWindow(win, { height });
+  }
+
+  resizeOverlay(sender, request) {
+    const { phase, edge, dx, dy } = request || {};
+    const main = this.getWindow('main');
+    const win = [main, this.getWindow('onboarding')].find(
+      candidate => candidate && !candidate.isDestroyed() && candidate.webContents === sender
+    );
+    if (!win) return;
+    if (phase === 'start') {
+      if (!['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'].includes(edge)) return;
+      const start = win.getBounds();
+      this.overlayDrag = { sender, start, edge, area: this.hubWorkArea(start) };
+    } else if (this.overlayDrag?.sender !== sender) {
+      return;
+    } else if (phase === 'end') {
+      this.overlayDrag = null;
+    } else if (phase === 'move' && Number.isFinite(dx) && Number.isFinite(dy)) {
+      const { start, edge: side, area } = this.overlayDrag;
+      win.setBounds(dragHub(start, side, dx, dy, area, win !== main || this.hubExpanded));
+    }
+  }
+
   expandHub(tab = 'conversation', { notifyRenderer = true } = {}) {
     if (this.isScreenBeingShared) return null;
     const mainWindow = this.getWindow('main');
@@ -254,42 +290,33 @@ class WindowManager {
 
     const nextTab = tab === 'settings' ? 'settings' : 'conversation';
     const alreadyOpen = this.hubExpanded && this.hubTab === nextTab;
-    this.hubExpanded = true;
+    if (!this.hubExpanded) {
+      this.overlayDrag = null;
+      this.compactSize.width = mainWindow.getBounds().width;
+      this.hubExpanded = true;
+      mainWindow.setMinimumSize(MIN_WIDTH, MIN_HEIGHT);
+      this.fitMainWindow(mainWindow, this.expandedSize || { width: 840, height: 560 });
+    }
     this.hubTab = nextTab;
     this.activeWindow = 'main';
     this.showOnCurrentDesktop(mainWindow);
     if (notifyRenderer && !alreadyOpen) {
-      try {
-        mainWindow.webContents.send('open-hub-tab', { tab: nextTab });
-      } catch (e) {
-        logger.warn('Failed to notify hub renderer', { error: e.message });
-      }
+      mainWindow.webContents.send('open-hub-tab', { tab: nextTab });
     }
-    const size = this.hubSizes[nextTab] || this.hubSizes.conversation;
-    try {
-      mainWindow.setContentSize(size.width, size.height);
-    } catch (_) {
-      try { mainWindow.setSize(size.width, size.height); } catch (__) { /* ignore */ }
-    }
-    logger.info('Hub panel expanded', { tab: nextTab });
     return mainWindow;
   }
 
   collapseHub({ notifyRenderer = true } = {}) {
     const mainWindow = this.getWindow('main');
-    const wasExpanded = this.hubExpanded;
-    this.hubExpanded = false;
     if (!mainWindow || mainWindow.isDestroyed()) return null;
-    if (notifyRenderer && wasExpanded) {
-      try {
-        mainWindow.webContents.send('hub-collapse');
-      } catch (_) { /* ignore */ }
-    }
-    try {
-      const [width] = mainWindow.getContentSize();
-      mainWindow.setContentSize(Math.max(60, Math.min(840, width || 520)), this.hubSizes.collapsedHeight);
-    } catch (_) { /* ignore */ }
-    logger.info('Hub panel collapsed');
+    if (!this.hubExpanded) return mainWindow;
+    const { width, height } = mainWindow.getBounds();
+    this.expandedSize = { width, height };
+    this.hubExpanded = false;
+    this.overlayDrag = null;
+    mainWindow.setMinimumSize(MIN_WIDTH, TOOLBAR_HEIGHT);
+    this.fitMainWindow(mainWindow, this.compactSize);
+    if (notifyRenderer) mainWindow.webContents.send('hub-collapse');
     return mainWindow;
   }
 
@@ -366,7 +393,9 @@ class WindowManager {
         frame: false,
         titleBarStyle: 'hidden',
         transparent: true,
-        resizable: false,
+        resizable: true,
+        minWidth: MIN_WIDTH,
+        minHeight: MIN_HEIGHT,
         minimizable: false,
         maximizable: false,
         closable: true,
@@ -388,11 +417,9 @@ class WindowManager {
         titleBarOverlay: false,
         transparent: true,
         backgroundColor: '#00000000',
-  // Allow resizing so users can adjust width; we will lock height in handlers
-  resizable: true,
-    // Keep the original max width as cap; allow small min width so it can collapse to one icon
-    minWidth: 60,
-    maxWidth: this.windowConfigs.main.width,
+        resizable: true,
+        minWidth: MIN_WIDTH,
+        minHeight: TOOLBAR_HEIGHT,
         minimizable: false,
         maximizable: false,
         closable: false,
@@ -400,6 +427,8 @@ class WindowManager {
         useContentSize: windowConfig.useContentSize || false,
         thickFrame: false,
         focusable: true,
+        // Keep the shared Settings/Conversation window off the taskbar even after refocus.
+        ...(process.platform === 'win32' && { type: 'toolbar' }),
         ...(process.platform === 'darwin' && {
           titleBarStyle: 'hiddenInset',
           trafficLightPosition: { x: -100, y: -100 },
@@ -520,49 +549,12 @@ class WindowManager {
       window.setIgnoreMouseEvents(true, { forward: true });
     }
 
-    // Horizontal-only resize behavior for main overlay window
     if (type === 'main') {
-      try {
-        // Small practical minimum width so it can collapse to roughly one icon width
-        // Height is managed dynamically; don't lock here to allow programmatic changes
-        if (typeof window.setMinimumSize === 'function') {
-          // Set a conservative minimum width; height will be adjusted via IPC as needed
-          window.setMinimumSize(60, windowConfig.height);
-        }
-
-        // Intercept user-initiated resizes to lock height and allow width changes only
-        window.on('will-resize', (event, newBounds) => {
-          try {
-            // Keep current content height; only apply the new width
-            const [_, currentContentHeight] = window.getContentSize();
-            event.preventDefault();
-            // Enforce width within min/max bounds
-            const minW = 60;
-            const maxW = this.windowConfigs.main.width;
-            const desiredW = Math.max(minW, Math.min(maxW, Math.round(newBounds.width || minW)));
-            window.setContentSize(desiredW, Math.max(1, currentContentHeight));
-          } catch (e) {
-            // Fallback: lock window height using window size
-            try {
-              const [__w, currentWindowHeight] = window.getSize();
-              event.preventDefault();
-              const minW = 60;
-              const maxW = this.windowConfigs.main.width;
-              const desiredW = Math.max(minW, Math.min(maxW, Math.round(newBounds.width || minW)));
-              window.setSize(desiredW, Math.max(1, currentWindowHeight));
-            } catch { /* noop */ }
-          }
-        });
-
-        // When resized (by user or programmatically), keep bound windows aligned at top
-        window.on('resize', () => {
-          if (this.bindWindows) {
-            this.positionBoundWindows();
-          }
-        });
-      } catch { /* ignore */ }
+      window.on('resize', () => {
+        if (this.bindWindows) this.positionBoundWindows();
+      });
     }
-    
+
     // Show window on current desktop if requested
     if (showOnCreate) {
       this.showOnCurrentDesktop(window);
@@ -898,7 +890,8 @@ class WindowManager {
         setTimeout(() => {
           if (win.isDestroyed()) return;
           if (!isLLM) {
-            win.setVisibleOnAllWorkspaces(false);
+            // Keep the Dock hidden when returning the overlay to the current Space.
+            win.setVisibleOnAllWorkspaces(false, { skipTransformProcessType: config.get('stealth.hideFromDock') });
           }
           setMacOSAlwaysOnTop();
         }, 300);

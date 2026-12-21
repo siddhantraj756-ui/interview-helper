@@ -317,7 +317,10 @@ function registerIpcHandlers(ctrl, deps) {
       }, 1000);
     });
 
-    ipcMain.on("main-window-ready", async () => {
+    ipcMain.on("main-window-ready", async (event) => {
+      if (windowManager.hubExpanded && event.sender === windowManager.getWindow('main')?.webContents) {
+        event.sender.send('open-hub-tab', { tab: windowManager.hubTab });
+      }
       // Re-check availability whenever the main overlay finishes loading;
       // this covers first-run where the window was hidden during onboarding.
       const available = await ctrl.refreshSpeechAvailability();
@@ -365,25 +368,13 @@ function registerIpcHandlers(ctrl, deps) {
       return windowManager.getWindowStats();
     });
 
-    ipcMain.handle("resize-window", (event, { width, height }) => {
-      const mainWindow = windowManager.getWindow("main");
-      if (mainWindow) {
-        // Hub can expand up to conversation/settings panel widths.
-        const minW = 60;
-        const maxW = Math.max(840, windowManager.windowConfigs?.main?.width || 840);
-        const clampedWidth = Math.max(minW, Math.min(maxW, Math.round(width || minW)));
-        const clampedHeight = Math.max(1, Math.round(height || 35));
-        try {
-          // Match content size to the DOM so no extra transparent area remains
-          mainWindow.setContentSize(clampedWidth, clampedHeight);
-        } catch (e) {
-          // Fallback in case setContentSize isn’t available on some platform
-          mainWindow.setSize(clampedWidth, clampedHeight);
-        }
-        logger.debug("Main window resized (content)", { width: clampedWidth, height: clampedHeight });
+    ipcMain.handle("resize-window", (event, { height }) => {
+      if (event.sender === windowManager.getWindow("main")?.webContents) {
+        windowManager.resizeToolbar(height);
       }
-      return { success: true };
     });
+
+    ipcMain.on("resize-overlay", (event, request) => windowManager.resizeOverlay(event.sender, request));
 
     // Renderer already updated the hub UI; only sync main-process state/size.
     ipcMain.handle("expand-hub", (_event, tab) => {

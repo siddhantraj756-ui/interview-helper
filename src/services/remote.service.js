@@ -40,12 +40,14 @@ const { EventEmitter } = require('events');
 // needed.  The WebSocket URL is injected at serve-time.
 const owl = fs.readFileSync(path.join(__dirname, '../../assests/branding/listening-owl.svg'), 'base64');
 const iconUrl = `data:image/svg+xml;base64,${owl}`;
+const fontSizeScript = fs.readFileSync(path.join(__dirname, '../ui/font-size.js'), 'utf8');
 const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>OpenCluely · Remote Control</title>
+<script>${fontSizeScript}</script>
 <link rel="icon" type="image/svg+xml" href="${iconUrl}" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -74,7 +76,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     background: var(--bg);
     color: var(--text);
     font-family: var(--font);
-    font-size: 14px;
+    font-size: 1rem;
     height: 100dvh;
     display: flex;
     flex-direction: column;
@@ -94,7 +96,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     padding: 32px;
   }
   #pin-screen h1 {
-    font-size: 26px;
+    font-size: 1.86rem;
     font-weight: 700;
     background: var(--accent-g);
     -webkit-background-clip: text;
@@ -109,7 +111,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     border: 1.5px solid var(--border);
     border-radius: var(--radius);
     color: var(--text);
-    font-size: 22px;
+    font-size: 1.57rem;
     letter-spacing: 0.2em;
     text-align: center;
     font-family: var(--mono);
@@ -117,7 +119,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     transition: border-color 0.2s;
   }
   #pin-input:focus { border-color: var(--accent); }
-  #pin-error { color: var(--red); font-size: 13px; min-height: 18px; }
+  #pin-error { color: var(--red); font-size: 1rem; min-height: 18px; }
 
   /* ── Main layout ─────────────────────────────────────────────────────── */
   #app { display: none; flex-direction: column; height: 100dvh; }
@@ -136,7 +138,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
   }
   .logo {
     font-weight: 700;
-    font-size: 15px;
+    font-size: 1.07rem;
     background: var(--accent-g);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
@@ -156,7 +158,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
   .badge {
     padding: 3px 8px;
     border-radius: 6px;
-    font-size: 11px;
+    font-size: max(10px, 0.85rem);
     font-weight: 600;
     font-family: var(--mono);
     background: var(--surface2);
@@ -165,7 +167,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
   }
   .badge.active { border-color: var(--accent); color: var(--accent); }
 
-  #status-label { color: var(--text-dim); font-size: 12px; flex: 1; }
+  #status-label { color: var(--text-dim); font-size: max(10px, 0.92rem); flex: 1; }
 
   .btn-icon {
     background: var(--surface2);
@@ -174,10 +176,10 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     padding: 6px 10px;
     color: var(--text-dim);
     cursor: pointer;
-    font-size: 16px;
+    font-size: 1.14rem;
     transition: all 0.15s;
     display: flex; align-items: center; gap: 6px;
-    font-size: 13px;
+    font-size: 1rem;
   }
   .btn-icon:hover { border-color: var(--accent); color: var(--text); }
   .btn-icon.danger:hover { border-color: var(--red); color: var(--red); }
@@ -225,12 +227,12 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 11px;
+    font-size: max(10px, 0.85rem);
     color: var(--text-dim);
   }
   .message-role {
     font-weight: 600;
-    font-size: 12px;
+    font-size: max(10px, 0.92rem);
   }
   .message-role.user { color: var(--accent); }
   .message-role.ai   { color: #a78bfa; }
@@ -252,21 +254,21 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     background: transparent;
     border: none;
     padding: 0;
-    font-size: 12px;
+    font-size: max(10px, 0.92rem);
     color: var(--text-dim);
   }
 
   /* markdown styles */
   .message-body h1,.message-body h2,.message-body h3 { margin: 12px 0 6px; font-weight: 600; }
-  .message-body h1 { font-size: 18px; }
-  .message-body h2 { font-size: 15px; }
-  .message-body h3 { font-size: 13px; }
+  .message-body h1 { font-size: 1.29rem; }
+  .message-body h2 { font-size: 1.07rem; }
+  .message-body h3 { font-size: 1rem; }
   .message-body p  { margin: 6px 0; }
   .message-body ul,.message-body ol { margin: 6px 0; padding-left: 20px; }
   .message-body li { margin: 4px 0; }
   .message-body code:not([class]) {
     font-family: var(--mono);
-    font-size: 12px;
+    font-size: max(10px, 0.92rem);
     background: var(--surface2);
     border: 1px solid var(--border);
     padding: 1px 5px;
@@ -279,7 +281,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     overflow-x: auto;
     position: relative;
   }
-  .message-body pre code { font-size: 12px; font-family: var(--mono); }
+  .message-body pre code { font-size: max(10px, 0.92rem); font-family: var(--mono); }
   .copy-btn {
     position: absolute;
     top: 8px; right: 8px;
@@ -287,7 +289,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     border: 1px solid rgba(255,255,255,0.12);
     border-radius: 5px;
     padding: 3px 8px;
-    font-size: 11px;
+    font-size: max(10px, 0.85rem);
     color: var(--text-dim);
     cursor: pointer;
     transition: all 0.15s;
@@ -335,7 +337,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     padding: 10px 14px;
     color: var(--text);
     font-family: var(--font);
-    font-size: 14px;
+    font-size: 1rem;
     resize: none;
     max-height: 140px;
     outline: none;
@@ -352,7 +354,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     padding: 10px 18px;
     color: #fff;
     font-weight: 600;
-    font-size: 14px;
+    font-size: 1rem;
     cursor: pointer;
     transition: opacity 0.15s, transform 0.1s;
     flex-shrink: 0;
@@ -386,9 +388,9 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     flex-direction: column;
     gap: 18px;
   }
-  #settings-panel h2 { font-size: 18px; font-weight: 700; }
+  #settings-panel h2 { font-size: 1.29rem; font-weight: 700; }
   .setting-group { display: flex; flex-direction: column; gap: 6px; }
-  .setting-group label { font-size: 12px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; }
+  .setting-group label { font-size: max(10px, 0.92rem); font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; }
   .setting-group select,
   .setting-group input[type="text"],
   .setting-group input[type="password"] {
@@ -398,7 +400,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     padding: 8px 12px;
     color: var(--text);
     font-family: var(--font);
-    font-size: 14px;
+    font-size: 1rem;
     outline: none;
     transition: border-color 0.2s;
     width: 100%;
@@ -413,7 +415,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     padding: 9px 20px;
     color: #fff;
     font-weight: 600;
-    font-size: 14px;
+    font-size: 1rem;
     cursor: pointer;
     transition: opacity 0.15s;
   }
@@ -424,7 +426,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
     border-radius: 8px;
     padding: 9px 20px;
     color: var(--text);
-    font-size: 14px;
+    font-size: 1rem;
     cursor: pointer;
     transition: all 0.15s;
   }
@@ -445,7 +447,7 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
 
   @media (max-width: 600px) {
     #status-bar { gap: 8px; }
-    .logo { font-size: 13px; }
+    .logo { font-size: 1rem; }
   }
 </style>
 </head>
@@ -490,6 +492,10 @@ const CONTROL_PANEL_HTML = /* html */ `<!DOCTYPE html>
 <div id="settings-overlay">
   <div id="settings-panel">
     <h2>⚙ Settings</h2>
+    <div class="setting-group">
+      <label for="appFontSize">Font size <output id="appFontSizeValue" for="appFontSize">14 px</output></label>
+      <input type="range" min="10" max="20" step="1" value="14" id="appFontSize">
+    </div>
     <div class="setting-group">
       <label>Gemini API Key</label>
       <input type="password" id="s-gemini-key" placeholder="AIza…" />

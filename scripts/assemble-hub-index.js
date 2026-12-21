@@ -17,57 +17,8 @@ const existing = fs.readFileSync(indexPath, 'utf8');
 const styleMatch = existing.match(/<style>[\s\S]*?<\/style>/);
 const existingStyle = styleMatch ? styleMatch[0] : '<style></style>';
 
-const hubExtraCss = `
-      #hubRoot {
-        display: flex;
-        flex-direction: column;
-        align-items: stretch;
-        width: fit-content;
-        height: fit-content;
-        background: transparent;
-        position: relative;
-      }
-      .hub-panel {
-        display: none;
-        flex-direction: column;
-        width: 840px;
-        height: 480px;
-        margin-top: 8px;
-        -webkit-app-region: no-drag;
-      }
-      .hub-panel.is-open {
-        display: flex;
-      }
-      .hub-panel[data-tab="settings"] {
-        width: 720px;
-        height: 560px;
-      }
-      .hub-tab-panels {
-        flex: 1;
-        min-height: 0;
-        position: relative;
-      }
-      .hub-tab-panel {
-        display: none;
-        width: 100%;
-        height: 100%;
-        min-height: 0;
-      }
-      .hub-tab-panel.is-active {
-        display: flex;
-        flex-direction: column;
-      }
-      .hub-tab-panel#hub-panel-settings.is-active {
-        display: block;
-        overflow: hidden;
-      }
-      .command-item.is-active-hub {
-        background: rgba(255, 255, 255, 0.14);
-        color: #fff;
-      }
-`;
-
-const styleBlock = existingStyle.replace('</style>', `${hubExtraCss}\n    </style>`);
+// Preserve the live responsive styles instead of appending fixed panel sizes.
+const styleBlock = existingStyle;
 
 const html = `<!DOCTYPE html>
 <html>
@@ -80,6 +31,10 @@ const html = `<!DOCTYPE html>
     <link href="./src/styles/settings-panel.css" rel="stylesheet" />
     <link rel="stylesheet" href="./node_modules/prismjs/themes/prism-tomorrow.min.css" />
     ${styleBlock}
+    <link rel="stylesheet" href="./src/styles/hub-layout.css">
+    <link rel="stylesheet" href="./src/styles/resize-edges.css">
+    <script src="./src/ui/resize-edges.js"></script>
+    <script src="./src/ui/font-size.js"></script>
   </head>
   <body>
     <div id="hubRoot">

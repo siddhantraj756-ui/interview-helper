@@ -24,7 +24,7 @@
     function copySelectAppearance(select, trigger) {
         const computed = window.getComputedStyle(select);
         const properties = [
-            'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing',
+            'fontFamily', 'fontWeight', 'letterSpacing',
             'color', 'backgroundColor', 'backgroundImage', 'backgroundRepeat',
             'backgroundPosition', 'backgroundSize', 'borderTopWidth', 'borderRightWidth',
             'borderBottomWidth', 'borderLeftWidth', 'borderTopStyle', 'borderRightStyle',
@@ -32,7 +32,7 @@
             'borderBottomColor', 'borderLeftColor', 'borderTopLeftRadius',
             'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius',
             'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'minWidth',
-            'maxWidth', 'width', 'height', 'textAlign', 'boxShadow'
+            'maxWidth', 'textAlign', 'boxShadow'
         ];
 
         properties.forEach((property) => {
@@ -93,7 +93,7 @@
                 border: 1px solid rgba(255, 255, 255, 0.18);
                 border-radius: 6px;
                 box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-                font: 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+                font: 1rem -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
             }
             .custom-select-menu[hidden] {
                 display: none;
@@ -217,7 +217,7 @@
                 ? 240
                 : Math.max(80, Math.min(240, window.innerHeight - 16));
             menu.style.maxHeight = `${maxHeight}px`;
-            menu.style.width = `${Math.min(Math.max(rect.width, 120), window.innerWidth - 16)}px`;
+            menu.style.width = `${Math.min(Math.max(rect.width, 160), window.innerWidth - 16)}px`;
             menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8))}px`;
 
             const menuHeight = Math.min(menu.scrollHeight, maxHeight);
@@ -343,6 +343,7 @@
         document.addEventListener('click', onOutsideClick);
         window.addEventListener('blur', () => close(false));
         window.addEventListener('resize', positionMenu);
+        window.addEventListener('app-font-change', positionMenu);
         window.addEventListener('scroll', positionMenu, true);
 
         instance.refresh = refresh;

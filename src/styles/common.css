@@ -10,7 +10,7 @@ body {
     padding: 0;
     overflow: hidden;
     font-family: 'Roboto', sans-serif;
-    font-size: 14px;
+    font-size: 1rem;
     cursor: default;
 }
 
@@ -72,7 +72,7 @@ summary,
 
 .header-title {
     color: rgba(255, 255, 255, 0.95);
-    font-size: 13px;
+    font-size: 1rem;
     font-weight: 600;
     display: flex;
     align-items: center;
@@ -132,7 +132,7 @@ summary,
     color: rgba(255, 255, 255, 0.9);
     padding: 8px 16px;
     border-radius: 6px;
-    font-size: 12px;
+    font-size: max(10px, 0.92rem);
     font-weight: 500;
     opacity: 0;
     transition: opacity 0.3s ease;
@@ -167,7 +167,7 @@ summary,
     color: rgba(255, 255, 255, 0.9);
     cursor: default;
     transition: all 0.2s ease;
-    font-size: 12px;
+    font-size: max(10px, 0.92rem);
     font-weight: 500;
 }
 
@@ -205,9 +205,9 @@ summary,
     border-radius: 6px;
     padding: 8px 12px;
     color: rgba(255, 255, 255, 0.95);
-    font-size: 13px;
+    font-size: 1rem;
     outline: none;
-    transition: all 0.2s ease;
+    transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 
 .input-field:focus {
@@ -336,7 +336,7 @@ summary,
     padding: 2px 4px;
     border-radius: 3px;
     font-family: 'Monaco', 'Menlo', monospace;
-    font-size: 11px;
+    font-size: max(10px, 0.85rem);
     color: #64ffda;
 }
 
@@ -384,14 +384,14 @@ summary,
 
 .message-time {
     color: rgba(255, 255, 255, 0.6);
-    font-size: 10px;
+    font-size: max(10px, 0.85rem);
     margin-bottom: 4px;
     font-weight: 500;
 }
 
 .message-text {
     color: rgba(255, 255, 255, 0.95);
-    font-size: 13px;
+    font-size: 1rem;
     line-height: 1.4;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
     word-wrap: break-word;
@@ -405,7 +405,7 @@ summary,
 /* Help text styles */
 .help-text {
     color: rgba(255, 255, 255, 0.7);
-    font-size: 11px;
+    font-size: max(10px, 0.85rem);
     text-align: center;
     padding: 10px;
     line-height: 1.4;
@@ -420,7 +420,7 @@ summary,
     padding: 12px 20px;
     border-radius: 8px;
     color: white;
-    font-size: 13px;
+    font-size: 1rem;
     font-weight: 500;
     z-index: 9999;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
@@ -537,11 +537,11 @@ summary,
 .font-medium { font-weight: 500; }
 .font-normal { font-weight: 400; }
 
-.text-xs { font-size: 10px; }
-.text-sm { font-size: 12px; }
-.text-base { font-size: 14px; }
-.text-lg { font-size: 16px; }
-.text-xl { font-size: 18px; }
+.text-xs { font-size: max(10px, 0.85rem); }
+.text-sm { font-size: max(10px, 0.92rem); }
+.text-base { font-size: 1rem; }
+.text-lg { font-size: 1.14rem; }
+.text-xl { font-size: 1.29rem; }
 
 .opacity-50 { opacity: 0.5; }
 .opacity-75 { opacity: 0.75; }
@@ -558,7 +558,7 @@ summary,
     }
     
     .header-title {
-        font-size: 12px;
+        font-size: max(10px, 0.92rem);
     }
     
     .card {

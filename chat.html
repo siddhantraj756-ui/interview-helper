@@ -16,7 +16,7 @@
         padding: 0;
         overflow: hidden;
         font-family: 'Roboto', sans-serif;
-        font-size: 14px;
+        font-size: 1rem;
       }
 
       .chat-container {
@@ -49,7 +49,7 @@
       }
       .header-title {
         color: rgba(255, 255, 255, 0.95);
-        font-size: 14px;
+        font-size: 1rem;
         font-weight: 600;
         display: flex;
         align-items: center;
@@ -71,7 +71,7 @@
         padding: 0 9px;
         border: 1px solid currentColor;
         border-radius: 999px;
-        font-size: 11px;
+        font-size: max(10px, 0.85rem);
         font-weight: 600;
         line-height: 1;
         white-space: nowrap;
@@ -102,7 +102,7 @@
         min-height: 28px;
         padding: 0 9px;
         border-radius: 999px;
-        font-size: 11px;
+        font-size: max(10px, 0.85rem);
         font-weight: 700;
         letter-spacing: 0.02em;
         border: 1px solid transparent;
@@ -130,7 +130,7 @@
         margin-left: 8px;
         padding: 1px 7px;
         border-radius: 999px;
-        font-size: 10px;
+        font-size: max(10px, 0.85rem);
         font-weight: 700;
         vertical-align: middle;
       }
@@ -170,7 +170,7 @@
       }
       .clear-history-dialog p {
         margin: 0 0 20px;
-        font-size: 13px;
+        font-size: 1rem;
         line-height: 1.5;
       }
       .clear-history-actions {
@@ -263,7 +263,7 @@
         position: absolute;
         left: -8px;
         top: 8px;
-        font-size: 12px;
+        font-size: max(10px, 0.92rem);
         color: white;
         width: 20px;
         height: 20px;
@@ -382,7 +382,7 @@
         padding: 2px 4px;
         border-radius: 3px;
         font-family: 'Monaco', 'Menlo', monospace;
-        font-size: 11px;
+        font-size: max(10px, 0.85rem);
         color: #64ffda;
         display: inline;
       }
@@ -393,7 +393,7 @@
         padding: 8px 12px;
         border-radius: 6px;
         font-family: 'Monaco', 'Menlo', monospace;
-        font-size: 11px;
+        font-size: max(10px, 0.85rem);
         color: #64ffda;
         overflow-x: auto;
         white-space: pre-wrap;
@@ -418,7 +418,7 @@
         color: rgba(255, 255, 255, 0.9);
         border: 1px solid rgba(255, 255, 255, 0.2);
         padding: 4px 8px;
-        font-size: 11px;
+        font-size: max(10px, 0.85rem);
         border-radius: 4px;
         cursor: pointer;
         -webkit-app-region: no-drag;
@@ -457,12 +457,12 @@
         color: rgba(255, 255, 255, 1);
       }
       
-      .message.assistant h1 { font-size: 16px; }
-      .message.assistant h2 { font-size: 15px; }
-      .message.assistant h3 { font-size: 14px; }
+      .message.assistant h1 { font-size: 1.14rem; }
+      .message.assistant h2 { font-size: 1.07rem; }
+      .message.assistant h3 { font-size: 1rem; }
       .message.assistant h4,
       .message.assistant h5,
-      .message.assistant h6 { font-size: 13px; }
+      .message.assistant h6 { font-size: 1rem; }
       
       /* Ensure paragraphs are fully visible */
       .message.assistant p {
@@ -521,13 +521,13 @@
       }
       .message-time {
         color: rgba(255, 255, 255, 0.6);
-        font-size: 11px;
+        font-size: max(10px, 0.85rem);
         margin-bottom: 4px;
         font-weight: 500;
       }
       .message-text {
         color: rgba(255, 255, 255, 0.95);
-        font-size: 13px;
+        font-size: 1rem;
         line-height: 1.4;
         text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
         word-wrap: break-word;
@@ -568,7 +568,7 @@
         background: transparent;
         border: none;
         color: rgba(255, 255, 255, 0.95);
-        font-size: 13px;
+        font-size: 1rem;
         outline: none;
         text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
         /* make it work well as multiline */
@@ -601,14 +601,14 @@
       .status-message {
         text-align: center;
         color: rgba(255, 255, 255, 0.7);
-        font-size: 12px;
+        font-size: max(10px, 0.92rem);
         padding: 20px;
         font-style: italic;
         text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
       }
       .error-message {
         color: #ff4757;
-        font-size: 12px;
+        font-size: max(10px, 0.92rem);
         padding: 10px;
         text-align: center;
         text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
@@ -634,7 +634,7 @@
       }
       .help-text {
         color: rgba(255, 255, 255, 0.7);
-        font-size: 11px;
+        font-size: max(10px, 0.85rem);
         text-align: center;
         padding: 10px;
         line-height: 1.4;
@@ -649,7 +649,7 @@
         color: rgba(255, 255, 255, 0.9);
         padding: 8px 16px;
         border-radius: 6px;
-        font-size: 12px;
+        font-size: max(10px, 0.92rem);
         font-weight: 500;
         opacity: 0;
         transition: opacity 0.3s ease;
@@ -759,14 +759,14 @@
 
       .listening-text {
         color: rgba(255, 255, 255, 0.9);
-        font-size: 11px;
+        font-size: max(10px, 0.85rem);
         font-weight: 500;
         letter-spacing: 0.5px;
       }
 
       .listening-duration {
         color: rgba(76, 175, 80, 0.8);
-        font-size: 10px;
+        font-size: max(10px, 0.85rem);
         font-family: monospace;
         margin-left: 4px;
       }
@@ -783,7 +783,7 @@
         border-radius: 8px;
         padding: 12px;
         color: rgba(255, 255, 255, 0.8);
-        font-size: 12px;
+        font-size: max(10px, 0.92rem);
         font-style: italic;
         z-index: 999;
         pointer-events: none;
@@ -806,6 +806,7 @@
         }
       }
     </style>
+    <script src="./src/ui/font-size.js"></script>
   </head>
   <body>
     <div class="chat-container" id="chatContainer">

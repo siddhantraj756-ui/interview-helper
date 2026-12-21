@@ -15,7 +15,7 @@
             height: 100vh;
             background: transparent;
             font-family: 'Roboto', sans-serif;
-            font-size: 14px;
+            font-size: 1rem;
             overflow: hidden;
         }
 
@@ -44,7 +44,7 @@
 
         .header-title {
             color: rgba(255, 255, 255, 0.95);
-            font-size: 14px;
+            font-size: 1rem;
             font-weight: 600;
             display: flex;
             align-items: center;
@@ -83,7 +83,7 @@
             padding: 10px 12px;
             border-radius: 8px;
             font: inherit;
-            font-size: 12px;
+            font-size: max(10px, 0.92rem);
             font-weight: 500;
             cursor: default;
             display: flex;
@@ -115,7 +115,7 @@
         .settings-section:last-child { margin-bottom: 0; }
 
         .settings-section-title {
-            font-size: 12px;
+            font-size: max(10px, 0.92rem);
             font-weight: 600;
             color: rgba(255, 255, 255, 0.95);
             margin-bottom: 10px;
@@ -149,13 +149,13 @@
         }
 
         .settings-item-label {
-            font-size: 13px;
+            font-size: 1rem;
             color: rgba(255, 255, 255, 0.92);
             font-weight: 500;
         }
 
         .settings-item-description {
-            font-size: 11px;
+            font-size: max(10px, 0.85rem);
             color: rgba(255, 255, 255, 0.55);
             margin-top: 4px;
             line-height: 1.4;
@@ -167,7 +167,7 @@
             border-radius: 6px;
             padding: 7px 12px;
             color: rgba(255, 255, 255, 0.92);
-            font-size: 12px;
+            font-size: max(10px, 0.92rem);
             cursor: default;
             transition: background 0.15s ease;
             display: inline-flex;
@@ -192,7 +192,7 @@
             border-radius: 6px;
             padding: 8px 12px;
             color: rgba(255, 255, 255, 0.95);
-            font-size: 13px;
+            font-size: 1rem;
             width: 100%;
             max-width: 280px;
         }
@@ -238,7 +238,7 @@
             border-color: rgba(255, 255, 255, 0.3);
         }
         .icon-option img { width: 32px; height: 32px; margin-bottom: 8px; object-fit: contain; }
-        .icon-option div { font-size: 11px; color: rgba(255, 255, 255, 0.8); }
+        .icon-option div { font-size: max(10px, 0.85rem); color: rgba(255, 255, 255, 0.8); }
 
         select.input-field,
         .custom-select-trigger.input-field {
@@ -256,7 +256,7 @@
         .settings-stack { display: flex; flex-direction: column; gap: 12px; width: 100%; }
 
         .settings-note {
-            font-size: 11px;
+            font-size: max(10px, 0.85rem);
             color: rgba(255, 255, 255, 0.6);
             line-height: 1.4;
         }
@@ -291,7 +291,7 @@
             padding: 4px 8px;
             border-radius: 999px;
             background: rgba(255, 255, 255, 0.08);
-            font-size: 11px;
+            font-size: max(10px, 0.85rem);
             color: rgba(255, 255, 255, 0.75);
             max-width: 100%;
         }
@@ -300,7 +300,7 @@
         .file-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
 
         .file-status {
-            font-size: 11px;
+            font-size: max(10px, 0.85rem);
             color: rgba(141, 255, 168, 0.9);
             min-height: 14px;
         }
@@ -332,6 +332,8 @@
 
         .hidden-file-input { display: none; }
     </style>
+    <script src="./src/ui/font-size.js"></script>
+    <link rel="stylesheet" href="./src/styles/hub-layout.css">
 </head>
 <body>
     <div class="settings-container">
@@ -363,6 +365,11 @@
                 <button type="button" class="settings-nav-btn" data-panel="ai">
                     <i class="fas fa-robot"></i> AI &amp; Speech
                 </button>
+                <div class="font-size-control">
+                    <label for="appFontSize">Font size</label>
+                    <input id="appFontSize" type="range" min="10" max="20" step="1" value="14">
+                    <output for="appFontSize" id="appFontSizeValue">14 px</output>
+                </div>
             </nav>
 
             <div class="settings-content">
