@@ -180,6 +180,16 @@ class AppUpdateService {
     );
   }
 
+  getHardBlock() {
+    if (!this.isHardRequired()) return null;
+    return {
+      ok: false,
+      code: 'CLIENT_UPDATE_REQUIRED',
+      error: this.getHardBlockMessage(),
+      update: this.getStatus(),
+    };
+  }
+
   onChange(listener) {
     this._listeners.add(listener);
     return () => this._listeners.delete(listener);

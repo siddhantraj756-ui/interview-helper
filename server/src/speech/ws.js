@@ -1,10 +1,14 @@
 const { WebSocketServer } = require('ws');
 const { resolveAuthFromToken } = require('../auth/resolveAuth');
+const { compareSemver, evaluateClientVersion } = require('../config/app-version');
+const { requiredUpdateBody } = require('../middleware/require-min-client');
 const { getActiveSubscription, toPublicUser } = require('../users/service');
 const { getSpeechSession, destroySpeechSession } = require('./sessions');
 const { attachRecognizer, handleControlMessage } = require('./pipeline');
 const { isAzureSpeechConfigured } = require('./azure-recognizer');
 const { isPlatformAiConfigured } = require('../providers/platform');
+
+const SPEECH_HEADER_VERSION = '1.0.31';
 
 function sendJson(ws, payload) {
   if (ws.readyState === 1) {
@@ -23,13 +27,31 @@ function attachSpeechWebSocket(server) {
         return;
       }
 
+      // Upgrades bypass Express. Older desktops only versioned the preceding
+      // POST /sessions, so keep their handshake until the minimum retires them.
+      const version = req.headers['x-opencluely-version'] || req.headers['x-client-version'];
+      const policy = evaluateClientVersion(version);
+      const hasQueryToken = url.searchParams.has('token');
+      const legacy = !version && hasQueryToken && !req.headers.authorization
+        && compareSemver(policy.minimumVersion, SPEECH_HEADER_VERSION) < 0;
+      if (!legacy && policy.updateRequired === 'hard') {
+        const body = JSON.stringify(requiredUpdateBody(policy));
+        socket.end('HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\n'
+          + 'Content-Type: application/json\r\n'
+          + `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+        return;
+      }
+
       if (!isAzureSpeechConfigured()) {
         socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
       }
 
-      const token = String(url.searchParams.get('token') || '').trim();
+      const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization || '');
+      let token = '';
+      if (legacy) token = url.searchParams.get('token').trim();
+      else if (!hasQueryToken && bearer) token = bearer[1].trim();
       const sessionId = String(url.searchParams.get('sessionId') || '').trim();
       if (!token || !sessionId) {
         socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');

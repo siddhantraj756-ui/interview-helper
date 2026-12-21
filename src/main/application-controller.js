@@ -1565,13 +1565,7 @@ class ApplicationController {
   }
 
   getAppUpdateHardBlock() {
-    if (!appUpdateService.isHardRequired()) return null;
-    return {
-      ok: false,
-      code: "CLIENT_UPDATE_REQUIRED",
-      error: appUpdateService.getHardBlockMessage(),
-      update: appUpdateService.getStatus(),
-    };
+    return appUpdateService.getHardBlock();
   }
 
   broadcastAppUpdateStatus(status = null) {

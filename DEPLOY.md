@@ -180,6 +180,44 @@ restart and installed version from a previous updater-enabled Windows build.
 Linux uses `latest-linux.yml`. The optional macOS job combines both architectures
 in `latest-mac.yml`. Unsigned macOS builds open the releases page to install.
 
+### Test the 1.0.31 hard update locally
+
+Run these from the repository root with the root and server dependencies
+installed (`npm ci` and `npm ci --prefix server` on a fresh checkout).
+
+```bash
+npm run test:hard-update
+npm run preview:hard-update
+```
+
+The tests start a loopback API and connect over WebSocket with test accounts
+and a simulated recognizer. They check compatibility, HTTP 426, the upgrade
+and rollback. The preview runs the hub's update controls in an isolated Electron
+profile. It starts at 1.0.30 with a local minimum of 1.0.31. **Update required**
+has no **Later** button. Click **Update**, then **Restart & install** to simulate
+the new version and see **up to date**. On macOS the preview simulates the
+manual install directly. No real installer runs and no hosted settings change.
+
+For an automated UI check on a desktop, run
+`npm run preview:hard-update -- --verify`. It also checks blocked chat, speech
+and area capture, and saves `dist/hard-update-preview/required.png`.
+
+### Roll out the speech update
+
+1. Deploy the compatible API first with the existing minimum. It accepts
+   legacy speech connections and the new WebSocket authorization header.
+   Ensure the proxy forwards `Authorization` and `X-OpenCluely-Version` on
+   upgrades to `/v1/speech/ws`.
+2. Publish 1.0.31. Verify the release files for each supported platform, the
+   upgrade from 1.0.30, and a managed speech session with the new desktop.
+3. To require the release for **all users**, set `MIN_CLIENT_VERSION=1.0.31`
+   and redeploy the API. If using `APP_LATEST_VERSION`, keep it at or above
+   that version. This stops accepting legacy speech tokens in URLs and
+   blocks older clients across the app, including users who only use BYOK.
+   Pre-updater builds still need a manual installation as described above.
+4. To roll back, leave the compatible API in place and restore the previous
+   minimum. Redeploy and use **Check for updates** to clear the cached block.
+
 ## Marketing webapp (Cloudflare Workers)
 
 Static site lives in [`webapp/`](webapp/). Cloudflare connects this repo as a
