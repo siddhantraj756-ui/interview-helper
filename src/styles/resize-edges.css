@@ -1,0 +1,29 @@
+/* Frameless window hit areas sit outside the draggable toolbar contents. */
+.resize-edge {
+  position: fixed;
+  z-index: 10000;
+  /* Fully transparent pixels pass mouse hits through on Windows. */
+  background: rgba(0, 0, 0, .01);
+  -webkit-app-region: no-drag;
+  touch-action: none;
+  user-select: none;
+}
+.resize-edge:is([data-edge="n"], [data-edge="s"]) { left: 12px; right: 12px; height: 5px; }
+.resize-edge:is([data-edge="w"], [data-edge="e"]) { top: 0; bottom: 0; width: 5px; }
+.resize-edge[data-edge^="n"] { top: 0; }
+.resize-edge[data-edge^="s"] { bottom: 0; }
+.resize-edge[data-edge$="e"] { right: 0; }
+.resize-edge[data-edge$="w"] { left: 0; }
+.resize-edge:is([data-edge="ne"], [data-edge="nw"], [data-edge="sw"], [data-edge="se"]) {
+  width: 14px;
+  height: 14px;
+  z-index: 10001;
+}
+.resize-edge[data-edge="se"]::after {
+  content: "";
+  position: absolute;
+  inset: 0 4px 4px 0;
+  background: repeating-linear-gradient(135deg, transparent 0 2px, #ffffff80 2px 3px);
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+#hubRoot:not(.expanded) .resize-edge:is([data-edge^="n"], [data-edge^="s"]) { display: none; }

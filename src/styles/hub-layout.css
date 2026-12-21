@@ -1,0 +1,122 @@
+/* The window owns the available space. Only the scrolling regions shrink. */
+.hub-tab-panels, .hub-tab-panel, .chat-container, .settings-container,
+.settings-body, .settings-content, .chat-messages, .settings-item > * {
+  min-width: 0;
+  min-height: 0;
+}
+
+.chat-header, .chat-header .header-actions, .settings-header, .settings-header .header-actions,
+.settings-item, .app-update-banner, .shortcuts-footer {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.chat-input textarea.input-field {
+  min-width: 0;
+  min-height: max(32px, 1.5rem);
+  max-height: min(140px, 22vh);
+  resize: none;
+  background: transparent;
+  padding: 4px 0;
+  border: none;
+}
+
+.settings-content, .app-update-banner-text, .shortcuts-table, .message-text {
+  overflow-wrap: anywhere;
+}
+.settings-content .input-field { min-width: 0; }
+.settings-content .custom-select-trigger { white-space: normal; overflow-wrap: anywhere; }
+.settings-content .file-chip span { max-width: 100%; min-width: 0; }
+.settings-nav { width: max(148px, 10rem); overflow-y: auto; }
+.chat-messages .message.assistant pre, .message-text table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto !important;
+}
+.chat-messages .message-text .math { white-space: normal; }
+.app-update-banner { flex: none; }
+.app-update-banner-text { flex: 1 1 200px; }
+.expanded .app-update-banner { max-height: 24vh; overflow-y: auto; }
+.app-update-banner-actions { flex-wrap: wrap; }
+.shortcuts-table td { padding: 6px; }
+.shortcuts-table .kbd { white-space: normal; }
+
+.font-size-control {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid rgba(255,255,255,.12);
+  margin: 10px 6px 0;
+  padding: 14px 2px 4px;
+  font-size: max(10px, .92rem);
+  font-weight: 500;
+  color: #eee;
+  -webkit-app-region: no-drag;
+}
+.font-size-control output { grid-row: 1; grid-column: 2; color: #8cebd2; font-variant-numeric: tabular-nums; }
+.font-size-control input { grid-column: 1 / -1; width: 100%; min-width: 0; accent-color: #6de3c5; }
+
+/* Compact the toolbar in stages, keeping every action available. */
+.command-item, .command-item i, .command-item .custom-select-trigger {
+  transition-property: color, background-color, opacity, border-color, box-shadow;
+}
+.settings-content, .chat-messages { margin-right: 5px; }
+@media (max-width: 900px) {
+  .command-tab { gap: 5px; }
+  .command-item { gap: 5px; padding: 5px 7px; }
+  .command-separator { display: none; }
+  .command-tab .command-item:first-child span { display: none; }
+}
+@media (max-width: 720px) {
+  .command-tab { justify-content: space-evenly; gap: 2px; padding-inline: 8px; }
+  .settings-body { flex-direction: column; }
+  .settings-nav {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    width: 100%;
+    padding: 6px 10px;
+    gap: 5px;
+    border: 0;
+    border-bottom: 1px solid rgba(255,255,255,.1);
+  }
+  .settings-nav-btn { justify-content: center; padding: 6px 4px; }
+  .font-size-control {
+    grid-column: 1 / -1;
+    grid-template-columns: 82px minmax(0, 1fr) 48px;
+    margin: 0;
+    padding: 6px 4px 2px;
+    gap: 12px;
+  }
+  .font-size-control input, .font-size-control output { grid-column: auto; grid-row: auto; }
+  .font-size-control output { text-align: right; }
+  .settings-content { padding: 12px; }
+  .settings-section-content { padding: 10px; }
+  .settings-item:not(.stack) { align-items: stretch; flex-direction: column; }
+  .settings-content .input-field { max-width: none; }
+  .chat-header, .settings-header { padding: 8px 12px; }
+  .chat-input, .chat-messages { padding: 10px; }
+  .input-container { padding: 5px 8px; gap: 6px; }
+}
+@media (max-width: 625px) {
+  #hubSettingsButton span, #hubChatButton span { display: none; }
+}
+@media (max-width: 500px) {
+  .command-item { padding-inline: 3px; }
+  #languageSelector i, #skillIndicator span, .settings-nav-btn i { display: none; }
+  .command-item .custom-select-trigger { max-width: 125px; }
+  .btn { padding: 6px 8px; }
+  .settings-header .btn i { display: none; }
+  .settings-header .header-actions { gap: 6px; }
+  .chat-header .header-actions { gap: 5px; flex-wrap: wrap; }
+  .activity-status, .mode-badge { padding-inline: 6px; }
+  .shortcuts-table { table-layout: fixed; }
+  .shortcuts-table th, .shortcuts-table td { padding: 4px; }
+  .shortcuts-popover { padding: 8px; }
+}
+@media (max-height: 440px) {
+  .chat-header, .settings-header { padding-block: 6px; }
+  .chat-input, .chat-messages { padding-block: 6px; }
+  .chat-input textarea.input-field { max-height: 15vh; }
+  .expanded .app-update-banner { padding: 5px 8px; margin: 4px 4px 0; }
+}

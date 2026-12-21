@@ -13,14 +13,14 @@
       body {
         margin: 0;
         padding: 0;
-        width: fit-content;
-        height: fit-content;
+        width: 100%;
+        height: 100vh;
         background: transparent;
         -webkit-app-region: no-drag;
       }
 
   .command-tab {
-        height: 28px;
+        min-height: 40px;
         background: linear-gradient(
           135deg,
           rgba(0, 0, 0, 0.4) 0%,
@@ -31,18 +31,17 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: 16px;
-        padding: 0 12px;
+        gap: clamp(3px, 1.1vw, 14px);
+        padding: 4px 12px;
         color: rgba(255, 255, 255, 0.9);
-        font-size: 11px;
+        font-size: max(10px, 0.85rem);
         font-weight: 600;
         -webkit-app-region: drag;
         flex-wrap: nowrap;
         overflow: visible;
         border: 1px solid rgba(255, 255, 255, 0.15);
-  width: 100%;
-  /* Allow horizontal collapse to approximately one icon's width */
-  min-width: 60px;
+        width: 100%;
+        flex: none;
       }
 
       .command-item {
@@ -52,12 +51,11 @@
         padding: 6px 10px;
         border-radius: 6px;
         color: rgba(255, 255, 255, 0.9);
-        font-size: 12px;
+        font-size: max(10px, 0.92rem);
         cursor: default;
         transition: all 0.2s ease;
         -webkit-app-region: no-drag;
-  /* Allow items to shrink so the bar can collapse to one icon width */
-  flex-shrink: 1;
+        flex: none;
       }
 
       .command-item:hover {
@@ -65,13 +63,13 @@
       }
 
       .command-item i {
-        font-size: 14px;
+        font-size: 1rem;
         transition: all 0.3s ease;
       }
 
       .command-item span {
         color: rgba(255, 255, 255, 0.6);
-        font-size: 11px;
+        font-size: max(10px, 0.85rem);
       }
 
       .command-item.recording i {
@@ -100,7 +98,7 @@
         justify-content: center;
         padding: 0;
       }
-      #infoButton i { font-size: 14px; }
+      #infoButton i { font-size: 1rem; }
       #infoButton:hover {
         background: rgba(96, 165, 250, 0.18);
         color: #93c5fd;
@@ -148,7 +146,7 @@
         color: rgba(255, 255, 255, 0.9);
         padding: 8px 16px;
         border-radius: 6px;
-        font-size: 12px;
+        font-size: max(10px, 0.92rem);
         font-weight: 500;
         opacity: 0;
         transition: opacity 0.3s ease;
@@ -201,7 +199,7 @@
         border: 1px solid rgba(255, 255, 255, 0.2);
         border-radius: 4px;
         color: rgba(255, 255, 255, 0.95);
-        font-size: 11px;
+        font-size: max(10px, 0.85rem);
         font-weight: 600;
         outline: none;
         padding: 4px 8px;
@@ -263,7 +261,7 @@
       /* Info popover styles */
       .shortcuts-popover {
         position: absolute;
-        top: 36px; /* below command bar */
+        top: calc(var(--bar-height, 40px) + 4px);
         right: 8px;
         background: linear-gradient(
           135deg,
@@ -276,7 +274,9 @@
         color: rgba(255, 255, 255, 0.95);
         box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
         padding: 12px;
-        min-width: 340px;
+        width: min(30rem, 100% - 16px);
+        max-height: 65vh;
+        overflow: auto;
         z-index: 1000;
         -webkit-app-region: no-drag;
         /* Hidden by default: do not intercept clicks */
@@ -294,7 +294,7 @@
       }
 
       .shortcuts-title {
-        font-size: 12px;
+        font-size: max(10px, 0.92rem);
         font-weight: 700;
         letter-spacing: 0.2px;
         margin: 2px 0 8px 0;
@@ -307,7 +307,7 @@
       .shortcuts-table {
         width: 100%;
         border-collapse: collapse;
-        font-size: 12px;
+        font-size: max(10px, 0.92rem);
       }
 
       .shortcuts-table th,
@@ -342,7 +342,7 @@
         justify-content: space-between;
         align-items: center;
         gap: 8px;
-        font-size: 11px;
+        font-size: max(10px, 0.85rem);
         padding-top: 10px;
         margin-top: 8px;
         color: rgba(255, 255, 255, 0.7);
@@ -361,25 +361,23 @@
         display: flex;
         flex-direction: column;
         align-items: stretch;
-        width: fit-content;
-        height: fit-content;
+        width: 100%;
         background: transparent;
         position: relative;
       }
+      #hubRoot.expanded { height: 100vh; }
+      #hubRoot:not(.expanded) .shortcuts-popover { max-height: 400px; }
       .hub-panel {
         display: none;
         flex-direction: column;
-        width: 840px;
-        height: 480px;
+        flex: 1;
+        min-height: 0;
+        min-width: 0;
         margin-top: 8px;
         -webkit-app-region: no-drag;
       }
       .hub-panel.is-open {
         display: flex;
-      }
-      .hub-panel[data-tab="settings"] {
-        width: 720px;
-        height: 560px;
       }
       .hub-tab-panels {
         flex: 1;
@@ -396,10 +394,6 @@
         display: flex;
         flex-direction: column;
       }
-      .hub-tab-panel#hub-panel-settings.is-active {
-        display: block;
-        overflow: hidden;
-      }
       .command-item.is-active-hub {
         background: rgba(255, 255, 255, 0.14);
         color: #fff;
@@ -415,7 +409,7 @@
         border: 1px solid rgba(255,255,255,0.16);
         background: rgba(20, 20, 20, 0.96);
         color: #f2f2f2;
-        font-size: 12px;
+        font-size: max(10px, 0.92rem);
         line-height: 1.35;
       }
       .app-update-banner[hidden] { display: none !important; }
@@ -432,7 +426,7 @@
         gap: 2px;
         min-width: 0;
       }
-      .app-update-banner-text strong { font-size: 12px; }
+      .app-update-banner-text strong { font-size: max(10px, 0.92rem); }
       .app-update-banner-text span { color: rgba(255,255,255,0.72); }
       .app-update-banner-actions {
         display: flex;
@@ -440,7 +434,7 @@
         flex-shrink: 0;
       }
       .app-update-banner .btn {
-        font-size: 11px;
+        font-size: max(10px, 0.85rem);
         padding: 6px 10px;
         border-radius: 8px;
         border: 1px solid rgba(255,255,255,0.18);
@@ -455,11 +449,15 @@
       }
 
     </style>
+    <link rel="stylesheet" href="./src/styles/hub-layout.css">
+    <link rel="stylesheet" href="./src/styles/resize-edges.css">
+    <script src="./src/ui/resize-edges.js"></script>
+    <script src="./src/ui/font-size.js"></script>
   </head>
   <body>
     <div id="hubRoot">
       <div class="command-tab">
-        <div class="command-item">
+        <div class="command-item" aria-label="Capture screenshot">
           <i class="fas fa-camera"></i>
           <span>⌘⇧S</span>
         </div>
@@ -566,7 +564,7 @@
     </dialog>
           </div>
           <div id="hub-panel-settings" class="hub-tab-panel">
-﻿<div class="settings-container">
+    <div class="settings-container">
         <div class="settings-header">
             <div class="header-title">
                 <i class="fas fa-cog"></i>
@@ -595,6 +593,11 @@
                 <button type="button" class="settings-nav-btn" data-panel="ai">
                     <i class="fas fa-robot"></i> AI &amp; Speech
                 </button>
+                <div class="font-size-control">
+                    <label for="appFontSize">Font size</label>
+                    <input id="appFontSize" type="range" min="10" max="20" step="1" value="14">
+                    <output for="appFontSize" id="appFontSizeValue">14 px</output>
+                </div>
             </nav>
 
             <div class="settings-content">

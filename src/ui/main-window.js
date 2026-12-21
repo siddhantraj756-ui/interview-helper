@@ -45,8 +45,10 @@ class MainWindowUI {
         try {
             this.setupElements();
             this.setupEventListeners();
+            this.setupHubResize();
             window.addEventListener('app-dropdown-visibility-change', () => this.resizeWindowToContent());
-            
+            window.addEventListener('app-font-change', () => this.resizeWindowToContent());
+
             // Load current skill from settings
             await this.loadCurrentSkill();
             
@@ -251,48 +253,36 @@ class MainWindowUI {
         }
     }
 
+    setupHubResize() {
+        const root = document.getElementById('hubRoot');
+        if (!root) return;
+        const bar = root.querySelector('.command-tab');
+        this.toolbarObserver = new ResizeObserver(() => {
+            root.style.setProperty('--bar-height', bar.offsetHeight + 'px');
+            this.resizeWindowToContent();
+        });
+        this.toolbarObserver.observe(root);
+        this.toolbarObserver.observe(bar);
+    }
+
     resizeWindowToContent() {
-        // Wait for DOM to fully render
-        setTimeout(() => {
-            const hubRoot = document.getElementById('hubRoot') || document.body;
-            if (!hubRoot || !window.electronAPI || !window.electronAPI.resizeWindow) return;
-
-            const rootRect = hubRoot.getBoundingClientRect();
-            let width = Math.ceil(rootRect.width);
-            let height = Math.ceil(rootRect.height);
-
-            // If shortcuts popover is visible, extend height to fit it
-            if (this.shortcutsPopover && this.shortcutsPopover.classList.contains('is-open')) {
-                const popRect = this.shortcutsPopover.getBoundingClientRect();
-                height = Math.max(height, Math.ceil(36 + popRect.height + 8));
+        // Only the collapsed toolbar auto-fits. Expanded dimensions belong to the user.
+        cancelAnimationFrame(this.resizeFrame);
+        this.resizeFrame = requestAnimationFrame(() => {
+            const root = document.getElementById('hubRoot');
+            if (this.hubExpanded || !root || !window.electronAPI?.resizeWindow) return;
+            let height = root.getBoundingClientRect().height;
+            for (const popup of document.querySelectorAll('.shortcuts-popover.is-open, .custom-select-menu:not([hidden])')) {
+                height = Math.max(height, popup.getBoundingClientRect().bottom + 8);
             }
-
-            const openDropdown = document.querySelector('.custom-select-menu:not([hidden])');
-            if (openDropdown) {
-                const dropdownRect = openDropdown.getBoundingClientRect();
-                height = Math.max(height, Math.ceil(dropdownRect.bottom + 8));
-            }
-
-            if (this.hubExpanded) {
-                width = this.hubTab === 'settings' ? 720 : 840;
-                height = Math.max(height, this.hubTab === 'settings' ? 600 : 520);
-            }
-                
-            logger.debug('Resizing window to content', {
-                width,
-                height,
-                hubExpanded: this.hubExpanded,
-                hubTab: this.hubTab,
-                component: 'MainWindowUI'
-            });
-                
-            window.electronAPI.resizeWindow(width, height);
-        }, 100);
+            window.electronAPI.resizeWindow(window.innerWidth, Math.ceil(height));
+        });
     }
 
     applyHubUi(tab, { expanded = true } = {}) {
         const nextTab = tab === 'settings' ? 'settings' : 'conversation';
         this.hubExpanded = !!expanded;
+        document.getElementById('hubRoot')?.classList.toggle('expanded', this.hubExpanded);
         this.hubTab = nextTab;
 
         const hubPanel = document.getElementById('hubPanel');
@@ -478,14 +468,7 @@ class MainWindowUI {
                 if (window.electronAPI && window.electronAPI.saveSettings) {
                     window.electronAPI.saveSettings({ codingLanguage: lang });
                 }
-                // Resize for any width change
-                setTimeout(() => {
-                    const commandTab = document.querySelector('.command-tab');
-                    if (commandTab && window.electronAPI && window.electronAPI.resizeWindow) {
-                        const rect = commandTab.getBoundingClientRect();
-                        window.electronAPI.resizeWindow(Math.ceil(rect.width), Math.ceil(rect.height));
-                    }
-                }, 50);
+                this.resizeWindowToContent();
             });
         }
 
@@ -582,6 +565,7 @@ class MainWindowUI {
 
             // Listen for main window shown event to refresh speech availability
             window.electronAPI.onMainWindowShown(() => {
+                this.resizeWindowToContent();
                 logger.debug('Main window shown - refreshing speech availability', {
                     component: 'MainWindowUI'
                 });
@@ -1071,6 +1055,7 @@ class MainWindowUI {
         
         const skillName = skillNames[this.currentSkill] || this.currentSkill.toUpperCase();
         const skillSpan = this.skillIndicator.querySelector('span');
+        this.skillIndicator.setAttribute('aria-label', 'Skill: ' + skillName);
         
         logger.info('Looking for skill span element', {
             component: 'MainWindowUI',
@@ -1185,7 +1170,7 @@ class MainWindowUI {
             color: white;
             padding: 8px 16px;
             border-radius: 6px;
-            font-size: 14px;
+            font-size: 1rem;
             font-weight: 600;
             z-index: 1000;
             opacity: 0;
@@ -1448,7 +1433,7 @@ class MainWindowUI {
         item.style.cssText = `
             padding: 8px 16px;
             color: rgba(255, 255, 255, 0.9);
-            font-size: 13px;
+            font-size: 1rem;
             cursor: default;
             display: flex;
             align-items: center;

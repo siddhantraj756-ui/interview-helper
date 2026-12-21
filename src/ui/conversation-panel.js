@@ -827,7 +827,7 @@
         pre.appendChild(codeEl);
         
         const label = document.createElement('div');
-        label.style.cssText = 'font-size:12px;color:rgba(255,255,255,0.8);margin-bottom:6px;';
+        label.style.cssText = 'font-size:1rem;color:rgba(255,255,255,0.8);margin-bottom:6px;';
         label.textContent = `Snippet: ${lang.toUpperCase()}`;
 
         textDiv.appendChild(label);
@@ -1325,6 +1325,8 @@
       if (messageInput) {
         autoGrow(messageInput);
         messageInput.addEventListener('input', () => autoGrow(messageInput));
+        window.addEventListener('app-font-change', () => autoGrow(messageInput));
+        window.addEventListener('resize', () => autoGrow(messageInput));
         messageInput.addEventListener('keydown', (event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
             event.preventDefault();

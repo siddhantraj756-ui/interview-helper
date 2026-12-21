@@ -19,7 +19,7 @@
             -webkit-app-region: no-drag;
             color: white;
             font-family: 'Roboto', sans-serif;
-            font-size: 14px;
+            font-size: 1rem;
             margin: 0;
             padding: 0;
             overflow: hidden;
@@ -350,7 +350,7 @@
             border-bottom: 1px solid rgba(255,255,255,0.12);
             z-index: 50;
             color: #e5e7eb;
-            font-size: 12px;
+            font-size: max(10px, 0.92rem);
             letter-spacing: 0.3px;
         }
         .window-title {
@@ -407,7 +407,7 @@
             color: rgba(255,255,255,0.9); 
             border: 1px solid rgba(255,255,255,0.2); 
             padding: 4px 8px; 
-            font-size: 11px; 
+            font-size: max(10px, 0.85rem);
             border-radius: 4px; 
             cursor: pointer; 
             -webkit-app-region: no-drag; 
@@ -420,6 +420,7 @@
             transform: scale(0.98);
         }
     </style>
+    <script src="./src/ui/font-size.js"></script>
 </head>
 <body class="text-white">
     <div class="main-container has-header">

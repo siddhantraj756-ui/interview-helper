@@ -501,7 +501,7 @@ class ChatWindowUI {
         const escapedLang = (language || 'text').toUpperCase();
         const escapedCode = this.escapeHtmlForSnippet(code || '');
         textDiv.innerHTML = `
-            <div style="font-size:12px;color:rgba(255,255,255,0.85);margin-bottom:6px;">Snippet: ${escapedLang}</div>
+            <div style="font-size: 1rem;color:rgba(255,255,255,0.85);margin-bottom:6px;">Snippet: ${escapedLang}</div>
             <pre><code>${escapedCode}</code></pre>
         `;
         messageDiv.appendChild(timeDiv);
@@ -658,7 +658,7 @@ class ChatWindowUI {
             interimElement.className = 'interim-text';
             interimElement.style.cssText = `
                 color: rgba(255, 255, 255, 0.8);
-                font-size: 12px;
+                font-size: 1rem;
                 font-style: italic;
                 margin-top: 10px;
                 padding: 8px;
