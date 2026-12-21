@@ -178,11 +178,33 @@ Before a hard cutover, verify that the published GitHub Release includes
 the feed version, installer name and SHA-512 before upload. Test the download,
 restart and installed version from a previous updater-enabled Windows build.
 Linux uses `latest-linux.yml`. The optional macOS job combines both architectures
-in `latest-mac.yml`. Unsigned macOS builds open the releases page to install.
+in `latest-mac.yml`.
+
+### Mac installation and signing
+
+Existing 1.0.31 installations still open GitHub. Install the first corrected
+release manually. From that build onward, **Update** on an unsigned Mac app
+downloads the matching Intel or Apple Silicon DMG, checks its size and SHA-512
+against the release feed, then opens it. Quit OpenCluely, drag the app into
+Applications, replace the old copy and reopen it. **Open releases** remains
+available in Settings for manual recovery.
+
+For [native Mac updates](https://www.electronjs.org/docs/latest/api/auto-updater),
+configure the following GitHub Actions secrets for trusted releases
+
+- `MAC_CSC_LINK` containing the base64 Developer ID Application P12 certificate
+  with private key, and `MAC_CSC_KEY_PASSWORD` containing the export password
+- `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` for notarization
+
+Then set the Actions variable `MAC_SIGNING_ENABLED=true`. Both Mac workflows
+require signing in this mode. Keep the same signing identity for future builds.
+Install the first signed build in Applications manually. Test **Update** and
+**Restart & install** between two signed releases on both Mac architectures
+before requiring one in production.
 
 ### Automatic minimum version for tagged releases
 
-One-time setup for maintainers
+Optional one-time setup for automatic Railway changes
 
 1. Create the GitHub environment `railway-hard-update` under Settings → Environments.
    Restrict deployments to selected branches and tags with only a **Tag** rule
@@ -216,7 +238,13 @@ For each release
    matching package.json. The verifier downloads installers, checks updater feeds
    and hashes, then passes the verified asset list fingerprint to the protected job.
    Run `node scripts/verify-hard-release.js` locally for a read-only download check.
-4. **Raise Railway minimum and check live policy** updates only `MIN_CLIENT_VERSION`
+4. Without `RAILWAY_TOKEN`, the workflow skips the production step and prints
+   the exact minimum in the GitHub Actions run summary. After successful
+   verification, open Railway → production → interview-helper → Variables,
+   raise `MIN_CLIENT_VERSION` to that version without the leading `v`, and deploy.
+   Confirm the old version reports `hard` and the new one reports `none`.
+   Soft releases need no Railway change.
+5. With the token, **Raise Railway minimum and check live policy** updates only `MIN_CLIENT_VERSION`
    on the production interview-helper service and requests redeployment.
    It checks that the previous version is blocked and the new one is accepted.
    If verification fails before the write, the release can still be available as
@@ -240,7 +268,7 @@ and rollback. The preview runs the hub's update controls in an isolated Electron
 profile. It starts at 1.0.30 with a local minimum of 1.0.31. **Update required**
 has no **Later** button. Click **Update**, then **Restart & install** to simulate
 the new version and see **up to date**. On macOS the preview simulates the
-manual install directly. No real installer runs and no hosted settings change.
+signed update flow. No real installer runs and no hosted settings change.
 
 For an automated UI check on a desktop, run
 `npm run preview:hard-update -- --verify`. It also checks blocked chat, speech

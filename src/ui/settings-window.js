@@ -627,7 +627,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const renderAppUpdateStatus = (status) => {
         if (!appUpdateStatusNote || !status) return;
         const current = status.currentVersion || '—';
-        if (status.updateRequired === 'hard') {
+        if (status.installerOpened) {
+            appUpdateStatusNote.textContent = status.message;
+        } else if (status.error && status.updateRequired !== 'none') {
+            appUpdateStatusNote.textContent = 'Update failed. Retry or open the releases page.';
+        } else if (status.updateRequired === 'hard') {
             appUpdateStatusNote.textContent = `v${current} — update required${status.minimumVersion ? ` (min ${status.minimumVersion})` : ''}. ${status.message || ''}`.trim();
         } else if (status.updateRequired === 'soft') {
             appUpdateStatusNote.textContent = `v${current} — newer build available${status.latestVersion ? ` (${status.latestVersion})` : ''}.`;

@@ -35,12 +35,12 @@ async function setup(t) {
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
   state.base = `http://127.0.0.1:${server.address().port}`;
-  state.create = (version = current, base = state.base) => {
+  state.create = (version = current, base = state.base, options = {}) => {
     const updater = Object.assign(new EventEmitter(), {
       setFeedURL() {},
       async checkForUpdates() {
         if (!state.feed) throw new Error('No feed');
-        return { updateInfo: { version: state.feed } };
+        return { updateInfo: { version: state.feed, files: state.files } };
       },
       async downloadUpdate() {
         state.downloads++;
@@ -51,6 +51,8 @@ async function setup(t) {
     });
     state.updater = updater;
     return new AppUpdateService({
+      platform: 'win32',
+      ...options,
       getApiBaseUrl: () => base,
       getUpdater: () => updater,
       electron: {
@@ -141,24 +143,66 @@ test('a newer cutover supersedes an already downloaded installer and an in-fligh
   assert.equal(state.updater.autoInstallOnAppQuit, false);
 });
 
-test('packaged updater reports progress and installs only after download', async t => {
+for (const platform of ['win32', 'darwin']) {
+  test('packaged updater reports progress and installs only after download on ' + platform, async t => {
+    const state = await setup(t);
+    state.feed = latest;
+    const client = state.create(current, state.base, { platform, macNativeUpdates: true });
+    const progress = [];
+    client.onChange(status => progress.push(status.downloadProgress?.percent));
+    await client.check();
+    await client.download();
+    assert.equal(state.opened.length, 0);
+    assert.ok(progress.includes(50));
+    assert.equal(client.getStatus().downloaded, true);
+    assert.equal(state.installed, undefined);
+    await client.install();
+    assert.equal(state.installed, true);
+  });
+}
+
+test('unsigned Mac opens a verified installer without a browser and rejects corrupted bytes', async t => {
   const state = await setup(t);
   state.feed = latest;
-  const client = state.create();
-  const progress = [];
-  client.onChange(status => progress.push(status.downloadProgress?.percent));
+  state.policy = hard;
+  const client = state.create(current, state.base, { platform: 'darwin', macNativeUpdates: false });
+  const session = new EventEmitter();
+  const bytes = Buffer.from('test disk image');
+  const sha512 = require('node:crypto').createHash('sha512').update(bytes).digest('base64');
+  state.files = ['', '-arm64'].map(suffix => ({
+    url: 'OpenCluely-' + latest + suffix + '.dmg', size: bytes.length, sha512,
+  }));
+  const opened = [];
+  client.electron.shell.openPath = async file => { opened.push(file); return ''; };
+  client.electron.session = { fromPartition: () => session };
+  session.downloadURL = url => {
+    const item = Object.assign(new EventEmitter(), {
+      getURLChain: () => [url],
+      setSavePath: file => fs.writeFileSync(file, bytes),
+      getReceivedBytes: () => bytes.length,
+    });
+    session.emit('will-download', {}, item);
+    item.emit('updated');
+    item.emit('done', {}, 'completed');
+  };
   await client.check();
-  await client.download();
-  if (process.platform === 'darwin') {
-    assert.equal(state.opened.length, 1);
-    assert.equal(state.downloads, 0);
-    return;
+  const result = await client.download();
+  assert.equal(result.installerOpened, true);
+  assert.equal(result.downloaded, false);
+  assert.equal(client.isHardRequired(), true);
+  assert.equal(path.basename(opened[0]), state.files[process.arch === 'arm64' ? 1 : 0].url);
+  const { openMacInstaller } = require('../src/services/mac-installer');
+  for (const arch of ['x64', 'arm64']) {
+    await openMacInstaller(client.electron, { version: latest, files: state.files }, () => {}, () => true, arch);
+    assert.equal(path.basename(opened.at(-1)), state.files[arch === 'arm64' ? 1 : 0].url);
   }
-  assert.ok(progress.includes(50));
-  assert.equal(client.getStatus().downloaded, true);
-  assert.equal(state.installed, undefined);
-  await client.install();
-  assert.equal(state.installed, true);
+  await assert.rejects(openMacInstaller(client.electron, { version: latest, files: state.files },
+    () => {}, () => false, 'arm64'), /newer installer/);
+  bytes.fill(0);
+  assert.match((await client.download()).error, /verification failed/);
+  assert.equal(opened.length, 3);
+  assert.equal(state.opened.length, 0);
+  assert.equal(session.listenerCount('will-download'), 0);
 });
 
 test('managed AI and speech send the installed version and propagate HTTP 426 immediately', async t => {

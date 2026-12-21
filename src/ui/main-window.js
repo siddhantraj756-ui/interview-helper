@@ -1555,6 +1555,8 @@ class MainWindowUI {
                     messageEl.textContent = Number.isFinite(pct)
                         ? ('Downloading… ' + Math.round(pct) + '%')
                         : 'Downloading update…';
+                } else if (status.error) {
+                    messageEl.textContent = 'Update failed. Retry or open Releases in Settings.';
                 } else if (status.downloaded) {
                     messageEl.textContent = 'Restart to install the new version.';
                 } else {

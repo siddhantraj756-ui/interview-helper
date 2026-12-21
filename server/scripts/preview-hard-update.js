@@ -55,12 +55,12 @@ async function preview() {
     quitAndInstall: restart,
   });
   const updates = new AppUpdateService({
+    macNativeUpdates: true,
     getApiBaseUrl: () => `http://127.0.0.1:${server.address().port}`,
     getUpdater: () => feed,
     electron: {
       app: { isPackaged: true, getVersion: () => installed, getPath: () => output },
-      // On macOS, Update normally opens the release page to install manually.
-      shell: { openExternal: restart },
+      shell: { openExternal: () => assert.fail('Unexpected browser redirect') },
     },
   });
   updates.onChange(status => send('app-update-status', status));
@@ -123,12 +123,10 @@ async function preview() {
   await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   fs.writeFileSync(path.join(output, 'required.png'), (await win.webContents.capturePage()).toPNG());
   await run('appUpdateActionBtn.click()');
-  if (process.platform !== 'darwin') {
-    await until('appUpdateActionBtn.disabled && appUpdateMessage.textContent.includes("%")');
-    await until('appUpdateActionBtn.textContent === "Restart & install"');
-    assert.ok(updates.getHardBlock());
-    await run('appUpdateActionBtn.click()');
-  }
+  await until('appUpdateActionBtn.disabled && appUpdateMessage.textContent.includes("%")');
+  await until('appUpdateActionBtn.textContent === "Restart & install"');
+  assert.ok(updates.getHardBlock());
+  await run('appUpdateActionBtn.click()');
   await until('appUpdateBanner.hidden && appUpdateStatusNote.textContent.includes("up to date")');
   assert.equal(updates.getHardBlock(), null);
   assert.equal(updates.getStatus().currentVersion, target);

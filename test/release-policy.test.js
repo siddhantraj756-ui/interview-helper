@@ -29,7 +29,13 @@ test('only successful hard verification can reach the protected Railway job', ()
   assert.equal(job.needs, 'verify-hard-update');
   assert.equal(job.if, "needs.verify-hard-update.outputs.hard == 'true'");
   assert.equal(job.environment, 'railway-hard-update');
-  assert.equal(workflow.split('secrets.RAILWAY_TOKEN').length, 2);
+  const gate = job.steps.find(step => step.id === 'railway');
+  assert.match(gate.run, /GITHUB_STEP_SUMMARY/);
+  assert.match(gate.run, /MIN_CLIENT_VERSION=/);
+  assert.equal(job.steps.find(step => step.run === 'node scripts/require-update.js').if,
+    "steps.railway.outputs.configured == 'true'");
+  assert.deepEqual(job.steps.filter(step => step.env?.RAILWAY_TOKEN).map(step => step.name),
+    ['Check Railway configuration', 'Update Railway and verify production']);
 });
 
 function mockDeployment(t, minimum = '1.0.30') {
