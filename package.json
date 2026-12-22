@@ -116,9 +116,9 @@
       "gatekeeperAssess": false,
       "identity": null,
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "OpenCluely uses the microphone for speech recognition during interviews and meetings on macOS.",
+        "NSAudioCaptureUsageDescription": "OpenCluely transcribes system audio from calls when you turn on listening.",
         "NSCameraUsageDescription": "OpenCluely does not record video; this entitlement is only present for media-capture compatibility.",
-        "NSScreenCaptureUsageDescription": "OpenCluely captures the screen to read on-screen content for AI assistance."
+        "NSScreenCaptureUsageDescription": "OpenCluely uses screen recording access for system audio while listening and for screenshots you request."
       }
     },
     "win": {

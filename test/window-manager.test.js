@@ -56,6 +56,7 @@ test('hub keeps the resized viewport across tab changes and collapse', t => {
   const sent = [];
   const hubWindow = {
     isDestroyed: () => false,
+    isVisible: () => true,
     webContents: { send: (channel, payload) => sent.push({ channel, payload }) },
     getBounds: () => bounds,
     setBounds: next => { bounds = next; },
@@ -100,4 +101,26 @@ test('hub keeps the resized viewport across tab changes and collapse', t => {
     windowManager.compactSize = previousCompact;
     windowManager.hubTab = 'conversation';
   }
+});
+
+test('answers keep a visible Mac hub in place and still restore a hidden hub', t => {
+  const manager = new windowManager.constructor();
+  let visible = true;
+  const hub = {
+    isDestroyed: () => false,
+    isVisible: () => visible,
+    webContents: { send: t.mock.fn() },
+  };
+  manager.windows.set('main', hub);
+  manager.hubExpanded = true;
+  const show = t.mock.method(manager, 'showOnCurrentDesktop', () => {});
+  manager.showLLMLoading();
+  manager.showLLMResponse('Hello');
+  assert.equal(show.mock.callCount(), process.platform === 'darwin' ? 0 : 2);
+  assert.deepEqual(hub.webContents.send.mock.calls.map(call => call.arguments), [['show-loading']]);
+
+  visible = false;
+  show.mock.resetCalls();
+  manager.showLLMResponse('Hello again');
+  assert.equal(show.mock.callCount(), 1);
 });

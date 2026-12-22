@@ -183,17 +183,19 @@ function registerIpcHandlers(ctrl, deps) {
       return { success: true, discardedCount };
     });
 
-    // Raw PCM audio captured by the renderer's Web Audio API (Windows Whisper / cloud path)
+    // Capture starts in parallel with cloud setup. The client buffers early
+    // audio and remembers readiness until the server acknowledges the session.
+    const captureActive = () => ctrl._usingCloudSpeech
+      ? cloudSpeechClient.isAudioPipelineArmed()
+      : speechService.getStatus().isRecording;
+
     ipcMain.on("audio-chunk", (event, data) => {
       const mainWindow = windowManager.getWindow("main");
-      const captureActive = ctrl._usingCloudSpeech
-        ? cloudSpeechClient.getStatus().isRecording
-        : speechService.getStatus().isRecording;
       if (ctrl._systemAudioCaptureArmed
         && mainWindow
         && !mainWindow.isDestroyed()
         && event.sender === mainWindow.webContents
-        && captureActive
+        && captureActive()
         && data
         && data.buffer) {
         const chunk = Buffer.from(data.buffer);
@@ -216,9 +218,8 @@ function registerIpcHandlers(ctrl, deps) {
             peakRms: Number(diagnostic.peakRms.toFixed(5)),
             latestRms: Number(rms.toFixed(5)),
             mode: ctrl._usingCloudSpeech ? "cloud" : "local",
-            source: process.platform === "win32"
-              ? "Windows system loopback; no microphone device requested"
-              : "Platform microphone capture"
+            source: process.platform === "linux" ? "Platform microphone capture" : "System loopback",
+            platform: process.platform,
           });
           diagnostic.startedAt = now;
           diagnostic.chunks = 0;
@@ -247,6 +248,7 @@ function registerIpcHandlers(ctrl, deps) {
       const requestId = (typeof payload === "object" && payload?.requestId)
         || ctrl._activeAudioRequestId
         || null;
+      if (!ctrl._systemAudioCaptureArmed || requestId !== ctrl._activeAudioRequestId) return;
       ctrl._systemAudioCaptureArmed = false;
       logger.error("Renderer system audio capture failed", {
         error: String(message),
@@ -287,11 +289,9 @@ function registerIpcHandlers(ctrl, deps) {
 
     ipcMain.on("system-audio-capture-ready", (event, details = {}) => {
       const mainWindow = windowManager.getWindow("main");
-      const captureActive = ctrl._usingCloudSpeech
-        ? cloudSpeechClient.getStatus().isRecording
-        : speechService.getStatus().isRecording;
       if (!ctrl._systemAudioCaptureArmed || !mainWindow || mainWindow.isDestroyed()
-        || event.sender !== mainWindow.webContents || !captureActive) {
+        || event.sender !== mainWindow.webContents || !captureActive()
+        || details.requestId !== ctrl._activeAudioRequestId) {
         logger.warn("Ignored system audio ready event from an unexpected renderer", {
           senderId: event.sender && event.sender.id
         });

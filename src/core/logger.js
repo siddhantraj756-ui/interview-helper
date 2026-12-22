@@ -23,6 +23,11 @@ class Logger {
 
     this.logger = winston.createLogger({
       level: process.env.LOG_LEVEL || 'info',
+      // Electron 29 can report this macOS permission denial as an unhandled
+      // rejection before getSources() reaches our catch. Log it, but let the
+      // capture handler stop listening and show the permission instructions.
+      exitOnError: error => process.platform !== 'darwin'
+        || (error?.message ?? error) !== 'Failed to get sources.',
       format: logFormat,
       defaultMeta: { pid: process.pid },
       transports: [

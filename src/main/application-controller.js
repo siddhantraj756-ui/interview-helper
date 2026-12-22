@@ -8,6 +8,7 @@ const { registerIpcHandlers } = require("./ipc-handlers");
 const { resolveApiBaseUrl, readBakedApiUrl, isLoopbackApiUrl } = require("../core/api-base-url");
 
 const APP_ROOT = path.join(__dirname, "..", "..");
+const usesSystemLoopback = ["win32", "darwin"].includes(process.platform);
 
 const logger = require("../core/logger").createServiceLogger("MAIN");
 const config = require("../core/config");
@@ -219,6 +220,13 @@ class ApplicationController {
 
   setupEventHandlers() {
     app.whenReady().then(() => this.onAppReady());
+    if (process.platform === "darwin") {
+      // The frameless hub disallows closing while in use. Electron also
+      // respects that flag for Cmd+Q, before will-quit can run cleanup.
+      app.on("before-quit", () => {
+        for (const win of BrowserWindow.getAllWindows()) win.setClosable(true);
+      });
+    }
     app.on("window-all-closed", () => this.onWindowAllClosed());
     app.on("activate", () => this.onActivate());
     app.on("will-quit", () => this.onWillQuit());
@@ -630,8 +638,7 @@ class ApplicationController {
 
     // Electron exposes camera/microphone access as the single `media`
     // permission. The requested device type is provided separately in details.
-    // Windows speech uses display-media loopback (no mic). macOS/Linux speech
-    // uses getUserMedia microphone only while capture is armed.
+    // Windows and macOS use display-media loopback. Only Linux uses a mic.
     appSession.setPermissionCheckHandler(
       (webContents, permission, _requestingOrigin, details = {}) => {
         if (!this.isTrustedAppContents(webContents)) {
@@ -645,7 +652,7 @@ class ApplicationController {
           && details.mediaType !== "video";
         const isArmedMicCheck = permission === "media"
           && details.mediaType === "audio"
-          && process.platform !== "win32"
+          && process.platform === "linux"
           && !!this._systemAudioCaptureArmed;
         const granted = permission === "display-capture"
           || isLegacyDisplayCaptureCheck
@@ -666,8 +673,7 @@ class ApplicationController {
         if (this.isTrustedAppContents(webContents)) {
           // Before Electron 42, getDisplayMedia was reported as a `media`
           // request with no mediaTypes. Keep that narrowly scoped legacy case
-          // working on Windows. On macOS/Linux, allow microphone only while
-          // speech capture is armed.
+          // working for loopback. Only allow a mic on Linux while armed.
           const isLegacyDisplayCapture = permission === "media"
             && Array.isArray(details.mediaTypes)
             && details.mediaTypes.length === 0;
@@ -675,7 +681,7 @@ class ApplicationController {
           const isArmedMicRequest = permission === "media"
             && mediaTypes.includes("audio")
             && !mediaTypes.includes("video")
-            && process.platform !== "win32"
+            && process.platform === "linux"
             && !!this._systemAudioCaptureArmed;
           granted = permission === "display-capture"
             || isLegacyDisplayCapture
@@ -693,7 +699,6 @@ class ApplicationController {
     );
 
     appSession.setDisplayMediaRequestHandler(async (request, callback) => {
-      // Electron 29 exposes system-wide loopback audio on Windows only.
       // Never grant a microphone or a window-specific audio source.
       const mainWindow = windowManager.getWindow("main");
       const mainContents = mainWindow && !mainWindow.isDestroyed()
@@ -751,11 +756,8 @@ class ApplicationController {
       }
       // Parallel cloud start arms capture before WS/Azure sets isRecording.
       // Treat the connecting pipeline as active so getDisplayMedia is not aborted.
-      const speechCaptureActive = this._usingCloudSpeech
-        ? (cloudSpeechClient.getStatus().isRecording || cloudSpeechClient.isAudioPipelineArmed())
-        : speechService.getStatus().isRecording;
       const captureRequestActive = this._systemAudioCaptureArmed && (
-        speechCaptureActive || (this._usingCloudSpeech && cloudSpeechClient.isAudioPipelineArmed())
+        this._usingCloudSpeech ? cloudSpeechClient.isAudioPipelineArmed() : speechService.getStatus().isRecording
       );
       const frameIdentityFallbackAllowed = (!requestFrame || !requestFrameUrl)
         && captureRequestActive
@@ -764,7 +766,6 @@ class ApplicationController {
         ? matchedContents === mainContents
         : (framePathMatchesMain || frameIdentityFallbackAllowed) && captureRequestActive;
       const isTrustedRequester = isMainAppWindowTrusted
-        && this._systemAudioCaptureArmed
         && captureRequestActive
         && originMatches
         && frameMatchesMain;
@@ -786,10 +787,11 @@ class ApplicationController {
         audioRequested: request.audioRequested,
         videoRequested: request.videoRequested
       });
-      if (!isTrustedRequester || process.platform !== "win32" || !request.audioRequested || !request.videoRequested) {
+      if (!isTrustedRequester || !usesSystemLoopback || !request.audioRequested || !request.videoRequested) {
         callback(null);
         return;
       }
+      const requestId = this._activeAudioRequestId;
       let sources;
       try {
         const { desktopCapturer } = require("electron");
@@ -798,7 +800,12 @@ class ApplicationController {
           thumbnailSize: { width: 1, height: 1 }
         });
       } catch (error) {
-        logger.error("System audio loopback unavailable", { error: error.message });
+        logger.error("System audio loopback unavailable", { error: error.message || String(error) });
+        callback(null);
+        return;
+      }
+      // The macOS permission prompt can outlive the original listening session.
+      if (!this._systemAudioCaptureArmed || requestId !== this._activeAudioRequestId) {
         callback(null);
         return;
       }
@@ -807,7 +814,8 @@ class ApplicationController {
         callback(null);
         return;
       }
-      logger.info("Selected Windows system audio source", {
+      logger.info("Selected system audio source", {
+        platform: process.platform,
         sourceId: sources[0].id,
         sourceName: sources[0].name,
         audioRoute: "loopback"
@@ -874,7 +882,6 @@ class ApplicationController {
 
   setupServiceEventHandlers() {
     const onCaptureRequested = () => {
-      // Capture may already be running from parallel start; this is a safe re-request.
       if (!this._requestSpeechAudioCapture()) {
         if (this._usingCloudSpeech) {
           cloudSpeechClient.stopSession().catch(() => {});
@@ -890,14 +897,7 @@ class ApplicationController {
 
     speechService.on("capture-requested", onCaptureRequested);
 
-    speechService.on("recording-stopped", () => {
-      this._systemAudioCaptureArmed = false;
-      // The toggle IPC stops the renderer capture synchronously. If the
-      // speech backend stops itself, reflect that once here as a fallback.
-      if (windowManager.isRecording) {
-        windowManager.handleRecordingStopped();
-      }
-    });
+    speechService.on("recording-stopped", () => this._releaseSpeechAudioCapture());
 
     speechService.on("transcription", (text) => {
       this.handleTranscriptionFragment(text);
@@ -937,11 +937,8 @@ class ApplicationController {
       windowManager.handleRecordingStarted();
     });
     cloudSpeechClient.on("recording-stopped", () => {
-      this._systemAudioCaptureArmed = false;
       this._usingCloudSpeech = false;
-      if (windowManager.isRecording) {
-        windowManager.handleRecordingStopped();
-      }
+      this._releaseSpeechAudioCapture();
     });
     cloudSpeechClient.on("transcription", (text) => {
       this.handleTranscriptionFragment(text);
@@ -1031,6 +1028,15 @@ class ApplicationController {
     return true;
   }
 
+  _releaseSpeechAudioCapture() {
+    // A backend can fail before recording-started while the renderer already
+    // has a live stream or a macOS permission dialog open.
+    if (this._systemAudioCaptureArmed || windowManager.isRecording) {
+      this._systemAudioCaptureArmed = false;
+      windowManager.handleRecordingStopped();
+    }
+  }
+
   _requestSpeechAudioCapture() {
     const mainWindow = windowManager.getWindow("main");
     if (!mainWindow || mainWindow.isDestroyed() || !this.isTrustedAppContents(mainWindow.webContents)) {
@@ -1040,7 +1046,7 @@ class ApplicationController {
     }
     logger.info("Requesting speech audio capture in trusted main window", {
       platform: process.platform,
-      route: process.platform === "win32" ? "display-media-loopback" : "microphone",
+      route: usesSystemLoopback ? "display-media-loopback" : "microphone",
       webContentsId: mainWindow.webContents.id,
       frameUrl: mainWindow.webContents.getURL(),
       origin: mainWindow.webContents.mainFrame.origin,
@@ -1049,6 +1055,7 @@ class ApplicationController {
     });
     mainWindow.webContents.send("system-audio-capture-requested", {
       requestId: this._activeAudioRequestId,
+      mode: this._usingCloudSpeech ? "cloud" : "local",
     });
     return true;
   }
@@ -1111,6 +1118,11 @@ class ApplicationController {
 
   async startSpeechCapture(requestId = null) {
     return this._withSpeechToggleLock(async () => {
+      if (process.platform === "darwin" && parseInt(process.getSystemVersion(), 10) < 13) {
+        const error = "System audio listening requires macOS 13 or later.";
+        windowManager.broadcastToAllWindows("speech-error", { error, requestId });
+        return { success: false, isRecording: false, error };
+      }
       const captureRequestId = (typeof requestId === "string" && requestId.trim())
         ? requestId.trim()
         : randomUUID();
@@ -1140,7 +1152,10 @@ class ApplicationController {
           this._cloudSpeechAutoRespond = process.env.OPENCLUELY_CLOUD_SPEECH_AUTO_LLM !== "0";
           // Start OS audio immediately while HTTP/WS/Azure connect (biggest perceived lag).
           cloudSpeechClient.armAudioPipeline();
-          this._requestSpeechAudioCapture();
+          if (!this._requestSpeechAudioCapture()) {
+            await cloudSpeechClient.stopSession({ flush: false });
+            return { success: false, isRecording: false, requestId: captureRequestId };
+          }
           const history = sessionManager.getConversationHistory(15).map((entry) => ({
             role: entry.role === "model" || entry.role === "assistant" ? "assistant" : "user",
             content: entry.content,
@@ -1157,7 +1172,7 @@ class ApplicationController {
             skill: this.activeSkill,
             autoRespond: this._cloudSpeechAutoRespond,
           });
-          if (!status.isRecording) this._systemAudioCaptureArmed = false;
+          if (!status.isRecording) this._releaseSpeechAudioCapture();
           return {
             ...status,
             mode: "cloud",
@@ -1168,8 +1183,11 @@ class ApplicationController {
           this._usingCloudSpeech = false;
           this._cloudSpeechAutoRespond = false;
           if (err.status === 426 || appUpdateService.isHardRequired()) {
-            this._systemAudioCaptureArmed = false;
+            this._releaseSpeechAudioCapture();
             return { success: false, isRecording: false, error: err.message, code: "CLIENT_UPDATE_REQUIRED" };
+          }
+          if (!this._systemAudioCaptureArmed) {
+            return { success: false, isRecording: false, requestId: captureRequestId };
           }
           logger.warn("Cloud speech unavailable, falling back to local speech", {
             error: err.message,
@@ -1193,7 +1211,7 @@ class ApplicationController {
       // Local: startRecording sets isRecording before capture-requested (display-media trust).
       speechService.startRecording(captureRequestId);
       const status = speechService.getStatus();
-      if (!status.isRecording) this._systemAudioCaptureArmed = false;
+      if (!status.isRecording) this._releaseSpeechAudioCapture();
       return { ...status, mode: "local", requestId: captureRequestId };
     });
   }
@@ -1409,15 +1427,15 @@ class ApplicationController {
       : speechService.getStatus().isRecording;
     if (recording || this._systemAudioCaptureArmed) {
       try {
-        await this.stopSpeechCapture({ flush: true, waitMs: 2500 });
+        const stopped = await this.stopSpeechCapture({ flush: true, waitMs: 2500 });
         logger.info("Speech recognition stopped via global shortcut", { mode: wasCloud ? "cloud" : "local" });
         // Local BYOK buffers transcripts for Submit — ask chat to finalize/answer
         // the same way the chat mic does (cloud auto-responds on the server).
-        if (!wasCloud && this._pendingSpeechTranscripts.length) {
+        if (!wasCloud) {
           windowManager.showChatWindow();
           windowManager.broadcastToAllWindows("speech-ready-for-submit", {
             reason: "shortcut-stop",
-            pendingCount: this._pendingSpeechTranscripts.length,
+            requestId: stopped.requestId,
           });
         }
       } catch (error) {

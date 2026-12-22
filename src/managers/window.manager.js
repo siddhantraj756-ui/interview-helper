@@ -299,7 +299,11 @@ class WindowManager {
     }
     this.hubTab = nextTab;
     this.activeWindow = 'main';
-    this.showOnCurrentDesktop(mainWindow);
+    // On macOS showing on the current Space hides and refocuses the window.
+    // Loading and finishing an answer only need to update the visible panel.
+    if (process.platform !== 'darwin' || !mainWindow.isVisible()) {
+      this.showOnCurrentDesktop(mainWindow);
+    }
     if (notifyRenderer && !alreadyOpen) {
       mainWindow.webContents.send('open-hub-tab', { tab: nextTab });
     }

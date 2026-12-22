@@ -375,6 +375,7 @@ const { EventEmitter } = require('events');
 const logger = require('../core/logger').createServiceLogger('SPEECH');
 const config = require('../core/config');
 const WhisperWorkerService = require('./whisper-worker.service');
+const { whisperEnv, whisperCommand } = require('../core/whisper-env');
 
 let sdk = null;
 try {
@@ -530,15 +531,15 @@ class SpeechService extends EventEmitter {
   }
 
   _getCaptureWaitingStatus() {
-    return process.platform === 'win32'
-      ? 'Waiting for system audio loopback…'
-      : 'Waiting for microphone…';
+    return process.platform === 'linux'
+      ? 'Waiting for microphone…'
+      : 'Waiting for system audio loopback…';
   }
 
   _getCaptureListeningStatus() {
-    return process.platform === 'win32'
-      ? 'System audio listening'
-      : 'Microphone listening';
+    return process.platform === 'linux'
+      ? 'Microphone listening'
+      : 'System audio listening';
   }
 
   startRecording(requestId = null) {
@@ -684,9 +685,9 @@ class SpeechService extends EventEmitter {
         } else if (details.includes('AudioInputMicrophone_InitializationFailure')) {
           this.emit(
             'error',
-            process.platform === 'win32'
-              ? 'System audio capture failed to start. Allow OpenCluely when Windows asks to share screen/system audio, then tap the mic again.'
-              : 'Microphone initialization failed. Please check microphone permissions and availability.'
+            process.platform === 'linux'
+              ? 'Microphone initialization failed. Please check microphone permissions and availability.'
+              : 'System audio capture failed to start. Allow OpenCluely to share screen/system audio, then tap the mic again.'
           );
         } else {
           this.emit('error', `Recognition error: ${details}`);
@@ -723,7 +724,7 @@ class SpeechService extends EventEmitter {
         logger.error('Failed to start continuous recognition', { error: error.toString() });
         this.emit('error', `Recognition startup failed: ${error}`);
         this.isRecording = false;
-        this._cleanup();
+        this._finalizeStop('Recording stopped');
       }
     );
   }
@@ -758,10 +759,8 @@ class SpeechService extends EventEmitter {
       });
     }
 
-    // Audio comes from the renderer: Windows uses display-media loopback;
-    // macOS/Linux use getUserMedia microphone capture.
+    // Windows and macOS use display-media loopback. Linux uses the microphone.
     this.useRendererCapture = true;
-    this.emit('status', this._getCaptureWaitingStatus());
     this.emit('capture-requested');
 
   }
@@ -1104,7 +1103,9 @@ class SpeechService extends EventEmitter {
     if (this.provider === 'whisper') {
       this.isProcessingAudio = true;
       this.emit('recording-stopped');
-      this.emit('status', 'Processing local speech…');
+      if (this.segmentBytes || this.transcriptionInFlight) {
+        this.emit('status', 'Processing local speech…');
+      }
       this._stopPromise = this._finalizeWhisperStop({ captureAlreadyStopped: true })
         .finally(() => { this._stopPromise = null; });
       return this._stopPromise;
@@ -1274,8 +1275,7 @@ class SpeechService extends EventEmitter {
       }
       // Actually probe the executable to confirm it works
       const probe = spawnSync(
-        this.whisperCommand.command,
-        [...this.whisperCommand.baseArgs, '--help'],
+        ...whisperCommand(this.whisperCommand.command, [...this.whisperCommand.baseArgs, '--help']),
         { encoding: 'utf8', timeout: 10000 }
       );
       if (probe.error || probe.status !== 0) {
@@ -1620,7 +1620,7 @@ class SpeechService extends EventEmitter {
       //   C:\Users\CANDAN SINGH\...\python.exe
       // would be split at the space and the probe would wrongly fail —
       // hiding the mic for any user whose profile name contains a space.
-      const probe = spawnSync(candidate.command, [...pyArgs, '-c', script], {
+      const probe = spawnSync(...whisperCommand(candidate.command, [...pyArgs, '-c', script]), {
         encoding: 'utf8',
         timeout: 8000,
         windowsHide: true,
@@ -1668,7 +1668,7 @@ class SpeechService extends EventEmitter {
 
     let probe;
     try {
-      probe = spawnSync(cmd, args, {
+      probe = spawnSync(...whisperCommand(cmd, args), {
         encoding: 'utf8',
         // First `import whisper` (torch/numba) can be slow on a cold cache.
         timeout: 30000,
@@ -1945,7 +1945,8 @@ class SpeechService extends EventEmitter {
 
     try {
       await new Promise((resolve, reject) => {
-        const child = spawn(this.whisperCommand.command, args, {
+        const child = spawn(...whisperCommand(this.whisperCommand.command, args), {
+          env: whisperEnv(),
           stdio: ['ignore', 'pipe', 'pipe']
         });
 

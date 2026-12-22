@@ -68,25 +68,31 @@ class CaptureService {
     const targetDisplay = this._getTargetDisplay(options.displayId);
     const { width, height } = targetDisplay.size || { width: 1920, height: 1080 };
 
-    const sources = await desktopCapturer.getSources({
-      types: ['screen'],
-      thumbnailSize: { width, height }
-    });
+    const getSource = async () => {
+      const sources = await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width, height }
+      });
+      if (process.platform === 'darwin') {
+        const match = sources.find(source => source.display_id === String(targetDisplay.id));
+        if (match) return match;
+      }
+      return sources.find(source => {
+        const size = source.thumbnail.getSize();
+        return size.width === width && size.height === height;
+      }) || sources[0];
+    };
 
-    if (sources.length === 0) {
-      throw new Error('No screen sources available for capture');
+    let source = await getSource();
+    // macOS can return a display with an empty first frame after the hub moves
+    // between workspaces. Retry once before reporting a capture failure.
+    if (process.platform === 'darwin' && source?.thumbnail?.isEmpty()) {
+      await new Promise(resolve => setTimeout(resolve, 120));
+      source = await getSource();
     }
-
-    // Find source matching the target display by comparing sizes as heuristic
-    let source = sources[0];
-    const match = sources.find(s => {
-      const size = s.thumbnail.getSize();
-      return size.width === width && size.height === height;
-    });
-    if (match) source = match;
-
+    if (!source) throw new Error('No screen sources available for capture');
     const image = source.thumbnail;
-    if (!image) throw new Error('Failed to capture screen thumbnail');
+    if (!image || image.isEmpty()) throw new Error('Failed to capture screen thumbnail');
 
     logger.debug('Screenshot captured successfully', {
       sourceName: source.name,
