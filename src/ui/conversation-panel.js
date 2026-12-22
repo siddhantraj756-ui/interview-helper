@@ -917,12 +917,14 @@
             }
             const status = data.status.toLowerCase();
             if (status.includes('stopped') || status.includes('ended')) {
+              // A denied or silent capture can finish without starting an answer.
+              if (!streamingMessages.size && !document.getElementById('thinking-indicator')) {
+                isProcessing = false;
+              }
               handleRecordingStopped();
             } else if (
               status.includes('started')
               || status === 'recording'
-              || status.includes('system audio listening')
-              || status.includes('cloud')
               || status.includes('listening')
             ) {
               handleRecordingStarted();
@@ -952,6 +954,7 @@
               activeSpeechMode = 'local';
               addMessage(shown, 'system');
             } else {
+              if (data.requestId === activeRequestId) activeRequestId = null;
               addMessage(shown, 'error');
             }
             isCaptureStarting = false;
@@ -995,8 +998,19 @@
           handleRecordingStopped();
         });
 
-        whysperAPI.onSystemAudioCaptureRequested(() => {
+        whysperAPI.onSystemAudioCaptureRequested((_event, data) => {
+          // Keyboard starts bypass startCapture(). Follow the actual provider,
+          // including a local fallback for a managed account.
+          activeRequestId = data.requestId;
+          activeSpeechMode = data.mode;
           isCaptureStarting = true;
+          updateActivityStatus();
+        });
+
+        whysperAPI.onSpeechReadyForSubmit((_event, data) => {
+          if (chatSubmissionPending || isRecording || isCaptureStarting || activeSpeechMode === 'cloud') return;
+          // flushSpeechForSubmit waits for the last local transcription.
+          void submitCurrentQuestion({ expectSpeech: true, requestId: data.requestId });
         });
 
         whysperAPI.onSessionCleared(() => {
@@ -1225,7 +1239,7 @@
             // Cloud auto-respond answers on the server. Stopping should flush
             // the buffered transcript there — do not require a local Whisper buffer
             // or the chat shows a false "No speech was recognized".
-            if (activeSpeechMode === 'cloud' || accountManaged) {
+            if (activeSpeechMode === 'cloud') {
               await stopCapture({ flush: true, waitMs: 2500 });
             } else {
               await submitCurrentQuestion({ expectSpeech: true, requestId: activeRequestId });
@@ -1268,7 +1282,10 @@
             if (activeRequestId === captureRequestId) activeRequestId = null;
             return;
           }
-          addMessage(text, 'user');
+          const last = chatHistory.at(-1);
+          if (typedText || last?.type !== 'transcription' || last.text !== transcriptText) {
+            addMessage(text, 'user');
+          }
           lastSubmittedQuestion = text;
           messageInput.value = '';
           autoGrow(messageInput);
@@ -1340,5 +1357,7 @@
 
       // Initialize
       if (!chatHistory || chatHistory.length === 0) {
-        addMessage('Click the microphone or press Alt+R to start listening. Click again to stop.', 'system');
+        addMessage(whysperAPI?.platform === 'darwin'
+          ? 'Click the microphone or press Option+R to listen to Mac system audio. Click again to stop.'
+          : 'Click the microphone or press Alt+R to start listening. Click again to stop.', 'system');
       }

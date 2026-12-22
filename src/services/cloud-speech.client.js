@@ -47,6 +47,7 @@ function requestJson(method, urlString, { headers = {}, bodyObj } = {}) {
       (res) => resolve(readJsonResponse(res))
     );
     req.on('error', reject);
+    req.setTimeout(15000, () => req.destroy(new Error('Timed out connecting to cloud speech')));
     if (body) req.write(body);
     req.end();
   });
@@ -179,6 +180,7 @@ class CloudSpeechClient extends EventEmitter {
   /** Begin accepting/buffering renderer PCM before the WS session is fully ready. */
   armAudioPipeline() {
     this._starting = true;
+    this._captureReadyPending = false;
     this._clearStartAudioBuffer();
   }
 
@@ -205,7 +207,8 @@ class CloudSpeechClient extends EventEmitter {
       this.isRecording = false;
     }
 
-    this.armAudioPipeline();
+    const captureAlreadyRequested = this._starting;
+    if (!captureAlreadyRequested) this.armAudioPipeline();
 
     const token = this.getAccessToken();
     if (!token) {
@@ -265,6 +268,7 @@ class CloudSpeechClient extends EventEmitter {
         const timer = setTimeout(() => fail(new Error('Timed out waiting for cloud speech session')), 15000);
 
         const onMessage = (data) => {
+          if (this.ws !== ws) return;
           let raw = data;
           if (data && typeof data === 'object' && data.data !== undefined) raw = data.data;
           let msg;
@@ -274,6 +278,10 @@ class CloudSpeechClient extends EventEmitter {
           } catch (_) {
             return;
           }
+          // A startup failure is handled by the controller's local fallback.
+          if (!settled && msg.type === 'error') {
+            return fail(Object.assign(new Error(msg.message || 'Cloud speech failed'), { code: msg.code }));
+          }
           this._handleServerMessage(msg);
           if (!settled && msg.type === 'ready') {
             settled = true;
@@ -281,27 +289,20 @@ class CloudSpeechClient extends EventEmitter {
             this.isRecording = true;
             this._starting = false;
             this._flushStartAudioBuffer();
-            this.emit(
-              'status',
-              process.platform === 'win32'
-                ? 'Waiting for system audio loopback…'
-                : 'Waiting for microphone…'
-            );
-            // Capture may already be running (armed in parallel); still emit for local fallbacks.
-            this.emit('capture-requested');
             if (this._captureReadyPending) {
-              this._captureReadyPending = false;
               this.markSystemAudioCaptureReady();
+            } else {
+              this.emit('status', process.platform === 'linux'
+                ? 'Waiting for microphone…' : 'Waiting for system audio loopback…');
+              if (!captureAlreadyRequested) this.emit('capture-requested');
             }
             resolve(this.getStatus());
-          }
-          if (!settled && msg.type === 'error') {
-            fail(Object.assign(new Error(msg.message || 'Cloud speech failed'), { code: msg.code }));
           }
         };
 
         const onError = () => fail(new Error('Cloud speech WebSocket failed'));
         const onClose = () => {
+          if (this.ws !== ws) return;
           if (!settled) fail(new Error('Cloud speech WebSocket closed before ready'));
           if (this.isRecording) {
             this.isRecording = false;
@@ -442,9 +443,9 @@ class CloudSpeechClient extends EventEmitter {
     this.emit('recording-started');
     this.emit(
       'status',
-      process.platform === 'win32'
-        ? 'Cloud system audio listening'
-        : 'Cloud microphone listening'
+      process.platform === 'linux'
+        ? 'Cloud microphone listening'
+        : 'Cloud system audio listening'
     );
   }
 
@@ -512,6 +513,7 @@ class CloudSpeechClient extends EventEmitter {
     }
     if (msg.type === 'error') {
       this.emit('error', msg.message || 'Cloud speech error');
+      if (this.isRecording) void this.stopSession({ flush: false });
       return;
     }
     if (msg.type === 'stopped') {

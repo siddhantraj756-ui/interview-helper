@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const { spawn } = require('child_process');
+const { whisperEnv, whisperCommand } = require('../core/whisper-env');
 const logger = require('../core/logger').createServiceLogger('WHISPER-WORKER');
 
 class WhisperWorkerService {
@@ -79,7 +80,8 @@ class WhisperWorkerService {
 
     this.readyInfo = null;
     this.closing = false;
-    const child = spawn(this.pythonPath, ['-u', this.scriptPath], {
+    const child = spawn(...whisperCommand(this.pythonPath, ['-u', this.scriptPath]), {
+      env: whisperEnv(),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
     });

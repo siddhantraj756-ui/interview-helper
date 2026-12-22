@@ -21,6 +21,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
+const { whisperEnv, whisperCommand } = require('./whisper-env');
 
 const PROBE_TIMEOUT_MS = 30000; // first `import whisper` (torch) is slow on a cold cache
 const INSTALL_TIMEOUT_MS = 1800000; // CPU PyTorch wheels can take a while on slower connections
@@ -48,9 +49,9 @@ function runExec(cmd, args, { timeout = PROBE_TIMEOUT_MS, onProgress } = {}) {
     // by line instead of buffering the entire pip run.
     let child;
     try {
-      child = spawn(cmd, args, {
+      child = spawn(...whisperCommand(cmd, args), {
         windowsHide: true,
-        env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
+        env: { ...whisperEnv(), PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
       });
     } catch (e) {
       finish({ ok: false, error: e.message, stderr: e.message, stdout: '', code: null });

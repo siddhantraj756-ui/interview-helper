@@ -17,17 +17,14 @@ class MainWindowUI {
         this.isRecording = false;
         this.speechAvailable = false; // track availability
         this._popoverHideTimeout = null;
-        // Renderer-side audio capture state (used for Whisper on Windows)
+        // Renderer-side speech capture for local and cloud recognition.
         this._audioContext = null;
         this._mediaStream = null;
         this._scriptNode = null;
-        this._captureInterval = null;
         this._captureGeneration = 0;
         this._captureStarting = false;
         this._captureActive = false;
-        this._captureRequestPending = false;
-        this._captureRetryRequested = false;
-        this._audioRequestId = null;
+        this._captureDetails = null;
         this._captureRequestId = null;
         this.hubExpanded = false;
         this.hubTab = 'conversation';
@@ -527,7 +524,7 @@ class MainWindowUI {
             });
 
             window.electronAPI.onSystemAudioCaptureRequested((_event, data) => {
-                this._captureRequestId = data && data.requestId || this._audioRequestId;
+                this._captureRequestId = data?.requestId || null;
                 this._startRendererAudioCapture(this._captureRequestId);
             });
 
@@ -757,23 +754,17 @@ class MainWindowUI {
         logger.debug('Recording stopped', { component: 'MainWindowUI' });
     }
 
-    _usesWindowsLoopback() {
-        return navigator.platform.toLowerCase().includes('win');
-    }
-
-    _windowsSystemAudioHelp() {
-        return 'OpenCluely listens to system audio on Windows (not the microphone). Allow OpenCluely when prompted to share your screen/system audio, then tap the mic again.';
-    }
-
-    _friendlyAudioCaptureError(error, { microphoneRequested = false } = {}) {
-        const name = String(error?.name || '');
+    _friendlyAudioCaptureError(error) {
         const message = String(error?.message || error || 'Audio capture failed');
-        const denied = name === 'NotAllowedError'
-            || /notallowed|permission|denied|not allowed/i.test(`${name} ${message}`);
-        if (this._usesWindowsLoopback() && !microphoneRequested) {
-            if (denied) return this._windowsSystemAudioHelp();
+        if (window.electronAPI.platform === 'darwin') {
+            return 'System audio could not start. In System Settings → Privacy & Security → Screen & System Audio Recording, allow OpenCluely (Electron or its launcher during development). Quit and reopen the app, then try again.';
+        }
+        const denied = error?.name === 'NotAllowedError' || /notallowed|permission|denied|not allowed/i.test(message);
+        if (window.electronAPI.platform === 'win32') {
+            const help = 'OpenCluely listens to system audio on Windows (not the microphone). Allow OpenCluely when prompted to share your screen/system audio, then tap the mic again.';
+            if (denied) return help;
             if (/did not provide a live audio track|ended before capture was ready|system audio capture permissions/i.test(message)) {
-                return `${message} ${this._windowsSystemAudioHelp()}`;
+                return `${message} ${help}`;
             }
             return message;
         }
@@ -783,26 +774,21 @@ class MainWindowUI {
         return message;
     }
 
-    /**
-     * Acquire audio for speech: Windows uses system-wide display-media loopback;
-     * macOS/Linux use the microphone via getUserMedia (Electron has no loopback).
-     */
     async _acquireSpeechAudioStream() {
-        if (this._usesWindowsLoopback()) {
-            logger.info('Requesting Windows display audio loopback', {
-                component: 'MainWindowUI',
-                audioRoute: 'system loopback',
-                microphoneRequested: false
-            });
+        const { platform } = window.electronAPI;
+        if (platform === 'win32' || platform === 'darwin') {
+            // A video track is required for getDisplayMedia. Stop it immediately
+            // after acquisition and feed only the system audio track to Web Audio.
             const stream = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
             return {
                 stream,
-                audioRoute: 'Windows system loopback',
+                audioRoute: platform === 'darwin' ? 'macOS system loopback' : 'Windows system loopback',
                 microphoneRequested: false,
                 stopVideoTracks: true
             };
         }
 
+        if (platform !== 'linux') throw new Error('System audio capture is unavailable.');
         logger.info('Requesting microphone for speech capture', {
             component: 'MainWindowUI',
             audioRoute: 'microphone',
@@ -825,21 +811,27 @@ class MainWindowUI {
         };
     }
 
-    async _startRendererAudioCapture(requestId = this._audioRequestId) {
-        let generation = null;
+    async _startRendererAudioCapture(requestId) {
+        // A cloud-to-local fallback can request the same capture while it is
+        // starting or already live. Never open a second permission prompt.
+        if (this._captureStarting) return;
+        if (this._captureActive) {
+            window.electronAPI.reportSystemAudioCaptureReady({ ...this._captureDetails, requestId });
+            return;
+        }
+        this._captureStarting = true;
+        const generation = ++this._captureGeneration;
+        const isMac = window.electronAPI.platform === 'darwin';
+        const failCapture = (error) => {
+            if (generation !== this._captureGeneration) return;
+            this._stopRendererAudioCapture();
+            window.electronAPI.reportAudioCaptureError(this._friendlyAudioCaptureError(error), requestId);
+            window.electronAPI.stopSpeechRecognition({ flush: false }).catch(() => {});
+        };
+        const timeout = isMac ? setTimeout(() => failCapture(new Error('Capture timed out')), 15000) : null;
         try {
-            if (this._captureRequestPending) {
-                this._captureRetryRequested = true;
-                return;
-            }
-            if (this._captureStarting || this._mediaStream) return;
-            this._captureStarting = true;
-            generation = ++this._captureGeneration;
-            this._captureRequestPending = true;
-
             const { stream, audioRoute, microphoneRequested, stopVideoTracks } =
                 await this._acquireSpeechAudioStream();
-            this._captureRequestPending = false;
 
             if (generation !== this._captureGeneration) {
                 logger.info('Discarding late audio stream after toggle was turned off', {
@@ -856,7 +848,7 @@ class MainWindowUI {
                 throw new Error(
                     microphoneRequested
                         ? 'Microphone did not provide a live audio track. Check microphone permissions in System Settings.'
-                        : `System audio loopback did not provide a live audio track. ${this._windowsSystemAudioHelp()}`
+                        : 'System audio loopback did not provide a live audio track.'
                 );
             }
             if (stopVideoTracks) {
@@ -891,6 +883,7 @@ class MainWindowUI {
             if (audioContext.state === 'suspended') {
                 await audioContext.resume();
             }
+            if (generation !== this._captureGeneration) return;
             if (audioContext.state !== 'running') {
                 throw new Error(`Audio processing context did not start (state: ${audioContext.state}).`);
             }
@@ -935,11 +928,11 @@ class MainWindowUI {
                 throw new Error(
                     microphoneRequested
                         ? 'Microphone ended before capture was ready.'
-                        : `System audio loopback ended before capture was ready. ${this._windowsSystemAudioHelp()}`
+                        : 'System audio loopback ended before capture was ready.'
                 );
             }
             this._captureActive = true;
-            window.electronAPI.reportSystemAudioCaptureReady({
+            this._captureDetails = {
                 requestId,
                 audioRoute,
                 microphoneRequested,
@@ -948,7 +941,8 @@ class MainWindowUI {
                 audioContextSampleRate: audioContext.sampleRate,
                 outputSampleRate: 16000,
                 trackState: audioTrack.readyState
-            });
+            };
+            window.electronAPI.reportSystemAudioCaptureReady(this._captureDetails);
 
             logger.info('Renderer speech audio capture started', {
                 component: 'MainWindowUI',
@@ -971,36 +965,20 @@ class MainWindowUI {
                 stillCurrent,
                 stack: error.stack
             });
-            if (stillCurrent && !aborted && window.electronAPI && window.electronAPI.reportAudioCaptureError) {
-                const friendly = this._friendlyAudioCaptureError(error, {
-                    microphoneRequested: !this._usesWindowsLoopback(),
-                });
-                window.electronAPI.reportAudioCaptureError(friendly, requestId || this._captureRequestId);
-            }
-            if (stillCurrent && !aborted) {
-                try {
-                    await window.electronAPI.stopSpeechRecognition();
-                } catch (_) { /* ignore */ }
-            }
+            // macOS also reports denied screen access as an AbortError.
+            if (stillCurrent && (isMac || !aborted)) failCapture(error);
         } finally {
-            this._captureStarting = false;
-            this._captureRequestPending = false;
-            if (this._captureRetryRequested) {
-                this._captureRetryRequested = false;
-                this._startRendererAudioCapture();
-            }
+            clearTimeout(timeout);
+            if (generation === this._captureGeneration) this._captureStarting = false;
         }
     }
 
     _stopRendererAudioCapture() {
         try {
             this._captureGeneration++;
-            // Always clear starting flags. Leaving _captureStarting true when a
-            // getDisplayMedia was pending stranded the next mic-on attempt.
             this._captureStarting = false;
-            this._captureRequestPending = false;
             this._captureActive = false;
-            this._captureRetryRequested = false;
+            this._captureDetails = null;
             if (this._scriptNode) {
                 this._scriptNode.disconnect();
                 this._scriptNode.onaudioprocess = null;
@@ -1013,10 +991,6 @@ class MainWindowUI {
             if (this._audioContext) {
                 this._audioContext.close().catch(() => {});
                 this._audioContext = null;
-            }
-            if (this._captureInterval) {
-                clearInterval(this._captureInterval);
-                this._captureInterval = null;
             }
         } catch (error) {
             logger.error('Error stopping renderer audio capture', {

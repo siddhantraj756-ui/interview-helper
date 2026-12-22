@@ -12,6 +12,13 @@ const { app } = require("electron");
 // render via the CPU (SwiftShader). OpenCluely's UI is light enough that
 // this is imperceptible, and it eliminates the GPU crash entirely.
 function applyChromeFlags() {
+  if (process.platform === "darwin") {
+    // Chromium 122 (Electron 29) gates ScreenCaptureKit loopback behind this flag.
+    const enabled = app.commandLine.getSwitchValue("enable-features");
+    app.commandLine.appendSwitch("enable-features",
+      [enabled, "MacLoopbackAudioForScreenShare"].filter(Boolean).join(","));
+  }
+
   if (process.platform === "linux") {
     app.disableHardwareAcceleration();
     app.commandLine.appendSwitch("disable-gpu");
