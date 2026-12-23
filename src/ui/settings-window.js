@@ -471,7 +471,13 @@ document.addEventListener('DOMContentLoaded', () => {
             if (authLoginButton) authLoginButton.style.display = 'none';
             if (authLogoutButton) authLogoutButton.style.display = 'inline-flex';
             if (authSubscribeButton) {
-                const needsSubscribe = !entitlements.managedAi;
+                const needsSubscribe = status.testCheckout && !entitlements.managedAi;
+                if (needsSubscribe) {
+                    authSubscribeButton.textContent = 'Test checkout';
+                    if (planStatusEl && Number.isFinite(status.availableSeconds)) {
+                        planStatusEl.textContent += ' · Test balance: ' + Math.floor(status.availableSeconds / 60) + ' min';
+                    }
+                }
                 authSubscribeButton.style.display = needsSubscribe ? 'inline-flex' : 'none';
             }
         } else if (status.sessionPresent || status.loggedIn) {
@@ -580,7 +586,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     return;
                 }
                 if (planStatusEl) {
-                    planStatusEl.textContent = 'Complete payment in the browser, then click Refresh.';
+                    planStatusEl.textContent = result.status === 'paid'
+                        ? 'Already paid. Click Refresh to check your minutes.'
+                        : 'Complete the test payment in the browser, then click Refresh.';
                 }
             } catch (error) {
                 if (planStatusEl) {

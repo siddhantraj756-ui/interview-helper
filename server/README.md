@@ -33,19 +33,48 @@ That email gets managed-AI entitlement without Razorpay.
 
 ## Razorpay billing
 
-1. Create keys in Razorpay Dashboard (test mode is fine).
-2. Add to `server/.env`:
+1. In the Razorpay Dashboard select Test Mode and generate the test API key pair.
+2. Edit the existing lines in the ignored `server/.env` on Dev only. Choose an independent signing secret for your test webhook. Keep both secrets out of the desktop app and Git.
 
 ```env
+PAYMENT_PROVIDER=razorpay_test
 RAZORPAY_KEY_ID=rzp_test_...
 RAZORPAY_KEY_SECRET=...
 RAZORPAY_WEBHOOK_SECRET=...
-PLAN_PRICE_PAISE=49900
 ```
 
-3. Webhook URL (for local use ngrok/cloudflared): `https://YOUR_HOST/v1/webhooks/razorpay`
-   Subscribe to `payment.captured` (and optionally `order.paid`).
-4. In the app: **Subscribe** opens `/billing/pay/:id`. After payment, click **Refresh**.
+3. From the repo root on `dev`, run `npm --prefix server run dev`. Startup applies pending migrations. For a local browser keep `PUBLIC_API_URL=http://127.0.0.1:8787`. A public test webhook needs a separate HTTPS endpoint pointing to this same test API and database. Configure `https://YOUR_TEST_HOST/v1/webhooks/razorpay` in Test Mode with the same webhook secret and select `payment.captured`, `order.paid`, `payment.failed` and `payment.authorized`. Never use the production service.
+4. For this sprint enable one paid test pack. Run this once in the Neon **Dev** SQL editor after migration. This example does not set production pricing.
+
+```sql
+INSERT INTO plans(code, revision, name, price_paise, seconds, validity_days, enabled)
+SELECT 'professional', 1, 'Professional', 100000, 10800, 60, true
+WHERE current_setting('neon.branch_id', true) = 'br-rapid-band-awy6rxkp'
+  AND NOT EXISTS (SELECT 1 FROM plans WHERE enabled AND price_paise > 0)
+ON CONFLICT (code, revision) DO NOTHING;
+SELECT code, price_paise, seconds FROM plans WHERE enabled AND price_paise > 0;
+```
+
+5. In another PowerShell window at the repo root run `$env:OPENCLUELY_API_URL='http://127.0.0.1:8787'` then `npm start`. Sign in with a regular account outside `FREE_ACCESS_EMAILS` and check the starting balance under Settings. Select **Test checkout**. Verify ₹1,000 and 180 minutes before using Razorpay test payment details. Click **Refresh**. Expect 180 more minutes. This sprint only credits the wallet. Paid managed access comes later.
+6. Verify successful webhook delivery in Test Mode. Retry delivery and restart the desktop app. Refresh and confirm the balance stays unchanged. Cancel a new checkout or simulate a failure and confirm no additional minutes. A local browser confirmation alone does not verify webhook delivery.
+
+### Dev webhook through zrok
+
+1. Use Git `dev` and start the local API once to migrate Neon Dev. Keep `PUBLIC_API_URL` local. This setup uses a separate listener which can receive webhooks even if the desktop app or the main API stops.
+2. Install [zrok 2](https://zrok.io/) and enable your computer once. Keep the account token outside the repository.
+3. Run `npm --prefix server run dev:webhook`. The listener checks the actual Neon branch and test credentials before it starts.
+4. In another terminal run `zrok2 share public http://127.0.0.1:8788 --headless` using the installed executable path. Keep both processes running. Never share the desktop API port 8787.
+5. Append `/v1/webhooks/razorpay` to the assigned HTTPS origin. Verify an unsigned JSON POST returns 400 with `INVALID_SIGNATURE` and `/v1/me` returns 404 before registering this URL in Razorpay Test Mode. Use the events and webhook secret described above.
+6. Verify the payment, event and grant records before refreshing the desktop. Disable the test webhook before retiring the temporary URL. A new share can have a different URL.
+
+On the Windows development PC, run these PowerShell commands in the second terminal to start the share and, in a third terminal, to find its assigned address again.
+
+```powershell
+& "$env:LOCALAPPDATA\OpenCluely-DevTools\zrok-2.0.12\zrok2.exe" share public http://127.0.0.1:8788 --headless --force-local
+& "$env:LOCALAPPDATA\OpenCluely-DevTools\zrok-2.0.12\zrok2.exe" list shares --target 127.0.0.1:8788
+```
+
+For a recovery check, open a pending checkout in Razorpay Test Mode and wait for the demo bank. Quit Electron and stop only the desktop API on port 8787. Keep the listener and zrok running. Choose Success once in the demo bank. The browser may continue waiting for confirmation while the API is down. Verify a signed capture and one grant in Dev before restarting the API. Reopen Electron and check that the balance increased by the purchased duration once.
 
 Electron API base (optional):
 

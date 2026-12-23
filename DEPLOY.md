@@ -138,15 +138,11 @@ After a prod bake, reset the baked file for local work if needed:
 node scripts/write-api-url.js http://127.0.0.1:8787
 ```
 
-## Razorpay later
+## Razorpay test checkout
 
-When you have keys:
+Sprint 3B supports one-time prepaid purchases in Test Mode. Follow the [Dev setup](server/README.md#razorpay-billing) for test credentials and webhook delivery. Keep test keys and temporary tunnel URLs out of production. Live checkout remains disabled pending staging verification and launch approval.
 
-1. Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` on the **prod** host.
-2. Point the Razorpay webhook to `https://your-api.example.com/v1/webhooks/razorpay`.
-3. Restart the API.
-
-No entitlement rewrite required. `FREE_ACCESS_EMAILS` keep complimentary access; everyone else can subscribe.
+New wallets start at zero. Keep automatic trials disabled and preserve `FREE_ACCESS_EMAILS` across deployments. Complimentary access does not require a wallet grant. Session charging and managed access enforcement are scheduled for Sprints 3C and 3D.
 
 ## Checklist before first prod release
 

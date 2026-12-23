@@ -1,8 +1,12 @@
 const crypto = require('crypto');
 const Razorpay = require('razorpay');
 
-function isRazorpayConfigured() {
-  return !!(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
+function isRazorpayConfigured(env = process.env) {
+  return env.PAYMENT_PROVIDER === 'razorpay_test' &&
+    env.NODE_ENV !== 'production' && env.RAILWAY_ENVIRONMENT_NAME !== 'production' &&
+    env.RAILWAY_ENVIRONMENT_ID !== '83ec2390-3118-480b-887a-04afc0e7b1d9' &&
+    /^rzp_test_[a-z0-9]+$/i.test(env.RAZORPAY_KEY_ID || '') &&
+    !!env.RAZORPAY_KEY_SECRET?.trim() && !!env.RAZORPAY_WEBHOOK_SECRET?.trim();
 }
 
 function getRazorpayClient() {
@@ -18,6 +22,22 @@ function getRazorpayClient() {
     key_id: process.env.RAZORPAY_KEY_ID,
     key_secret: process.env.RAZORPAY_KEY_SECRET,
   });
+}
+
+function signCheckoutLink(id, expires) {
+  return crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+    .update('checkout:' + id + ':' + expires).digest('hex');
+}
+
+function matches(expected, actual) {
+  return typeof actual === 'string' && /^[0-9a-f]{64}$/.test(actual) &&
+    crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(actual));
+}
+
+function verifyCallback(orderId, paymentId, signature) {
+  const expected = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+    .update(orderId + '|' + paymentId).digest('hex');
+  return matches(expected, signature);
 }
 
 function verifyWebhookSignature(rawBody, signature) {
@@ -43,6 +63,7 @@ function verifyWebhookSignature(rawBody, signature) {
 }
 
 module.exports = {
+  matches, signCheckoutLink, verifyCallback,
   isRazorpayConfigured,
   getRazorpayClient,
   verifyWebhookSignature,

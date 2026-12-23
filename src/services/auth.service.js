@@ -97,6 +97,7 @@ class AuthService {
   }
 
   clearSession() {
+    this._checkout = null;
     this.credentials.save({ [TOKEN_KEY]: null });
   }
 
@@ -325,8 +326,24 @@ class AuthService {
         },
       };
     }
+    let availableSeconds;
+    const testCheckout = ping.body?.testCheckout === true;
+    if (me.ok && testCheckout && !me.user?.entitlements?.managedAi) {
+      const headers = { Authorization: 'Bearer ' + this.getAccessToken() };
+      const base = this.getApiBaseUrlValue();
+      const pending = this._checkout;
+      if (pending?.paymentId && pending.base === base && pending.token === this.getAccessToken()) {
+        const result = await requestJson('POST', base + '/v1/billing/payments/' + pending.paymentId + '/refresh',
+          { headers, timeoutMs: 5000 }).catch(() => null);
+        if (result?.body?.status === 'paid' && this._checkout === pending) this._checkout = null;
+      }
+      const balance = await requestJson('GET', base + '/v1/credits', { headers, timeoutMs: 5000 }).catch(() => null);
+      if (balance?.ok) availableSeconds = balance.body.availableSeconds;
+    }
     const needsReauth = !!(me.needsReauth || me.status === 401 || me.status === 403);
     return {
+      availableSeconds,
+      testCheckout,
       loggedIn: !!me.ok || hasToken,
       sessionPresent: hasToken,
       apiBaseUrl: this.getApiBaseUrlValue(),
@@ -413,10 +430,22 @@ class AuthService {
     const url = `${this.getApiBaseUrlValue()}/v1/billing/checkout`;
     let response;
     try {
+      const base = this.getApiBaseUrlValue();
+      const catalogue = await requestJson('GET', base + '/v1/billing/plans');
+      if (!catalogue.ok || catalogue.body?.plans?.length !== 1) {
+        return { ok: false, message: 'Test checkout requires one enabled paid pack and Razorpay test credentials.' };
+      }
+      const planId = catalogue.body.plans[0].id;
+      if (this._checkout?.token !== token || this._checkout.base !== base || this._checkout.planId !== planId) {
+        this._checkout = { token, base, planId, key: crypto.randomUUID() };
+      }
+      const pending = this._checkout;
       response = await requestJson('POST', url, {
         headers: { Authorization: `Bearer ${token}` },
-        bodyObj: {},
+        bodyObj: { planId, idempotencyKey: pending.key },
       });
+      if (response.ok) pending.paymentId = response.body.paymentId;
+      if (response.body?.status === 'paid' && this._checkout === pending) this._checkout = null;
     } catch (err) {
       return {
         ok: false,

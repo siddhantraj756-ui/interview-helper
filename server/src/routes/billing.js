@@ -1,10 +1,10 @@
 const express = require('express');
 const { requireAuth } = require('../middleware/requireAuth');
 const { getActiveSubscription, toPublicUser, hasFreeAccess } = require('../users/service');
-const { createCheckout } = require('../billing/service');
+const billing = require('../billing/service');
 const { getPlanConfig } = require('../config/access');
 const { isRazorpayConfigured } = require('../billing/razorpay');
-const { query } = require('../db');
+const gateway = require('../billing/razorpay');
 
 const router = express.Router();
 
@@ -30,117 +30,107 @@ router.get('/subscription', requireAuth, async (req, res, next) => {
   }
 });
 
-router.post('/checkout', requireAuth, async (req, res) => {
-  try {
-    if (hasFreeAccess(req.auth.user.email)) {
-      return res.json({
-        complimentary: true,
-        message: 'This account has free tester access. No payment required.',
-        entitlements: { managedAi: true, byok: true, complimentary: true },
-      });
+
+function endpoint(handler) {
+  return async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!isRazorpayConfigured()) return res.status(503).json({ error: 'BILLING_NOT_CONFIGURED' });
+    try {
+      await handler(req, res);
+    } catch (err) {
+      if (err.expose) return res.status(err.status).json({ error: err.code });
+      res.status(502).json({ error: 'CHECKOUT_UNAVAILABLE' });
     }
+  };
+}
 
-    const checkout = await createCheckout({
-      userId: req.auth.user.id,
-      idempotencyKey: req.headers['idempotency-key'] || req.body?.idempotencyKey || null,
-    });
+function summary(row) {
+  return { paymentId: row.id, status: row.status, planId: row.plan_id,
+    amountPaise: Number(row.amount_paise), currency: row.currency, seconds: row.grant_seconds };
+}
 
-    const publicApiUrl = (process.env.PUBLIC_API_URL || `http://127.0.0.1:${process.env.PORT || 8787}`)
-      .replace(/\/$/, '')
-      .replace('://localhost', '://127.0.0.1');
+router.get('/plans', endpoint(async (_req, res) => res.json({ plans: await billing.plans() })));
 
-    res.json({
-      complimentary: false,
-      paymentId: checkout.paymentId,
-      orderId: checkout.orderId,
-      amountPaise: checkout.amountPaise,
-      currency: checkout.currency,
-      keyId: checkout.keyId,
-      plan: checkout.plan,
-      checkoutUrl: `${publicApiUrl}/billing/pay/${checkout.paymentId}`,
-    });
-  } catch (err) {
-    res.status(err.status || 500).json({
-      error: err.code || 'CHECKOUT_FAILED',
-      message: err.expose ? err.message : err.message || 'Checkout failed',
-    });
+router.post('/checkout', requireAuth, endpoint(async (req, res) => {
+  if (hasFreeAccess(req.auth.user.email)) billing.fail('COMPLIMENTARY_ACCESS', 403);
+  const row = await billing.createCheckout({
+    userId: req.auth.user.id, planId: req.body?.planId,
+    idempotencyKey: req.get('idempotency-key') || req.body?.idempotencyKey,
+  });
+  if (row.status !== 'pending') return res.json(summary(row));
+  const url = new URL('/billing/pay/' + row.id,
+    process.env.PUBLIC_API_URL || 'http://127.0.0.1:' + (process.env.PORT || 8787));
+  const expires = Date.now() + 900000;
+  url.searchParams.set('expires', expires);
+  url.searchParams.set('sig', gateway.signCheckoutLink(row.id, expires));
+  res.json({ ...summary(row), checkoutUrl: url.href });
+}));
+
+router.get('/payments/:id', requireAuth, endpoint(async (req, res) => {
+  res.json(summary(await billing.getPayment(req.params.id, req.auth.user.id)));
+}));
+
+router.post('/payments/:id/refresh', requireAuth, endpoint(async (req, res) => {
+  const row = await billing.getPayment(req.params.id, req.auth.user.id);
+  res.json(summary(row.status === 'pending' && row.razorpay_order_id
+    ? await billing.reconcile(row.razorpay_order_id) : row));
+}));
+
+router.post('/confirm/:id', endpoint(async (req, res) => {
+  const row = await billing.getPayment(req.params.id);
+  const { razorpay_order_id: order, razorpay_payment_id: payment, razorpay_signature: sig } = req.body || {};
+  if (!order || order !== row.razorpay_order_id || typeof payment !== 'string' ||
+      !gateway.verifyCallback(row.razorpay_order_id, payment, sig)) billing.fail('INVALID_SIGNATURE', 400);
+  const confirmed = await billing.reconcile(order, payment);
+  res.json({ status: confirmed.status });
+}));
+
+router.get('/pay/:id', endpoint(async (req, res) => {
+  const expires = Number(req.query.expires);
+  if (!Number.isSafeInteger(expires) || expires <= Date.now() ||
+      !gateway.matches(gateway.signCheckoutLink(req.params.id, expires), req.query.sig)) {
+    billing.fail('INVALID_CHECKOUT_LINK', 403);
   }
-});
-
-router.get('/pay/:paymentId', async (req, res) => {
-  try {
-    const result = await query(
-      `SELECT p.id, p.amount_paise, p.currency, p.status, p.razorpay_order_id, u.email
-       FROM payments p
-       JOIN users u ON u.id = p.user_id
-       WHERE p.id = $1
-       LIMIT 1`,
-      [req.params.paymentId]
-    );
-    const payment = result.rows[0];
-    if (!payment) {
-      return res.status(404).send('Payment not found');
+  const row = await billing.getPayment(req.params.id);
+  if (row.status !== 'pending' || !row.razorpay_order_id) billing.fail('CHECKOUT_CLOSED');
+  const options = JSON.stringify({
+    key: process.env.RAZORPAY_KEY_ID, name: 'OpenCluely', description: row.plan_name,
+    order_id: row.razorpay_order_id, amount: Number(row.amount_paise), currency: row.currency,
+  }).replace(/</g, '\\u003c');
+  res.set('Referrer-Policy', 'no-referrer').set('X-Frame-Options', 'DENY').type('html').send(`<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenCluely · Test checkout</title>
+<style>body{background:#edf3fa;color:#14243b;font:17px system-ui;margin:12vh auto;max-width:440px;padding:24px}
+main{background:white;border-radius:18px;padding:32px}small{color:#755111}
+button{border:none;border-radius:10px;background:#254bbb;color:white;font:inherit;cursor:pointer;padding:14px 24px}</style>
+<main><small>OPENCLUELY · RAZORPAY TEST MODE</small>
+<h1>${row.grant_seconds / 60} minutes</h1>
+<p>${row.validity_days ? 'Valid for ' + row.validity_days + ' days' : 'No expiry'}</p>
+<button id="pay">Test payment · ₹${(row.amount_paise / 100).toFixed(2)}</button>
+<p role="status" id="result">Use test payment details only.</p></main>
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script>
+const button = document.querySelector('#pay');
+const result = document.querySelector('#result');
+button.onclick = () => {
+  if (!window.Razorpay) { result.textContent = 'Reload to try again.'; return; }
+  button.disabled = true;
+  new Razorpay({ ...${options}, modal: { ondismiss() { button.disabled = false; } },
+    async handler(data) {
+      button.hidden = true;
+      result.textContent = 'Waiting for confirmation. You can return to the app and refresh your balance.';
+      try {
+        const response = await fetch('/v1/billing/confirm/${row.id}', {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
+        });
+        if (response.ok && (await response.json()).status === 'paid') {
+          result.textContent = 'Test payment confirmed. Your minutes have been added.';
+        }
+      } catch {}
     }
-    if (!payment.razorpay_order_id || !process.env.RAZORPAY_KEY_ID) {
-      return res.status(503).send('Billing is not configured');
-    }
-
-    const plan = getPlanConfig();
-    const amountLabel = `₹${(Number(payment.amount_paise) / 100).toFixed(0)}`;
-
-    res.type('html').send(`<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>OpenCluely Checkout</title>
-  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
-  <style>
-    body { margin:0; min-height:100vh; display:grid; place-items:center; font-family:Segoe UI,system-ui,sans-serif; background:#0b0f14; color:#e8eef7; }
-    .card { width:min(420px, calc(100vw - 2rem)); padding:1.5rem; border-radius:16px; background:#121821; border:1px solid rgba(255,255,255,.08); }
-    button { width:100%; border:0; border-radius:10px; padding:.85rem 1rem; font:inherit; cursor:pointer; background:#3b82f6; color:#fff; }
-    .muted { color:#9db0c7; }
-    .ok { color:#8dffa8; }
-    .err { color:#ff8d8d; }
-  </style>
-</head>
-<body>
-  <main class="card">
-    <h1>${plan.name}</h1>
-    <p class="muted">${amountLabel} for ${plan.intervalDays} days of managed AI access.</p>
-    <p id="status" class="muted">${payment.status === 'paid' ? 'Already paid. You can return to OpenCluely.' : 'Click below to pay securely with Razorpay.'}</p>
-    <button id="payBtn" ${payment.status === 'paid' ? 'disabled' : ''}>Pay ${amountLabel}</button>
-  </main>
-  <script>
-    const OPTIONS = {
-      key: ${JSON.stringify(process.env.RAZORPAY_KEY_ID)},
-      amount: ${Number(payment.amount_paise)},
-      currency: ${JSON.stringify(payment.currency)},
-      name: 'OpenCluely',
-      description: ${JSON.stringify(plan.name)},
-      order_id: ${JSON.stringify(payment.razorpay_order_id)},
-      prefill: { email: ${JSON.stringify(payment.email || '')} },
-      handler: function () {
-        document.getElementById('status').className = 'ok';
-        document.getElementById('status').textContent = 'Payment submitted. Return to OpenCluely and click Refresh. Access activates after webhook confirmation.';
-        document.getElementById('payBtn').disabled = true;
-      },
-      theme: { color: '#3b82f6' }
-    };
-    document.getElementById('payBtn').addEventListener('click', function () {
-      const rzp = new Razorpay(OPTIONS);
-      rzp.on('payment.failed', function (response) {
-        document.getElementById('status').className = 'err';
-        document.getElementById('status').textContent = response.error?.description || 'Payment failed';
-      });
-      rzp.open();
-    });
-  </script>
-</body>
-</html>`);
-  } catch (err) {
-    res.status(500).send(err.message || 'Checkout page failed');
-  }
-});
+  }).open();
+};
+</script>`);
+}));
 
 module.exports = router;

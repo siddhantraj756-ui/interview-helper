@@ -1,215 +1,146 @@
+'use strict';
+
 const { getPool, query } = require('../db');
-const { getPlanConfig } = require('../config/access');
-const { getRazorpayClient, isRazorpayConfigured } = require('./razorpay');
+const gateway = require('./razorpay');
+const { createCreditService } = require('../credits/service');
+const wallet = createCreditService();
+const mode = 'razorpay_test';
 
-async function createCheckout({ userId, idempotencyKey }) {
-  if (!isRazorpayConfigured()) {
-    throw Object.assign(new Error('Razorpay keys are missing in server/.env'), {
-      status: 503,
-      code: 'BILLING_NOT_CONFIGURED',
-      expose: true,
-    });
-  }
-
-  const plan = getPlanConfig();
-  if (!Number.isFinite(plan.pricePaise) || plan.pricePaise <= 0) {
-    throw Object.assign(new Error('Invalid PLAN_PRICE_PAISE'), {
-      status: 500,
-      code: 'PLAN_MISCONFIGURED',
-      expose: true,
-    });
-  }
-
-  if (idempotencyKey) {
-    const existing = await query(
-      `SELECT id, status, razorpay_order_id, amount_paise, currency
-       FROM payments
-       WHERE user_id = $1 AND idempotency_key = $2
-       LIMIT 1`,
-      [userId, idempotencyKey]
-    );
-    if (existing.rows[0]?.razorpay_order_id) {
-      return {
-        paymentId: existing.rows[0].id,
-        orderId: existing.rows[0].razorpay_order_id,
-        amountPaise: Number(existing.rows[0].amount_paise),
-        currency: existing.rows[0].currency,
-        keyId: process.env.RAZORPAY_KEY_ID,
-        plan,
-      };
-    }
-  }
-
-  const paymentInsert = await query(
-    `INSERT INTO payments (user_id, amount_paise, currency, status, idempotency_key)
-     VALUES ($1, $2, $3, 'pending', $4)
-     RETURNING id`,
-    [userId, plan.pricePaise, plan.currency, idempotencyKey || null]
-  );
-  const paymentId = paymentInsert.rows[0].id;
-
-  const razorpay = getRazorpayClient();
-  const order = await razorpay.orders.create({
-    amount: plan.pricePaise,
-    currency: plan.currency,
-    receipt: String(paymentId).slice(0, 40),
-    notes: {
-      user_id: userId,
-      payment_id: paymentId,
-      plan_code: plan.code,
-    },
-  });
-
-  await query(
-    `UPDATE payments
-     SET razorpay_order_id = $2
-     WHERE id = $1`,
-    [paymentId, order.id]
-  );
-
-  return {
-    paymentId,
-    orderId: order.id,
-    amountPaise: plan.pricePaise,
-    currency: plan.currency,
-    keyId: process.env.RAZORPAY_KEY_ID,
-    plan,
-  };
+function fail(code, status = 409) {
+  throw Object.assign(new Error(code), { code, status, expose: true });
 }
 
-async function activateSubscriptionFromPayment({
-  paymentId,
-  razorpayPaymentId,
-  razorpayOrderId,
-}) {
-  const paymentResult = await query(
-    `SELECT id, user_id, status, amount_paise, currency
-     FROM payments
-     WHERE id = $1 OR razorpay_order_id = $2
-     ORDER BY created_at DESC
-     LIMIT 1`,
-    [paymentId || null, razorpayOrderId || null]
-  );
-  const payment = paymentResult.rows[0];
-  if (!payment) {
-    throw Object.assign(new Error('Payment not found'), {
-      status: 404,
-      code: 'PAYMENT_NOT_FOUND',
-      expose: true,
-    });
-  }
-
-  if (payment.status === 'paid') {
-    return getSubscriptionSnapshot(payment.user_id);
-  }
-
-  const plan = getPlanConfig();
-  const periodStart = new Date();
-  const periodEnd = new Date(periodStart.getTime() + plan.intervalDays * 24 * 60 * 60 * 1000);
-
+async function transaction(work) {
   const client = await getPool().connect();
   try {
     await client.query('BEGIN');
-    await client.query(
-      `UPDATE payments
-       SET status = 'paid',
-           razorpay_payment_id = COALESCE($2, razorpay_payment_id),
-           razorpay_order_id = COALESCE($3, razorpay_order_id),
-           paid_at = NOW()
-       WHERE id = $1`,
-      [payment.id, razorpayPaymentId || null, razorpayOrderId || null]
-    );
-
-    const existingSub = await client.query(
-      `SELECT id FROM subscriptions
-       WHERE user_id = $1
-       ORDER BY updated_at DESC
-       LIMIT 1`,
-      [payment.user_id]
-    );
-
-    let subscriptionId;
-    if (existingSub.rows[0]) {
-      const updated = await client.query(
-        `UPDATE subscriptions
-         SET plan_code = $2,
-             status = 'active',
-             period_start = $3,
-             period_end = $4,
-             cancel_at_period_end = FALSE,
-             updated_at = NOW()
-         WHERE id = $1
-         RETURNING id`,
-        [existingSub.rows[0].id, plan.code, periodStart.toISOString(), periodEnd.toISOString()]
-      );
-      subscriptionId = updated.rows[0].id;
-    } else {
-      const inserted = await client.query(
-        `INSERT INTO subscriptions (
-           user_id, plan_code, status, period_start, period_end, cancel_at_period_end
-         ) VALUES ($1, $2, 'active', $3, $4, FALSE)
-         RETURNING id`,
-        [payment.user_id, plan.code, periodStart.toISOString(), periodEnd.toISOString()]
-      );
-      subscriptionId = inserted.rows[0].id;
-    }
-
-    await client.query(
-      `UPDATE payments
-       SET subscription_id = $2
-       WHERE id = $1`,
-      [payment.id, subscriptionId]
-    );
-
+    const result = await work(client);
     await client.query('COMMIT');
-  } catch (err) {
+    return result;
+  } catch (error) {
     await client.query('ROLLBACK');
-    throw err;
+    throw error;
   } finally {
     client.release();
   }
-
-  return getSubscriptionSnapshot(payment.user_id);
 }
 
-async function getSubscriptionSnapshot(userId) {
-  const result = await query(
-    `SELECT id, plan_code, status, period_start, period_end, cancel_at_period_end, updated_at
-     FROM subscriptions
-     WHERE user_id = $1
-     ORDER BY updated_at DESC
-     LIMIT 1`,
-    [userId]
-  );
-  return result.rows[0] || null;
+async function plans() {
+  const { rows } = await query(`SELECT id,code,name,revision,currency,price_paise::int AS "amountPaise",
+    seconds+bonus_seconds AS seconds,validity_days AS "validityDays"
+    FROM plans WHERE enabled AND price_paise>0 ORDER BY price_paise,revision DESC`);
+  return rows;
+}
+
+async function getPayment(id, userId) {
+  if (!/^[a-f0-9-]{36}$/i.test(id)) fail('PAYMENT_NOT_FOUND', 404);
+  const { rows: [row] } = await query(`SELECT * FROM payments WHERE id=$1 AND provider_mode=$2
+    AND ($3::uuid IS NULL OR user_id=$3)`, [id, mode, userId]);
+  if (!row) fail('PAYMENT_NOT_FOUND', 404);
+  return row;
+}
+
+function checkOrder(row, order) {
+  if (!/^order_[a-z0-9]+$/i.test(order?.id) || order.receipt !== row.id ||
+      (row.razorpay_order_id && row.razorpay_order_id !== order.id) ||
+      order.amount !== Number(row.amount_paise) || order.currency !== row.currency ||
+      order.notes?.user_id !== row.user_id || order.notes?.payment_id !== row.id ||
+      order.notes?.mode !== mode) fail('ORDER_MISMATCH');
+}
+
+async function createCheckout({ userId, planId, idempotencyKey }) {
+  const client = gateway.getRazorpayClient();
+  if (typeof idempotencyKey !== 'string' || !/^[\w-]{8,128}$/.test(idempotencyKey) ||
+      typeof planId !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(planId)) {
+    fail('PLAN_AND_RETRY_ID_REQUIRED', 400);
+  }
+  // Only the request that inserts the row may create an external order.
+  const inserted = await query(`INSERT INTO payments
+    (user_id,amount_paise,currency,status,idempotency_key,provider_mode,plan_id,plan_code,
+     plan_revision,plan_name,grant_seconds,validity_days)
+    SELECT $1,price_paise,currency,'pending',$2,$3,id,code,revision,name,seconds+bonus_seconds,validity_days
+    FROM plans WHERE id=$4 AND enabled AND price_paise>0
+    ON CONFLICT (user_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING *`,
+  [userId, idempotencyKey, mode, planId]);
+  const row = inserted.rows[0] || (await query(`SELECT * FROM payments
+    WHERE user_id=$1 AND idempotency_key=$2`, [userId, idempotencyKey])).rows[0];
+  if (!row) fail('PLAN_UNAVAILABLE', 404);
+  if (row.provider_mode !== mode || row.plan_id !== planId) fail('CHECKOUT_CONFLICT');
+  if (row.razorpay_order_id) return row;
+
+  let order;
+  if (inserted.rowCount) {
+    order = await client.orders.create({
+      amount: Number(row.amount_paise), currency: row.currency, receipt: row.id,
+      notes: { user_id: userId, payment_id: row.id, mode },
+    });
+  } else {
+    // The process may have stopped after Razorpay accepted create().
+    const result = await client.orders.all({ receipt: row.id });
+    const matches = result.items.filter(item => item.receipt === row.id);
+    if (matches.length !== 1) fail('ORDER_RECONCILIATION_PENDING', 503);
+    order = matches[0];
+  }
+  checkOrder(row, order);
+  const updated = await query(`UPDATE payments SET razorpay_order_id=$2
+    WHERE id=$1 AND (razorpay_order_id IS NULL OR razorpay_order_id=$2) RETURNING *`, [row.id, order.id]);
+  if (!updated.rowCount) fail('ORDER_CONFLICT');
+  return updated.rows[0];
+}
+
+// Re-fetch via the configured test account even for signed callbacks. Never
+// perform network IO while holding the order or wallet lock.
+async function reconcile(orderId, paymentId) {
+  if (!/^order_[a-z0-9]+$/i.test(orderId) || (paymentId && !/^pay_[a-z0-9]+$/i.test(paymentId))) {
+    fail('INVALID_REFERENCE', 400);
+  }
+  const client = gateway.getRazorpayClient();
+  const order = await client.orders.fetch(orderId);
+  if (order.id !== orderId || !order.receipt) fail('ORDER_MISMATCH');
+  const row = await getPayment(order.receipt);
+  checkOrder(row, order);
+  const payment = paymentId ? await client.payments.fetch(paymentId)
+    : (await client.orders.fetchPayments(orderId)).items.find(item => item.status === 'captured');
+  if (!payment) return row;
+  if (!/^pay_[a-z0-9]+$/i.test(payment.id) || (paymentId && paymentId !== payment.id) ||
+      payment.order_id !== orderId || payment.amount !== order.amount ||
+      payment.currency !== order.currency || payment.amount_refunded > 0 ||
+      !['created','authorized','captured','failed'].includes(payment.status)) fail('PAYMENT_MISMATCH');
+  if (payment.status === 'captured' && (payment.captured !== true || order.status !== 'paid' ||
+      order.amount_paid !== order.amount)) fail('CAPTURE_UNCONFIRMED');
+
+  return transaction(async db => {
+    const { rows: [locked] } = await db.query('SELECT * FROM payments WHERE id=$1 FOR UPDATE', [row.id]);
+    checkOrder(locked, order);
+    if (locked.provider_mode !== mode || locked.subscription_id) fail('WRONG_PRODUCT');
+    const attempt = await db.query(`INSERT INTO payment_attempts(razorpay_payment_id,payment_id,status)
+      VALUES ($1,$2,$3) ON CONFLICT (razorpay_payment_id) DO UPDATE
+      SET status=CASE WHEN payment_attempts.status='captured' THEN 'captured' ELSE EXCLUDED.status END,
+          updated_at=now() WHERE payment_attempts.payment_id=EXCLUDED.payment_id`,
+    [payment.id, locked.id, payment.status]);
+    if (!attempt.rowCount) fail('ATTEMPT_CONFLICT');
+    if (payment.status !== 'captured') return locked;
+    if (locked.status === 'paid' && locked.razorpay_payment_id === payment.id) return locked;
+    if (locked.status !== 'pending') fail('PAYMENT_CONFLICT');
+    const paid = await db.query(`UPDATE payments SET status='paid',paid_at=now(),
+      razorpay_order_id=$2,razorpay_payment_id=$3 WHERE id=$1 RETURNING *`,
+    [locked.id, orderId, payment.id]);
+    const expiresAt = locked.validity_days == null ? null
+      : new Date(paid.rows[0].paid_at.getTime() + locked.validity_days * 86400000);
+    await wallet.apply(locked.user_id, {
+      kind: 'grant', operationId: 'order:' + locked.id, sourceType: 'purchase',
+      sourceId: locked.id, planId: locked.plan_id, seconds: locked.grant_seconds, expiresAt,
+    }, db);
+    return paid.rows[0];
+  });
 }
 
 async function recordWebhookEvent({ providerEventId, eventType, signatureValid }) {
-  const inserted = await query(
-    `INSERT INTO webhook_events (provider, razorpay_event_id, event_type, status, signature_valid)
-     VALUES ('razorpay', $1, $2, 'received', $3)
-     ON CONFLICT (provider, razorpay_event_id) DO NOTHING
-     RETURNING id`,
-    [providerEventId, eventType, !!signatureValid]
-  );
+  const inserted = await query(`INSERT INTO webhook_events
+    (provider,razorpay_event_id,event_type,status,signature_valid)
+    VALUES ($1,$2,$3,'received',$4) ON CONFLICT DO NOTHING RETURNING id`,
+  [mode, providerEventId, eventType, signatureValid]);
   return inserted.rows[0] || null;
 }
 
-async function markWebhookProcessed(eventId, status = 'processed', failureCode = null) {
-  await query(
-    `UPDATE webhook_events
-     SET status = $2,
-         processed_at = NOW(),
-         failure_code = $3
-     WHERE id = $1`,
-    [eventId, status, failureCode]
-  );
-}
-
-module.exports = {
-  createCheckout,
-  activateSubscriptionFromPayment,
-  getSubscriptionSnapshot,
-  recordWebhookEvent,
-  markWebhookProcessed,
-};
+module.exports = { plans, getPayment, createCheckout, reconcile, recordWebhookEvent, mode, fail };

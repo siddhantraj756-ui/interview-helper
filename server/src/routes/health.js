@@ -1,5 +1,6 @@
 const express = require('express');
 const { ping } = require('../db');
+const { isRazorpayConfigured } = require('../billing/razorpay');
 
 const router = express.Router();
 
@@ -9,6 +10,7 @@ const router = express.Router();
  */
 router.get('/healthz', (_req, res) => {
   res.json({
+    testCheckout: isRazorpayConfigured(),
     ok: true,
     service: 'opencluely-api',
     time: new Date().toISOString(),

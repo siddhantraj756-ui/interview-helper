@@ -15,6 +15,9 @@ describe('razorpay webhook signature + duplicates', () => {
   let ctx;
 
   before(async () => {
+    process.env.PAYMENT_PROVIDER = 'razorpay_test';
+    process.env.RAZORPAY_KEY_ID = 'rzp_test_fixture';
+    process.env.RAZORPAY_KEY_SECRET = 'fixture';
     process.env.RAZORPAY_WEBHOOK_SECRET = 'test_webhook_secret_sprint_b';
     ctx = await startTestServer();
   });
@@ -28,6 +31,25 @@ describe('razorpay webhook signature + duplicates', () => {
     const body = Buffer.from('{"event":"payment.captured"}');
     const sig = signWebhook(body);
     assert.equal(verifyWebhookSignature(body, sig), true);
+  });
+
+  it('isolates the dev tunnel and verifies raw bytes before processing a delivery', async t => {
+    const { createWebhookApp } = require('../scripts/dev-webhook');
+    const server = createWebhookApp().listen(0, '127.0.0.1');
+    await require('node:events').once(server, 'listening');
+    t.after(() => server.close());
+    const port = server.address().port;
+    const path = '/v1/webhooks/razorpay';
+    for (const url of ['/', '/v1/me', '/auth/desktop', '/v1/billing/checkout', path]) {
+      assert.equal((await request(port, 'GET', url)).status, 404);
+    }
+    assert.equal((await request(port, 'POST', '/v1/billing/checkout')).status, 404);
+    const body = Buffer.from('{ "event": "test.ignored" }');
+    const headers = { 'Content-Type': 'application/json', 'x-razorpay-event-id': crypto.randomUUID(),
+      'x-razorpay-signature': signWebhook(body) };
+    assert.equal((await request(port, 'POST', path, { headers, body: Buffer.from('{}') })).status, 400);
+    assert.equal((await request(port, 'POST', path, { headers, body })).status, 200);
+    assert.equal((await request(port, 'POST', path, { headers, body })).json.duplicate, true);
   });
 
   it('verifyWebhookSignature rejects bad signature', () => {
@@ -73,7 +95,6 @@ describe('razorpay webhook signature + duplicates', () => {
     // Use a non-activating event so we only exercise idempotent recording.
     const payload = {
       event: 'subscription.paused',
-      event_id: eventId,
       payload: {},
     };
     const raw = Buffer.from(JSON.stringify(payload));
@@ -81,6 +102,7 @@ describe('razorpay webhook signature + duplicates', () => {
 
     const first = await request(ctx.port, 'POST', '/v1/webhooks/razorpay', {
       headers: {
+        'x-razorpay-event-id': eventId,
         'x-razorpay-signature': sig,
         'Content-Type': 'application/json',
       },
@@ -91,6 +113,7 @@ describe('razorpay webhook signature + duplicates', () => {
 
     const second = await request(ctx.port, 'POST', '/v1/webhooks/razorpay', {
       headers: {
+        'x-razorpay-event-id': eventId,
         'x-razorpay-signature': sig,
         'Content-Type': 'application/json',
       },

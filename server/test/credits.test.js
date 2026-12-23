@@ -58,6 +58,35 @@ test('isolated database guard and test auth outside tests', async () => {
   } finally { process.env.NODE_ENV = 'test'; }
 });
 
+test('sign-in grants no trial minutes and complimentary access stays independent of credits', async t => {
+  const regular = randomUUID() + '@opencluely.test';
+  const tester = randomUUID() + '@opencluely.test';
+  const previous = process.env.FREE_ACCESS_EMAILS;
+  t.after(() => {
+    if (previous === undefined) delete process.env.FREE_ACCESS_EMAILS;
+    else process.env.FREE_ACCESS_EMAILS = previous;
+  });
+  process.env.FREE_ACCESS_EMAILS = tester;
+  // Even the enabled zero-price fixture must stay out of the paid catalogue.
+  const catalogue = await require('../src/billing/service').plans();
+  assert.ok(catalogue.some(plan => plan.id === pack.id));
+  assert.ok(catalogue.every(plan => plan.amountPaise > 0 && plan.code !== 'trial'));
+  for (const email of [regular, tester]) {
+    const headers = { Authorization: 'Bearer ' + testToken(email) };
+    for (let visit = 0; visit < 2; visit++) {
+      const me = await request(ctx.port, 'GET', '/v1/me', { headers });
+      assert.equal(me.status, 200);
+      assert.equal(me.json.entitlements.complimentary, email === tester);
+      assert.equal(me.json.entitlements.managedAi, email === tester);
+      const wallet = await request(ctx.port, 'GET', '/v1/credits', { headers });
+      assert.equal(wallet.status, 200);
+      assert.equal(wallet.json.availableSeconds, 0);
+    }
+    const grants = await query('SELECT 1 FROM credit_grants g JOIN users u ON u.id=g.user_id WHERE u.email=$1', [email]);
+    assert.equal(grants.rowCount, 0);
+  }
+});
+
 test('Phase 2 fixtures expose stale active access at and after expiry for 3D', async () => {
   const user = await account();
   const end = new Date('2026-01-01T00:00:00Z');

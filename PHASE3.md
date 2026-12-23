@@ -1,6 +1,6 @@
 # OpenCluely Phase 3 — Prepaid time, payments and credit management
 
-**Planning baseline** · v1.0.33 · **Next sprint** · [3B — Razorpay test checkout](#sprint-3b) · **Implementation** · 1 of 10 sprints complete
+**Planning baseline** · v1.0.33 · **Next sprint** · [3C — Timed sessions and crash recovery](#sprint-3c) · **Implementation** · 2 of 10 sprints complete
 
 A customer buys three hours, uses 45 minutes of managed speech, chat and screenshots together, and has **2h 15m** left. They can use that balance on another day or device. Opening Settings, signing in and buying more time cost nothing.
 
@@ -25,14 +25,14 @@ The example prices and policies below are **proposals**. Use them as test fixtur
 
 | Example pack | Price | Active time | Validity from grant |
 |---|---:|---:|---:|
-| Trial | Free | 10 minutes | 7 days |
 | Starter | ₹399 | 1 hour | 30 days |
 | Professional | ₹1,000 | 3 hours | 60 days |
 | Premium | ₹1,799 | 6 hours | 90 days |
 | Ultimate | ₹2,999 | 12 hours | 180 days |
 
 - [ ] **Before publishing packs** approve the provisional 3A rules. Each grant retains its own expiry, top-ups do not extend previous grants, and spending uses earliest expiry then oldest grant. Non-expiring grants come last.
-- [ ] **Before 3B** decide trial eligibility, which packs to offer and whether prices include applicable taxes. Start with one-time purchases and no automatic renewal. Introduce coupons, referrals and bonus offers later.
+- [x] **3B decision.** Keep automatic trials disabled. New wallets start at zero. Signing in never grants minutes. Preserve complimentary access through `FREE_ACCESS_EMAILS` independently of purchased credits. Test only one Professional pack at ₹1,000 for 180 minutes with 60 days of validity and no renewal.
+- [ ] **Before publishing prices** approve the live catalogue and tax treatment. Revisit trials only after session metering and access enforcement are verified, with explicit eligibility, cost limits and duplicate prevention. Keep trial offers out of the app and website until approved.
 - [ ] **Before 3C** approve the charging rules below, including silence, disconnects, expiry during a session and outages.
 - [x] **Legacy orders.** The 3A inventory found none to convert. Preserve complimentary access and any subsequent valid legacy rights through their original end dates. Repeat inventory before cutover.
 - [ ] **Before 3D** decide how to handle complimentary users and the current monthly request cap. Avoid consuming purchased seconds while equivalent access is complimentary or already covered.
@@ -158,13 +158,38 @@ Keep paid usage sessions separate from `/v1/speech/sessions`. Return distinct er
 
 **Goal — complete a purchase through Razorpay test mode without moving money.**
 
-- [ ] Add order snapshots, provider selection, payment attempts and unique order references. Distinguish failed attempts from a final order outcome.
-- [ ] Extend the [existing Razorpay integration](server/src/billing/razorpay.js) for test orders, hosted Checkout, verified callbacks, captured payment confirmation and status lookup. Use the same database transaction for payment status and wallet issuance. Keep credentials in the isolated server environment only.
-- [ ] Serve the plan list and Razorpay test checkout. Configure the isolated test key pair and test webhook secret on the staging server. Verify signed events against the raw body and track `x-razorpay-event-id`. Use a metered tester outside `FREE_ACCESS_EMAILS`. Never use live keys for testing.
-- [ ] Connect checkout retries to the original order. Handle interrupted provider order creation without blindly opening a second order.
-- [ ] Match the stored order, account, provider, mode, captured payment, amount and currency before granting access. Use the stored product revision and duration even if terms change. Reject conflicting references and unauthorized or incomplete payments. The client supplies the plan ID and retry identifier only.
-- [ ] Implement one shared confirmation transaction with a unique fulfillment per order and provider payment. Track received, processing, failed and processed events. A recorded event alone does not prove success. Retry failed or interrupted processing without granting twice. Test a database failure between receipt and fulfillment followed by redelivery, concurrent events for one order, and duplicate checkout requests.
-- [ ] Add trial eligibility and one-time grants if approved. Use the 3A inventory to route outstanding legacy orders to their original subscription terms only. Confirm one order cannot grant both a subscription and prepaid time.
+- [x] Add order snapshots, provider selection, payment attempts and unique order references. Distinguish failed attempts from a final order outcome.
+- [x] Extend the [existing Razorpay integration](server/src/billing/razorpay.js) for test orders, hosted Checkout, verified callbacks, captured payment confirmation and status lookup. Use the same database transaction for payment status and wallet issuance. Keep credentials in the isolated server environment only.
+- [x] Serve the plan list and test checkout. Verify signed events against the raw body and track `x-razorpay-event-id`.
+- [x] Verify a real Razorpay Test Mode checkout and webhook for a regular account on isolated Neon Dev through zrok. Repeat on the deployed staging service during the staging dry-run. [Setup and test steps](server/README.md#razorpay-billing).
+- [x] Connect checkout retries to the original order. Handle interrupted provider order creation without blindly opening a second order.
+- [x] Match the stored order, account, provider, mode, captured payment, amount and currency before granting access. Use the stored product revision and duration even if terms change. Reject conflicting references and unauthorized or incomplete payments. The client supplies the plan ID and retry identifier only.
+- [x] Implement one shared confirmation transaction with a unique fulfillment per order and provider payment. Track received, processing, failed and processed events. A recorded event alone does not prove success. Retry failed or interrupted processing without granting twice. Test a database failure between receipt and fulfillment followed by redelivery, concurrent events for one order, and duplicate checkout requests.
+- [x] Keep trials disabled. [Account tests](server/test/credits.test.js) verify first and repeat sign-ins issue no grants, the paid catalogue excludes the trial fixture, and complimentary accounts retain managed access with zero minutes.
+- [x] Neon Dev has zero pending legacy orders and zero mixed orders. The validated prepaid order constraint requires a null subscription ID. Repeat the legacy inventory before production cutover and preserve original terms for any outstanding orders.
+
+#### Sprint 3B verification
+
+Use the same regular test account on Neon Dev. Check Razorpay Test Mode against the wallet and ledger after each step. The amounts below are cumulative for this test run.
+
+- [x] **First purchase.** ₹1,000 captured once. One purchase grant added 10,800 seconds (180 minutes).
+- [x] **Top-up.** A distinct ₹1,000 order added one more grant of 10,800 seconds. Both Razorpay receipts and captured payment IDs match Dev. Wallet and ledger agree at 21,600 seconds (360 minutes), with zero reserved.
+- [x] **Failed attempts followed by success.** Razorpay recorded four failures and one capture on the second order. Only the capture has a matching paid reference and the order has one grant.
+- [x] **Concurrent confirmation on Dev.** Rechecked the first paid order twice concurrently against Razorpay. Both calls returned paid. Wallet revision stayed at 2 with two total purchase grants and 360 minutes. No webhook delivery was involved.
+- [x] **Isolated server checks.** All 37 tests passed, including production and live key rejection, invalid signatures, amount mismatch, interrupted order creation, transaction rollback, concurrent confirmation and duplicate webhook delivery. Gateway responses in these tests are simulated.
+- [x] **Repeated refresh.** The tester confirmed both purchases and 360 minutes after three refreshes. Neon Dev still showed two grants, 21,600 seconds in the wallet and ledger, and no reservations.
+- [x] **Restart after purchase.** The tester reported 360 minutes after reopening. The running desktop process started after both captures. Neon Dev still showed 21,600 seconds and two grants.
+- [x] **Pending order.** The third order matched its provider receipt, had zero attempts and ₹0 captured. No grant was created. The wallet and ledger remained at 360 minutes.
+- [x] **Cancel before payment.** The tester closed checkout and refreshed. The same third order remained pending in Dev and created in Razorpay, with zero attempts, ₹0 captured and no grant. Desktop, wallet and ledger all showed 360 minutes. No seconds were reserved.
+- [x] **Resume after cancellation.** Reopening checkout in the same desktop session reused pending order `da3764e3…`. The Razorpay receipt matched. Dev still had three orders, two grants and 360 minutes. No payment attempts or captures occurred on the reopened order.
+- [x] **Balance after reported failure.** After the tester selected Failure and refreshed, order `da3764e3…` was still pending in Dev. Razorpay showed ₹0 paid. There was no grant for this order. The desktop, wallet and ledger agreed at 360 minutes with zero reserved.
+- [x] **Failure without completion.** Repeated the third checkout in Razorpay Test Mode and selected Failure in the demo bank. Checkout displayed a decline. Razorpay reported one failed ₹1,000 attempt, order status `attempted` and ₹0 paid. Dev kept the order pending for retry, issued no grant and retained 360 minutes.
+- [x] **Local failure webhook and duplicate delivery.** Before delivery, Dev had no attempt for this order. Sent a locally signed `payment.failed` test event referencing the actual failed payment twice to the loopback API. The handler verified the payment with Razorpay. Both requests returned 200 and the second was marked duplicate. Dev recorded one processed event and one matching failed attempt. Wallet and ledger stayed at 21,600 seconds with two grants and zero reserved. Public Razorpay delivery remains unverified.
+- [x] **Isolated listener.** Verified the zrok 2.0.12 Windows download checksum and started the [Dev listener](server/scripts/dev-webhook.js) on loopback port 8788 with Neon Dev. Login, account and checkout routes returned 404. An unsigned webhook returned 400.
+- [x] **Automated recovery.** All 39 isolated server tests passed. With the checkout API stopped, the listener accepted a simulated signed `order.paid`, identified a replay and processed a later `payment.captured` for the same order. After restart, the disposable database showed one grant and 10,800 seconds. This test uses simulated provider responses.
+- [x] **Public tunnel.** Enabled zrok and shared only the Dev listener on port 8788. Public probes returned 404 for the root, account and checkout paths and 400 for unsigned webhook POSTs. Razorpay Test Mode registered the HTTPS endpoint with a secret for `payment.authorized`, `payment.failed`, `payment.captured` and `order.paid`.
+- [x] **Webhook recovery.** With Electron and the main API offline, served the existing pending order through a temporary GET-only local checkout, so browser confirmation could not grant time. Razorpay Test Mode captured ₹1,000 on the third order. The zrok listener verified and processed signed `payment.authorized`, `payment.captured` and `order.paid` events. One new 10,800-second grant raised the balance from 360 to 540 minutes.
+- [x] **Public replay and restart.** Sent locally signed replays referencing that capture to the public URL with the original event ID and then a fresh ID. Both returned 200. The first was marked duplicate. After restarting the API and launching Electron, the wallet service and Dev ledger showed 32,400 seconds, zero reserved, three grants in total and one ledger row for this purchase. These retries were generated locally, separate from the original provider deliveries.
 
 **Done when** a Razorpay test ₹1,000 confirmation adds exactly 180 minutes, even after repeated clicks, repeated events or a restart. Pending, cancelled, failed and mismatched payments grant nothing. Closing checkout and returning later shows the correct state. Production rejects test payments.
 
@@ -208,7 +233,7 @@ Keep paid usage sessions separate from `/v1/speech/sessions`. Return distinct er
 - [ ] Open checkout in the browser. Refresh on return, poll pending orders for a bounded period and offer manual refresh. Display clear failure, cancellation, pending and retry states.
 - [ ] Show discreet warnings at 30, 15, 5 and 1 minute as thresholds are crossed. At zero show a recharge action. Avoid repeated alerts on reconnect. Explain connection loss and allow safe session recovery.
 
-**Done when** a test user can sign in, buy a pack, see the balance, start, pause, resume, top up and end from the desktop. Verify zero balance, short trial, account switching and offline behaviour. Check Windows, macOS and Linux layouts and keyboard controls.
+**Done when** a test user can sign in, buy a pack, see the balance, start, pause, resume, top up and end from the desktop. Verify zero balance, no trial offer, complimentary access, account switching and offline behaviour. Check Windows, macOS and Linux layouts and keyboard controls.
 
 ### Sprint 3F
 
@@ -253,7 +278,7 @@ Keep paid usage sessions separate from `/v1/speech/sessions`. Return distinct er
 **Goal — prove the integration in Razorpay test mode.**
 
 - [ ] **Phase 2 staging dry-run.** Use a signed-in regular account without any complimentary access. Complete a test payment from desktop checkout, close the app before confirmation, reopen it and verify one grant, the correct receipt, a paid session, a streamed answer and managed speech. Repeat a failed payment with a fresh zero-balance account and confirm no access. If legacy orders remain supported, separately verify a signed event activates only the original term and expiry ends it.
-- [ ] Recheck the isolated test credentials and staging webhook at `/v1/webhooks/razorpay` configured in 3B. Verify the staging endpoint uses the original raw request body.
+- [ ] Configure the deployed staging service with separate test credentials and its own webhook at `/v1/webhooks/razorpay`. Repeat the 3B recovery and replay checks with an account outside `FREE_ACCESS_EMAILS`. Verify the staging endpoint uses the original raw request body. The temporary Dev tunnel is only for local tests.
 - [ ] Verify the 3B checkout, confirmation and status lookup and the 3G refund flow together using Razorpay test credentials. Confirm secrets stay out of Electron and browser code.
 - [ ] Validate webhook signatures against the raw request body and use `x-razorpay-event-id` for delivery tracking. Independently deduplicate the purchase grant. Handle `payment.captured` and `order.paid` in either order.
 - [ ] Verify the stored order, provider payment ID, captured status, amount, currency, environment and owner before crediting. Reconcile missing webhooks through authenticated provider status checks. An authorized but uncaptured payment earns no credits.
@@ -291,8 +316,8 @@ Keep paid usage sessions separate from `/v1/speech/sessions`. Return distinct er
 | Sprint | Status | Evidence and remaining work |
 |---|---|---|
 | 3A | Verified on Neon Dev | [Migration 004](server/migrations/004_credit_wallets.sql), [wallet service](server/src/credits/service.js), [read routes](server/src/routes/credits.js) and [integration tests](server/test/credits.test.js). Fresh install, upgrade, repeat migration, concurrency, expiry, reconciliation, rollback and tenant isolation passed. 35 server tests, 88 desktop tests and 21 update checks passed locally. Verified [startup migrations](DEPLOY.md#database-changes-from-dev-to-production) and a second startup on Dev. Three empty wallets, no grants. Production migration pending the tested main deployment. |
-| 3B | Needs test keys and webhook secret | Razorpay test checkout |
-| 3C | Planned | Session accounting |
+| 3B | Verified on Neon Dev | [Checkout and webhook results](#sprint-3b-verification). Three purchases, 540 minutes, one grant per order. Trials disabled. All 40 server tests passed. Repeat on deployed staging in 3I. |
+| 3C | Next | Session accounting |
 | 3D | Planned | Managed feature enforcement |
 | 3E | Planned | Desktop experience |
 | 3F | Planned | Customer records |

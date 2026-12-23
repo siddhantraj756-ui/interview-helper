@@ -1,64 +1,59 @@
-const express = require('express');
-const { verifyWebhookSignature } = require('../billing/razorpay');
-const {
-  activateSubscriptionFromPayment,
-  recordWebhookEvent,
-  markWebhookProcessed,
-} = require('../billing/service');
+'use strict';
 
+const express = require('express');
+const { query } = require('../db');
+const { verifyWebhookSignature, isRazorpayConfigured } = require('../billing/razorpay');
+const { recordWebhookEvent, reconcile, mode } = require('../billing/service');
 const router = express.Router();
 
 router.post('/razorpay', async (req, res) => {
-  const rawBody = Buffer.isBuffer(req.body)
-    ? req.body
-    : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
-  const signature = req.headers['x-razorpay-signature'];
-  const signatureValid = verifyWebhookSignature(rawBody, signature);
-
-  let payload;
-  try {
-    payload = JSON.parse(rawBody.toString('utf8'));
-  } catch (_) {
-    return res.status(400).json({ error: 'INVALID_JSON' });
-  }
-
-  if (!signatureValid) {
+  if (!isRazorpayConfigured()) return res.status(503).json({ error: 'BILLING_NOT_CONFIGURED' });
+  if (!Buffer.isBuffer(req.body) || !verifyWebhookSignature(req.body, req.get('x-razorpay-signature'))) {
     return res.status(400).json({ error: 'INVALID_SIGNATURE' });
   }
+  let payload;
+  try { payload = JSON.parse(req.body.toString('utf8')); }
+  catch { return res.status(400).json({ error: 'INVALID_JSON' }); }
+  const providerEventId = req.get('x-razorpay-event-id');
+  const eventType = payload?.event;
+  if (!providerEventId || typeof eventType !== 'string') return res.status(400).json({ error: 'INVALID_EVENT' });
 
-  const eventId = payload.event_id || payload.id || `${payload.event}:${payload.created_at || Date.now()}`;
-  const eventType = payload.event || 'unknown';
-  const recorded = await recordWebhookEvent({
-    providerEventId: String(eventId),
-    eventType,
-    signatureValid: true,
-  });
-
-  // Duplicate delivery — already handled.
-  if (!recorded) {
-    return res.json({ ok: true, duplicate: true });
-  }
-
+  let claim;
   try {
-    if (eventType === 'payment.captured' || eventType === 'order.paid') {
-      const entity = payload.payload?.payment?.entity || payload.payload?.order?.entity || {};
-      const orderId = entity.order_id || entity.id || null;
-      const paymentIdNotes = entity.notes?.payment_id || null;
-      const razorpayPaymentId = eventType === 'payment.captured' ? entity.id : entity.payments?.[0] || null;
-
-      await activateSubscriptionFromPayment({
-        paymentId: paymentIdNotes,
-        razorpayPaymentId,
-        razorpayOrderId: orderId,
-      });
+    await recordWebhookEvent({ providerEventId, eventType, signatureValid: true });
+    // A failed delivery or abandoned lease is retryable. A duplicate in
+    // progress must not acknowledge an event the first worker might lose.
+    const result = await query(`UPDATE webhook_events SET status='processing',
+      attempts=attempts+1, processing_started_at=now(),failure_code=NULL
+      WHERE provider=$1 AND razorpay_event_id=$2 AND event_type=$3 AND
+        (status IN ('received','failed') OR
+         (status='processing' AND processing_started_at < now()-interval '2 minutes'))
+      RETURNING id,attempts`, [mode, providerEventId, eventType]);
+    claim = result.rows[0];
+    if (!claim) {
+      const prior = await query(`SELECT status FROM webhook_events
+        WHERE provider=$1 AND razorpay_event_id=$2 AND event_type=$3`, [mode, providerEventId, eventType]);
+      if (['processed','ignored'].includes(prior.rows[0]?.status)) return res.json({ ok: true, duplicate: true });
+      return res.status(503).json({ error: 'EVENT_BUSY' });
     }
-
-    await markWebhookProcessed(recorded.id, 'processed');
+    const supported = ['order.paid','payment.captured','payment.failed','payment.authorized'].includes(eventType);
+    if (supported) {
+      const payment = payload.payload?.payment?.entity;
+      const order = payload.payload?.order?.entity;
+      if ((payment && order && payment.order_id !== order.id) ||
+          (eventType.startsWith('payment.') && !payment?.id)) throw Error('Invalid references');
+      const row = await reconcile(payment?.order_id || order?.id, payment?.id);
+      if (['order.paid','payment.captured'].includes(eventType) && row.status !== 'paid') {
+        throw Error('Capture not yet confirmed');
+      }
+    }
+    await query(`UPDATE webhook_events SET status=$3,processed_at=now()
+      WHERE id=$1 AND attempts=$2`, [claim.id, claim.attempts, supported ? 'processed' : 'ignored']);
     res.json({ ok: true });
-  } catch (err) {
-    console.error('[webhook/razorpay]', err);
-    await markWebhookProcessed(recorded.id, 'failed', err.code || 'PROCESS_FAILED');
-    res.status(500).json({ error: 'WEBHOOK_PROCESS_FAILED', message: err.message });
+  } catch {
+    if (claim) await query(`UPDATE webhook_events SET status='failed',failure_code='PROCESS_FAILED'
+      WHERE id=$1 AND attempts=$2`, [claim.id, claim.attempts]).catch(() => {});
+    res.status(500).json({ error: 'WEBHOOK_PROCESS_FAILED' });
   }
 });
 
