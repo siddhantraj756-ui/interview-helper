@@ -14,7 +14,11 @@ function requireMinClient(req, res, next) {
   if (policy.updateRequired !== 'hard') {
     return next();
   }
-  return res.status(426).json({
+  return res.status(426).json(requiredUpdateBody(policy));
+}
+
+function requiredUpdateBody(policy) {
+  return {
     error: 'CLIENT_UPDATE_REQUIRED',
     message: policy.message,
     updateRequired: 'hard',
@@ -22,7 +26,7 @@ function requireMinClient(req, res, next) {
     latestVersion: policy.latestVersion,
     releaseUrl: policy.releaseUrl,
     currentVersion: policy.currentVersion,
-  });
+  };
 }
 
-module.exports = { requireMinClient };
+module.exports = { requireMinClient, requiredUpdateBody };

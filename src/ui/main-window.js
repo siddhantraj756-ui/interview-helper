@@ -43,6 +43,7 @@ class MainWindowUI {
             this.setupElements();
             this.setupEventListeners();
             this.setupHubResize();
+            this.setupAppUpdateBanner();
             window.addEventListener('app-dropdown-visibility-change', () => this.resizeWindowToContent());
             window.addEventListener('app-font-change', () => this.resizeWindowToContent());
 
@@ -70,9 +71,6 @@ class MainWindowUI {
             if (window.electronAPI && window.electronAPI.notifyMainWindowReady) {
                 window.electronAPI.notifyMainWindowReady();
             }
-
-            this.setupAppUpdateBanner();
-            
         } catch (error) {
             logger.error('Failed to initialize main window UI', {
                 component: 'MainWindowUI',
@@ -1478,7 +1476,8 @@ class MainWindowUI {
         const laterBtn = document.getElementById('appUpdateLaterBtn');
         if (!banner || !window.electronAPI) return;
 
-        this._updateSoftDismissedVersion = null;
+        let renderedStatus = null;
+        let dismissedVersion = null;
 
         const runAction = async (status) => {
             try {
@@ -1498,6 +1497,7 @@ class MainWindowUI {
 
         const render = (status) => {
             if (!status) return;
+            renderedStatus = status;
             const level = status.updateRequired || 'none';
             if (level === 'none') {
                 banner.hidden = true;
@@ -1507,9 +1507,8 @@ class MainWindowUI {
             }
             if (
                 level === 'soft'
-                && this._updateSoftDismissedVersion
-                && status.latestVersion
-                && this._updateSoftDismissedVersion === status.latestVersion
+                && dismissedVersion
+                && dismissedVersion === status.latestVersion
             ) {
                 banner.hidden = true;
                 this.resizeWindowToContent();
@@ -1530,6 +1529,8 @@ class MainWindowUI {
                     messageEl.textContent = Number.isFinite(pct)
                         ? ('Downloading… ' + Math.round(pct) + '%')
                         : 'Downloading update…';
+                } else if (status.error) {
+                    messageEl.textContent = 'Update failed. Retry or open Releases in Settings.';
                 } else if (status.downloaded) {
                     messageEl.textContent = 'Restart to install the new version.';
                 } else {
@@ -1557,11 +1558,10 @@ class MainWindowUI {
             });
         }
         if (laterBtn) {
-            laterBtn.addEventListener('click', async () => {
-                const status = window.electronAPI.appUpdateGetStatus
-                    ? await window.electronAPI.appUpdateGetStatus()
-                    : null;
-                this._updateSoftDismissedVersion = (status && status.latestVersion) || 'soft';
+            laterBtn.addEventListener('click', () => {
+                // A pending IPC read must never dismiss a newer mandatory policy.
+                if (renderedStatus?.updateRequired !== 'soft') return;
+                dismissedVersion = renderedStatus.latestVersion;
                 banner.hidden = true;
                 this.resizeWindowToContent();
             });
@@ -1571,7 +1571,9 @@ class MainWindowUI {
             window.electronAPI.onAppUpdateStatus(render);
         }
         if (window.electronAPI.appUpdateGetStatus) {
-            window.electronAPI.appUpdateGetStatus().then(render).catch(() => {});
+            window.electronAPI.appUpdateGetStatus().then(status => {
+                if (!renderedStatus) render(status);
+            }).catch(() => {});
         }
     }
 

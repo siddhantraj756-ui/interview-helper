@@ -2,7 +2,22 @@ const http = require('http');
 const https = require('https');
 const { EventEmitter } = require('events');
 const { URL } = require('url');
+// The browser WebSocket constructor cannot send authorization headers.
+const WebSocket = require('ws');
 const { clientVersionHeaders } = require('../core/client-version');
+
+async function readJsonResponse(res) {
+  const chunks = [];
+  for await (const chunk of res) chunks.push(chunk);
+  const raw = Buffer.concat(chunks).toString('utf8');
+  let body;
+  try {
+    body = raw ? JSON.parse(raw) : {};
+  } catch (_) {
+    body = { message: raw };
+  }
+  return { ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, body };
+}
 
 function requestJson(method, urlString, { headers = {}, bodyObj } = {}) {
   const body = bodyObj === undefined ? null : JSON.stringify(bodyObj);
@@ -29,35 +44,13 @@ function requestJson(method, urlString, { headers = {}, bodyObj } = {}) {
           ...headers,
         },
       },
-      (res) => {
-        const chunks = [];
-        res.on('data', (c) => chunks.push(c));
-        res.on('end', () => {
-          const raw = Buffer.concat(chunks).toString('utf8');
-          let json = {};
-          try {
-            json = raw ? JSON.parse(raw) : {};
-          } catch (_) {
-            json = { message: raw };
-          }
-          resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, body: json });
-        });
-      }
+      (res) => resolve(readJsonResponse(res))
     );
     req.on('error', reject);
     req.setTimeout(15000, () => req.destroy(new Error('Timed out connecting to cloud speech')));
     if (body) req.write(body);
     req.end();
   });
-}
-
-function getWebSocket() {
-  if (typeof WebSocket !== 'undefined') return WebSocket;
-  try {
-    return require('ws');
-  } catch (_) {
-    throw new Error('WebSocket is not available in this Electron runtime');
-  }
 }
 
 class CloudSpeechClient extends EventEmitter {
@@ -224,9 +217,10 @@ class CloudSpeechClient extends EventEmitter {
       throw Object.assign(new Error('Log in to use managed cloud speech'), { code: 'AUTH_REQUIRED' });
     }
 
+    const apiBase = this.getApiBaseUrlValue();
     let created;
     try {
-      created = await requestJson('POST', `${this.getApiBaseUrlValue()}/v1/speech/sessions`, {
+      created = await requestJson('POST', `${apiBase}/v1/speech/sessions`, {
         headers: { Authorization: `Bearer ${token}` },
         bodyObj: { prompt, history, skill, autoRespond, language },
       });
@@ -250,23 +244,28 @@ class CloudSpeechClient extends EventEmitter {
     }
 
     this.sessionId = created.body.sessionId;
-    const wsUrl = `${created.body.wsUrl}?sessionId=${encodeURIComponent(this.sessionId)}&token=${encodeURIComponent(token)}`;
-    const WS = getWebSocket();
+    // Only send the bearer token to the API that created the session.
+    const wsUrl = new URL(`${apiBase}/v1/speech/ws`.replace(/^http/, 'ws'));
+    wsUrl.searchParams.set('sessionId', this.sessionId);
 
     try {
       await new Promise((resolve, reject) => {
         let settled = false;
-        const ws = new WS(wsUrl);
+        const ws = new WebSocket(wsUrl, {
+          headers: { ...clientVersionHeaders(), Authorization: `Bearer ${token}` },
+        });
         this.ws = ws;
 
         const fail = (err) => {
           if (settled) return;
           settled = true;
+          clearTimeout(timer);
           this._starting = false;
           this._clearStartAudioBuffer();
           this._cleanupSocket();
           reject(err instanceof Error ? err : new Error(String(err)));
         };
+        const timer = setTimeout(() => fail(new Error('Timed out waiting for cloud speech session')), 15000);
 
         const onMessage = (data) => {
           if (this.ws !== ws) return;
@@ -286,6 +285,7 @@ class CloudSpeechClient extends EventEmitter {
           this._handleServerMessage(msg);
           if (!settled && msg.type === 'ready') {
             settled = true;
+            clearTimeout(timer);
             this.isRecording = true;
             this._starting = false;
             this._flushStartAudioBuffer();
@@ -310,19 +310,25 @@ class CloudSpeechClient extends EventEmitter {
           }
         };
 
-        if (typeof ws.on === 'function') {
-          ws.on('message', onMessage);
-          ws.on('error', onError);
-          ws.on('close', onClose);
-        } else {
-          ws.onmessage = onMessage;
-          ws.onerror = onError;
-          ws.onclose = onClose;
-        }
-
-        setTimeout(() => {
-          if (!settled) fail(new Error('Timed out waiting for cloud speech session'));
-        }, 15000);
+        ws.on('message', onMessage);
+        ws.on('error', onError);
+        ws.on('close', onClose);
+        // The minimum can change between session creation and the upgrade.
+        ws.once('unexpected-response', async (_request, res) => {
+          if (res.statusCode !== 426) {
+            res.resume();
+            return fail(new Error(`Cloud speech WebSocket failed (HTTP ${res.statusCode})`));
+          }
+          try {
+            const { body } = await readJsonResponse(res);
+            this.onUpdateRequired?.(body);
+            fail(Object.assign(new Error(body.message || 'Update required'), {
+              code: 'CLIENT_UPDATE_REQUIRED', status: 426,
+            }));
+          } catch (err) {
+            fail(err);
+          }
+        });
       });
     } catch (err) {
       this._starting = false;

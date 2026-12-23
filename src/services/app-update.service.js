@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { URL } = require('url');
 const { compareSemver } = require('../core/semver');
+const { openMacInstaller } = require('./mac-installer');
 const logger = require('../core/logger').createServiceLogger('APP_UPDATE');
 const RELEASE_URL = 'https://github.com/siddhantraj756-ui/interview-helper/releases/latest';
 const REQUIRED_MESSAGE = 'This app version is no longer supported. Update to continue.';
@@ -57,10 +58,14 @@ function requestJson(urlString, { timeoutMs = 12000 } = {}) {
 class AppUpdateService {
   constructor({
     getApiBaseUrl,
+    platform = process.platform,
+    macNativeUpdates = require('../../package.json').macNativeUpdates === true,
     electron = require('electron'),
     getUpdater = () => require('electron-updater').autoUpdater,
   } = {}) {
     this.electron = electron;
+    this.isMac = platform === 'darwin';
+    this.useMacInstaller = this.isMac && !macNativeUpdates;
     this.getUpdater = getUpdater;
     this.getApiBaseUrl = getApiBaseUrl || (() => process.env.OPENCLUELY_API_URL || '');
     this.status = this._emptyStatus();
@@ -180,6 +185,16 @@ class AppUpdateService {
     );
   }
 
+  getHardBlock() {
+    if (!this.isHardRequired()) return null;
+    return {
+      ok: false,
+      code: 'CLIENT_UPDATE_REQUIRED',
+      error: this.getHardBlockMessage(),
+      update: this.getStatus(),
+    };
+  }
+
   onChange(listener) {
     this._listeners.add(listener);
     return () => this._listeners.delete(listener);
@@ -277,6 +292,7 @@ class AppUpdateService {
 
     return this._setStatus({
       updateRequired,
+      installerOpened: false,
       minimumVersion,
       latestVersion,
       releaseUrl: active?.releaseUrl || RELEASE_URL,
@@ -336,7 +352,9 @@ class AppUpdateService {
     });
     autoUpdater.on('error', (error) => {
       this._downloadInFlight = false;
+      if (this.isMac) this._downloadedVersion = null;
       this._setStatus({
+        downloaded: this.isMac ? false : this.status.downloaded,
         downloading: false,
         error: error?.message || String(error),
       });
@@ -347,7 +365,7 @@ class AppUpdateService {
   }
 
   async download() {
-    if (!this.electron.app?.isPackaged || process.platform === 'darwin') {
+    if (!this.electron.app?.isPackaged) {
       return this.openReleasePage();
     }
     const updater = this._ensureUpdater();
@@ -358,7 +376,7 @@ class AppUpdateService {
       return this.getStatus();
     }
     this._downloadInFlight = true;
-    this._setStatus({ downloading: true, error: null });
+    this._setStatus({ downloading: true, error: null, installerOpened: false });
     try {
       // Ensure we know about the update first.
       const result = await updater.checkForUpdates();
@@ -368,6 +386,16 @@ class AppUpdateService {
           || (this.isHardRequired() && compareSemver(version, this.status.minimumVersion) < 0)) {
         throw new Error('No compatible installer is available from the update feed.');
       }
+      if (this.useMacInstaller) {
+        await openMacInstaller(this.electron, result.updateInfo,
+          downloadProgress => this._setStatus({ downloadProgress }),
+          () => !this.isHardRequired() || compareSemver(version, this.status.minimumVersion) >= 0);
+        this._downloadInFlight = false;
+        return this._setStatus({
+          downloading: false, downloadProgress: null, installerOpened: true,
+          message: 'Quit OpenCluely, drag the new app into Applications, then reopen it.',
+        });
+      }
       await updater.downloadUpdate();
       return this.getStatus();
     } catch (error) {
@@ -376,8 +404,7 @@ class AppUpdateService {
         downloading: false,
         error: error.message,
       });
-      // Fallback: open GitHub releases (unsigned mac / missing latest.yml).
-      await this.openReleasePage();
+      if (!this.isMac) await this.openReleasePage();
       return this.getStatus();
     }
   }

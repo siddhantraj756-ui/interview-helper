@@ -86,7 +86,13 @@ API:
 
 - `GET /v1/speech/status` — entitlement + Azure configured?
 - `POST /v1/speech/sessions` — create session (`prompt`, `history`, `skill`, `autoRespond`)
-- `WS /v1/speech/ws?sessionId=...&token=...` — binary PCM in; JSON events out (`interim`, `final`, `llm_delta`, `llm_done`)
+- `WS /v1/speech/ws?sessionId=...` receives binary PCM and returns JSON events (`interim`, `final`, `llm_delta`, `llm_done`). Desktop 1.0.31 and later send `Authorization: Bearer <token>` and `X-OpenCluely-Version` in the upgrade headers on the same API host.
+
+The preceding session request checks the desktop version. Legacy clients
+through 1.0.30 sent the token in the WebSocket query without version headers.
+That handshake is accepted only while `MIN_CLIENT_VERSION` is below 1.0.31.
+See the [rollout and local tests](../DEPLOY.md#test-the-1031-hard-update-locally)
+before changing the minimum.
 
 Electron: logged-in entitled accounts use cloud speech automatically; otherwise local Whisper / BYOK Azure. Set `OPENCLUELY_CLOUD_SPEECH=0` to force local. Set `OPENCLUELY_CLOUD_SPEECH_AUTO_LLM=0` for STT-only (Submit still uses managed AI).
 

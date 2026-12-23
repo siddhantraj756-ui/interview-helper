@@ -627,7 +627,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const renderAppUpdateStatus = (status) => {
         if (!appUpdateStatusNote || !status) return;
         const current = status.currentVersion || '—';
-        if (status.updateRequired === 'hard') {
+        if (status.installerOpened) {
+            appUpdateStatusNote.textContent = status.message;
+        } else if (status.error && status.updateRequired !== 'none') {
+            appUpdateStatusNote.textContent = 'Update failed. Retry or open the releases page.';
+        } else if (status.updateRequired === 'hard') {
             appUpdateStatusNote.textContent = `v${current} — update required${status.minimumVersion ? ` (min ${status.minimumVersion})` : ''}. ${status.message || ''}`.trim();
         } else if (status.updateRequired === 'soft') {
             appUpdateStatusNote.textContent = `v${current} — newer build available${status.latestVersion ? ` (${status.latestVersion})` : ''}.`;
@@ -682,11 +686,17 @@ document.addEventListener('DOMContentLoaded', () => {
             window.electronAPI.appUpdateOpenRelease();
         });
     }
+    let receivedUpdateStatus = false;
     if (window.electronAPI?.onAppUpdateStatus) {
-        window.electronAPI.onAppUpdateStatus(renderAppUpdateStatus);
+        window.electronAPI.onAppUpdateStatus(status => {
+            receivedUpdateStatus = true;
+            renderAppUpdateStatus(status);
+        });
     }
     if (window.electronAPI?.appUpdateGetStatus) {
-        window.electronAPI.appUpdateGetStatus().then(renderAppUpdateStatus).catch(() => {});
+        window.electronAPI.appUpdateGetStatus().then(status => {
+            if (!receivedUpdateStatus) renderAppUpdateStatus(status);
+        }).catch(() => {});
     }
 
     setTimeout(() => {

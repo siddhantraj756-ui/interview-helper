@@ -1,6 +1,6 @@
 {
   "name": "opencluely",
-  "version": "1.0.30",
+  "version": "1.0.33",
   "description": "AI Problem Solving Assistant",
   "main": "main.js",
   "scripts": {
@@ -8,6 +8,8 @@
     "dev": "electron . --no-sandbox --disable-gpu",
     "test-speech": "node scripts/test-speech.js",
     "test": "node --test test/*.test.js",
+    "test:hard-update": "node --test test/app-update.test.js server/test/app-version.test.js server/scripts/hard-update.test.js",
+    "preview:hard-update": "electron server/scripts/preview-hard-update.js",
     "build": "node scripts/cf-webapp-build.js",
     "build:electron": "electron-builder",
     "build:mac": "electron-builder --mac",

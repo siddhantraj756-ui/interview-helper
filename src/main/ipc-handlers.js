@@ -26,7 +26,14 @@ function registerIpcHandlers(ctrl, deps) {
 
   ipcMain.handle("take-screenshot", () => ctrl.triggerScreenshotOCR());
   ipcMain.handle("list-displays", () => captureService.listDisplays());
-  ipcMain.handle("capture-area", (event, options) => captureService.captureAndProcess(options));
+  ipcMain.handle("capture-area", (event, options) => {
+    const block = ctrl.getAppUpdateHardBlock?.();
+    if (block) {
+      ctrl.broadcastAppUpdateStatus?.();
+      return block;
+    }
+    return captureService.captureAndProcess(options);
+  });
     
     // Provide reliable clipboard write via main process
     ipcMain.handle("copy-to-clipboard", (event, text) => {

@@ -30,10 +30,20 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 90
     steps:
+      - name: Validate release tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+
       - name: Checkout tag
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a release commit on main
+        run: git merge-base --is-ancestor HEAD origin/main
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -65,19 +75,28 @@ jobs:
             cat config/opencluely-api-url.json
           fi
 
-      - name: Build macOS arm64
+      - name: Build macOS arm64 and x64
+        shell: bash
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          MAC_SIGNING_ENABLED: ${{ vars.MAC_SIGNING_ENABLED }}
+          CSC_LINK: ${{ vars.MAC_SIGNING_ENABLED == 'true' && secrets.MAC_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ vars.MAC_SIGNING_ENABLED == 'true' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ vars.MAC_SIGNING_ENABLED == 'true' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ vars.MAC_SIGNING_ENABLED == 'true' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ vars.MAC_SIGNING_ENABLED == 'true' && secrets.APPLE_TEAM_ID || '' }}
         run: |
-          npx electron-builder --mac dmg zip --arm64 --publish never
+          config=()
+          if [[ "$MAC_SIGNING_ENABLED" == true ]]; then
+            config=(--config scripts/mac-release-config.cjs)
+          else
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          npx electron-builder --mac dmg zip --arm64 --publish never "${config[@]}"
           if [ -f scripts/release-metadata.js ]; then
             cp dist/latest-mac.yml dist/arm64-mac.yml
           fi
-
-      - name: Build macOS x64
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --mac dmg zip --x64 --publish never
+          npx electron-builder --mac dmg zip --x64 --publish never "${config[@]}"
 
       - name: Collect installers and metadata for updater-enabled tags
         run: |

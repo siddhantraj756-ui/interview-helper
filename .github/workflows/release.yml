@@ -131,6 +131,8 @@ jobs:
   # chronically oversubscribed and cancels with "not acquired". Intel still
   # packages both --arm64 and --x64 Electron apps via downloaded prebuilds.
   build-macos:
+    outputs:
+      uploaded: ${{ steps.mac-upload.outcome }}
     name: Build (macos-15-intel)
     runs-on: macos-15-intel
     continue-on-error: true
@@ -174,25 +176,35 @@ jobs:
             echo "No production API URL configured — build may default to localhost."
           fi
 
-      # Sequential arch builds avoid /Volumes DMG mount collisions.
-      - name: Build macOS arm64
-        shell: bash
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: |
-          npx electron-builder --mac dmg zip --arm64 --publish never
-          cp dist/latest-mac.yml dist/arm64-mac.yml
+      - name: Test Mac update handling
+        run: node --test test/app-update.test.js
 
-      - name: Build macOS x64
+      # Sequential arch builds avoid /Volumes DMG mount collisions.
+      - name: Build macOS arm64 and x64
         shell: bash
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          MAC_SIGNING_ENABLED: ${{ vars.MAC_SIGNING_ENABLED }}
+          CSC_LINK: ${{ vars.MAC_SIGNING_ENABLED == 'true' && secrets.MAC_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ vars.MAC_SIGNING_ENABLED == 'true' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ vars.MAC_SIGNING_ENABLED == 'true' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ vars.MAC_SIGNING_ENABLED == 'true' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ vars.MAC_SIGNING_ENABLED == 'true' && secrets.APPLE_TEAM_ID || '' }}
         run: |
-          npx electron-builder --mac dmg zip --x64 --publish never
+          config=()
+          if [[ "$MAC_SIGNING_ENABLED" == true ]]; then
+            config=(--config scripts/mac-release-config.cjs)
+          else
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          npx electron-builder --mac dmg zip --arm64 --publish never "${config[@]}"
+          cp dist/latest-mac.yml dist/arm64-mac.yml
+          npx electron-builder --mac dmg zip --x64 --publish never "${config[@]}"
           node scripts/release-metadata.js mac
 
       - name: Upload artifacts
         if: success()
+        id: mac-upload
         uses: actions/upload-artifact@v4
         with:
           name: opencluely-macos
@@ -230,6 +242,77 @@ jobs:
             macos-artifacts/latest-mac.yml
             macos-artifacts/*.blockmap
           fail_on_unmatched_files: false
+
+  verify-hard-update:
+    name: Check release policy and verify mandatory downloads
+    needs: [build, build-macos, release, release-macos]
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      github.repository == 'siddhantraj756-ui/interview-helper' &&
+      startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      hard: ${{ steps.policy.outputs.hard }}
+      fingerprint: ${{ steps.verify.outputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Inspect tagged commit
+        id: policy
+        env:
+          MAC_UPLOAD: ${{ needs.build-macos.outputs.uploaded }}
+          MAC_RELEASE: ${{ needs.release-macos.result }}
+        run: |
+          node scripts/release-policy.js
+      - uses: actions/setup-node@v4
+        if: steps.policy.outputs.hard == 'true'
+        with:
+          node-version: '22'
+      - name: Test update behavior and verify published files
+        id: verify
+        if: steps.policy.outputs.hard == 'true'
+        run: |
+          npm ci --ignore-scripts
+          npm ci --prefix server --ignore-scripts
+          node --test test/release-policy.test.js
+          npm run test:hard-update
+          node scripts/verify-hard-release.js
+
+  require-update:
+    name: Raise Railway minimum and check live policy
+    needs: verify-hard-update
+    if: needs.verify-hard-update.outputs.hard == 'true'
+    environment: railway-hard-update
+    concurrency: railway-production-minimum
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Railway configuration
+        id: railway
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          if [[ -n "${RAILWAY_TOKEN//[[:space:]]/}" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No Railway token. Set MIN_CLIENT_VERSION=${GITHUB_REF_NAME#v} manually and redeploy."
+            echo "Verified hard release. **Manual step** — set \`MIN_CLIENT_VERSION=${GITHUB_REF_NAME#v}\` in Railway production and redeploy. RAILWAY_TOKEN is missing." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Update Railway and verify production
+        if: steps.railway.outputs.configured == 'true'
+        run: node scripts/require-update.js
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          VERIFIED_RELEASE: ${{ needs.verify-hard-update.outputs.fingerprint }}
 
   release:
     name: Create GitHub Release
@@ -317,13 +400,13 @@ jobs:
           | Platform | File | Notes |
           |---|---|---|
           | **Windows** | `OpenCluely-Setup-*.exe` | NSIS installer — installs app + adds to Start Menu |
-          | **macOS** | `OpenCluely-*.dmg` | Drag to Applications. Unsigned: Right-click → Open the first time (Gatekeeper). |
+          | **macOS** | `OpenCluely-*.dmg` | Drag to Applications. Choose arm64 for Apple Silicon. |
           | **Linux** | `*.deb` | Debian/Ubuntu — auto-pulls system deps (Python, ffmpeg, GTK) |
           | **Linux** | `*.AppImage` | Universal — no install, just `chmod +x` and run |
 
           ### First-time macOS Gatekeeper note
 
-          This build is not Apple-notarized yet. If macOS says the app is damaged or can't be opened:
+          For unsigned builds, macOS may ask for approval before the first launch.
 
           1. Right-click the app → **Open** → **Open**
           2. Or: **System Settings → Privacy & Security** → allow OpenCluely
