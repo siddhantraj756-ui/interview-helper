@@ -6,6 +6,7 @@ const healthRouter = require('./routes/health');
 const authRouter = require('./routes/auth');
 const meRouter = require('./routes/me');
 const billingRouter = require('./routes/billing');
+const creditsRouter = require('./routes/credits');
 const webhooksRouter = require('./routes/webhooks');
 const aiRouter = require('./routes/ai');
 const speechRouter = require('./routes/speech');
@@ -48,6 +49,7 @@ function createApp() {
   app.use('/v1/app', appRouter);
   app.use('/v1/me', meRouter);
   app.use('/v1/billing', billingRouter);
+  app.use('/v1/credits', creditsRouter);
   app.use('/v1/ai', requireMinClient, aiRouter);
   app.use('/v1/speech', requireMinClient, speechRouter);
   // Hosted checkout page

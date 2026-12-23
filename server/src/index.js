@@ -1,7 +1,8 @@
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 
 const { createApp } = require('./app');
-const { ping, close } = require('./db');
+const { ping, close, getPool } = require('./db');
+const { migrate } = require('../scripts/migrate');
 const { attachSpeechWebSocket } = require('./speech/ws');
 const { isAzureSpeechConfigured } = require('./speech/azure-recognizer');
 
@@ -10,6 +11,7 @@ const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 
 async function main() {
+  await migrate(getPool());
   const dbInfo = await ping();
   console.log(`[db] connected to "${dbInfo.database}" at ${dbInfo.now.toISOString?.() || dbInfo.now}`);
 

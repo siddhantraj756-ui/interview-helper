@@ -7,10 +7,8 @@ Minimal Node.js backend for accounts, subscriptions, and (later) managed AI.
 ```bash
 cd server
 cp .env.example .env
-# Put Neon DATABASE_URL + Clerk keys in .env
+# Use the Neon Dev DATABASE_URL and development Clerk keys on Git dev
 npm install
-npm run migrate
-npm run db:ping
 npm run dev
 ```
 
@@ -96,6 +94,35 @@ before changing the minimum.
 
 Electron: logged-in entitled accounts use cloud speech automatically; otherwise local Whisper / BYOK Azure. Set `OPENCLUELY_CLOUD_SPEECH=0` to force local. Set `OPENCLUELY_CLOUD_SPEECH_AUTO_LLM=0` for STT-only (Submit still uses managed AI).
 
+## Phase 3A wallet
+
+API startup runs [pending migrations](../DEPLOY.md#database-changes-from-dev-to-production)
+before listening. [Migration 004](migrations/004_credit_wallets.sql) creates empty wallets for existing
+and new users. There are no default plans, trials or automatic charges.
+
+Both routes require a bearer token and use the authenticated account only.
+
+| Request | Response |
+|---|---|
+| `GET /v1/credits` | `availableSeconds`, `reservedSeconds`, `revision` and nullable `nextExpiry` |
+| `GET /v1/credits/ledger?limit=25` | Newest entries first. Pass `nextCursor` as `before` for the next page. Limit is 1–100. |
+
+Clients cannot issue credits. The [wallet service](src/credits/service.js)
+settles expired grants on access. Internal writers use `apply(userId, operation)`
+with a stable operation ID and positive integer seconds. Use a globally unique
+source ID per source type for a grant. Consume or release against the original
+reservation operation ID. A reversal targets available time on a specific grant.
+When passing an open transaction as the third argument, the caller owns commit
+and rollback and must roll back on any error.
+
+### Isolated database tests
+
+Run `npm --prefix server test` from the repository root with Docker running.
+The runner starts a disposable PostgreSQL 16 container on a random loopback
+port, tests a Phase 2 upgrade and a fresh install, and removes the container
+afterward. It needs no hosted database or payment credentials. The standalone
+migration command uses the configured database and is separate from the tests.
+
 ## Scripts
 
 | Command | Purpose |
@@ -104,7 +131,7 @@ Electron: logged-in entitled accounts use cloud speech automatically; otherwise 
 | `npm run db:ping` | Test database connection |
 | `npm run dev` | Start API with file watch |
 | `npm start` | Start API |
-| `npm test` | Sprint B automated API tests |
+| `npm test` | API and wallet tests in disposable PostgreSQL (requires Docker) |
 | `npm run smoke` | Unauthenticated contract smoke check |
 
 ## Notes

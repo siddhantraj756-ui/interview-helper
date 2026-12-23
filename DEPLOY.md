@@ -24,6 +24,31 @@ dev  --merge PR-->  main  --deploy-->  Hosted API
 
 ## Backend (API)
 
+### Database changes from dev to production
+
+| Run | API | Database |
+|---|---|---|
+| Automated tests | `npm --prefix server test` | Disposable local PostgreSQL containers. Start Docker Desktop first. |
+| Git `dev` | Local server on port 8787 | Neon `close-cluely1` → `Dev` via ignored `server/.env` |
+| Git `main` | Railway production, service root `server` | Neon `close-cluely1` → `production` via Railway's own `DATABASE_URL` |
+
+1. Add a new numbered SQL file in `server/migrations` on `dev`. Never rewrite applied files. Use transactional, backward-compatible changes. Keep test fixtures out of shared migrations.
+2. Run the disposable tests, then `npm --prefix server run dev`. The API checks the actual Neon branch ID and applies pending files before accepting requests. A local Git switch alone never changes your database URL. Restart the API after switching branches.
+3. In a second terminal run `npm run dev` from the repo root with `OPENCLUELY_API_URL=http://127.0.0.1:8787` in the root `.env`. Keep `PUBLIC_API_URL` in `server/.env` on that same address. Installed builds use the hosted API.
+4. In the Neon SQL editor select **Dev** and verify the migration history. For Sprint 3A, compare user and wallet counts. Test purchases and spending only in the isolated tests until test checkout is available.
+
+   ```sql
+   SELECT current_setting('neon.branch_id'), current_database();
+   SELECT id, applied_at FROM schema_migrations ORDER BY id;
+   SELECT (SELECT count(*) FROM users) AS users, count(*) AS wallets,
+          sum(available_seconds) AS available_seconds FROM credit_wallets;
+   ```
+
+5. After testing, review the migration and merge the code from `dev` to `main`. The Railway API startup runs the same files against production's own migration history. Check deployment logs for `[migrate] verified production`, successful completion and a healthy `/health`. No desktop tag is needed for a backend migration. Never replace production with a Dev snapshot.
+6. A mismatched branch, missing Railway deployment metadata or SQL error stops startup. Check [target checks](server/scripts/migrate.js), connection and deployment source before retrying. A failed batch rolls back. Rolling back app code after a successful migration does not undo the schema. Use a reviewed corrective migration.
+
+The runner accepts a loopback PostgreSQL database for local testing. For Neon it recognizes only the verified branch IDs and production Railway environment. Review those IDs if a branch is recreated or a hosted development environment is added. Keep credentials out of Git.
+
 ### Local (dev)
 
 ```bash

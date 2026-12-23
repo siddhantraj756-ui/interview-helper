@@ -1,6 +1,6 @@
 # OpenCluely Phase 3 — Prepaid time, payments and credit management
 
-**Planning baseline** · v1.0.32 · **Next sprint** · [3A — Wallet and ledger](#sprint-3a) · **Implementation** · 0 of 10 sprints complete
+**Planning baseline** · v1.0.33 · **Next sprint** · [3B — Razorpay test checkout](#sprint-3b) · **Implementation** · 1 of 10 sprints complete
 
 A customer buys three hours, uses 45 minutes of managed speech, chat and screenshots together, and has **2h 15m** left. They can use that balance on another day or device. Opening Settings, signing in and buying more time cost nothing.
 
@@ -9,14 +9,14 @@ A customer buys three hours, uses 45 minutes of managed speech, chat and screens
 | Sprint | Deliverable | Depends on | Razorpay credentials |
 |---|---|---|---|
 | [3A](#sprint-3a) | Wallet, plan catalogue and credit ledger | Phase 2 accounts and PostgreSQL | None |
-| [3B](#sprint-3b) | Mock checkout and payment confirmation | 3A | None |
-| [3C](#sprint-3c) | Timed sessions and crash recovery | 3A, mock purchases from 3B | None |
+| [3B](#sprint-3b) | Razorpay test checkout and confirmation | 3A | Test keys and test webhook secret |
+| [3C](#sprint-3c) | Timed sessions and crash recovery | 3A, test purchases from 3B | None |
 | [3D](#sprint-3d) | Enforce access across managed features | 3C | None |
-| [3E](#sprint-3e) | Desktop purchasing, timer and warnings | 3B–3D | None |
+| [3E](#sprint-3e) | Desktop purchasing, timer and warnings | 3B–3D | Reuse test integration |
 | [3F](#sprint-3f) | Payment history, usage history and receipts | 3E | None |
-| [3G](#sprint-3g) | Admin tools and refunds | 3F | None |
+| [3G](#sprint-3g) | Admin tools and refunds | 3F | Test keys for refunds |
 | [3H](#sprint-3h) | Reliability, cost tracking and launch preparation | 3A–3G | None |
-| [3I](#sprint-3i) | Razorpay test integration | 3H | Test keys and test webhook secret |
+| [3I](#sprint-3i) | Razorpay staging verification | 3H | Test keys and test webhook secret |
 | [3J](#sprint-3j) | Production rollout and rollback verification | 3I | Live keys and live webhook secret |
 
 ## Product decisions to confirm
@@ -31,10 +31,11 @@ The example prices and policies below are **proposals**. Use them as test fixtur
 | Premium | ₹1,799 | 6 hours | 90 days |
 | Ultimate | ₹2,999 | 12 hours | 180 days |
 
-- [ ] **Before 3A** settle whether purchases expire, whether a top-up extends earlier purchases and how to prioritize credits. Proposed default is independent expiries, earliest expiry first, then oldest grant. Never shorten existing terms.
+- [ ] **Before publishing packs** approve the provisional 3A rules. Each grant retains its own expiry, top-ups do not extend previous grants, and spending uses earliest expiry then oldest grant. Non-expiring grants come last.
 - [ ] **Before 3B** decide trial eligibility, which packs to offer and whether prices include applicable taxes. Start with one-time purchases and no automatic renewal. Introduce coupons, referrals and bonus offers later.
 - [ ] **Before 3C** approve the charging rules below, including silence, disconnects, expiry during a session and outages.
-- [ ] **Before 3D** decide how to honor existing subscriptions, complimentary users and the current monthly request cap. Preserve paid access through the promised end date and avoid consuming purchased seconds while equivalent access is complimentary or already covered.
+- [x] **Legacy orders.** The 3A inventory found none to convert. Preserve complimentary access and any subsequent valid legacy rights through their original end dates. Repeat inventory before cutover.
+- [ ] **Before 3D** decide how to handle complimentary users and the current monthly request cap. Avoid consuming purchased seconds while equivalent access is complimentary or already covered.
 - [ ] **Before 3G** agree on full and partial refunds, treatment of used credits, disputes and who can approve adjustments.
 - [ ] **Before 3J** approve pricing against measured provider costs, published limits, support policies and the rollout plan.
 
@@ -56,7 +57,9 @@ The example prices and policies below are **proposals**. Use them as test fixtur
 
 ## Where the application stands
 
-The [Phase 2 plan](PHASE2.md) describes the original subscription design. The following implementation is the starting point for Phase 3.
+The [Phase 2 implementation record](PHASE2.md) lists delivered features, historical test results and [outstanding requirements](PHASE2.md#outstanding-requirements-and-their-owners). This file is the single checklist for future work. Each sprint must satisfy both its checkboxes and its **Done when** criteria. Record evidence in the [completion table](#sprint-completion-record).
+
+**Transition rule.** Keep personal keys local and preserve account-free use. Keep the existing API and PostgreSQL. New purchases use prepaid packs. Preserve valid legacy rights without creating a second renewal system. If no legacy purchases or orders exist, document that finding and avoid building an unused activation path. Never leave an unguarded legacy checkout or entitlement route available.
 
 | Area | Existing behaviour | Change needed |
 |---|---|---|
@@ -83,12 +86,11 @@ Use the existing Electron app, Express API and PostgreSQL database. Keep credit 
 
 | Proposed server setting | Allowed use | Behaviour |
 |---|---|---|
-| `PAYMENT_PROVIDER=mock` | Local development or isolated staging with approved testers | Simulate success, failure, cancellation, pending, delay, duplicate delivery and refunds. Show **Test payment — no real money**. |
 | `PAYMENT_PROVIDER=razorpay_test` | Isolated integration environment | Use Razorpay test orders, Checkout, signatures, webhooks and refunds. |
-| `PAYMENT_PROVIDER=razorpay_live` | Production after sign-off | Use live credentials and verified events. Disable all mock routes. |
-| Missing, invalid or incomplete configuration | Any environment | Disable new checkout with a clear error. Preserve existing balances and account access. Never fall back to mock. |
+| `PAYMENT_PROVIDER=razorpay_live` | Production after sign-off | Use live credentials and verified events. Disable test checkout. |
+| Missing, invalid or incomplete configuration | Any environment | Disable new checkout with a clear error. Preserve existing balances and account access. Never grant credits without confirmation. |
 
-Define a provider interface for creating checkout, verifying confirmations, fetching status and issuing refunds. Both providers send verified results to the same payment and wallet service. **Only the external payment interaction is simulated.** A desktop flag, URL parameter or unverified success callback must never authorize credits.
+Use Razorpay test mode for checkout from 3B onward. Keep deterministic fixtures for automated tests only. No dummy checkout or bypass endpoint. A desktop flag, URL parameter or unverified success callback must never authorize credits.
 
 Keep `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` in the appropriate server environment. Only the public key ID may reach Checkout. Use different databases and secrets for testing and production. Switching providers applies to new orders. Retain each pending order's original provider and mode for reconciliation.
 
@@ -142,25 +144,29 @@ Keep paid usage sessions separate from `/v1/speech/sessions`. Return distinct er
 
 **Goal — build a wallet that can account for every second.** No payment gateway, desktop changes or production enforcement in this sprint.
 
-- [ ] Prepare an isolated PostgreSQL database and test accounts for a regular user, a complimentary tester and an existing subscriber. Verify the database target before migrating. Both the [migration runner](server/scripts/migrate.js) and [test helpers](server/test/helpers.js) load `server/.env`.
-- [ ] Add the next numbered SQL migration after `003` for plans, wallets, grants and the ledger. Include foreign keys, unique source IDs, expiry indexes and nonnegative balance constraints. Do not edit previously applied migrations.
-- [ ] Implement wallet creation for existing and new users, grant issuance, reservation, consumption, release, expiry and reversal. Use a controllable clock in automated tests.
-- [ ] Add authenticated read-only balance and ledger routes. Seed the example pack and trial only in test fixtures. No public endpoint for arbitrary credit issuance.
-- [ ] Test an empty database and an upgrade from Phase 2. Re-run migrations to verify they skip applied files. Run migration commands only against the verified isolated database.
+- [x] The [test runner](server/scripts/test-postgres.js) creates disposable local PostgreSQL databases for clean installs and upgrades. It verifies the target and runs tests with isolated credentials. [Synthetic accounts](server/test/credits.test.js) cover regular, complimentary and legacy users. Test tokens are rejected outside test mode.
+- [x] **Read-only inventory.** The database configured for the audit had three accounts, two matches to the local complimentary list, zero subscriptions, zero payments or pending orders, zero paid records with missing dates and zero unresolved webhook events. No legacy conversion is needed for this snapshot. Preserve complimentary access. Recheck target data before cutover and honor any intervening purchases.
+- [x] Added [subscription fixtures](server/test/credits.test.js) for before, at and after expiry, past-due, cancelled and complimentary access. The current status-only policy still accepts stale active rows. Fix and invert the regression expectation in [3D](#sprint-3d) before enabling paid access.
+- [x] Add the next numbered SQL migration after `003` for plans, wallets, grants and the ledger. Include foreign keys, unique source IDs, expiry indexes and nonnegative balance constraints. Do not edit previously applied migrations.
+- [x] Implement wallet creation for existing and new users, grant issuance, reservation, consumption, release, expiry and reversal. Use a controllable clock in automated tests.
+- [x] Add authenticated read-only balance and ledger routes. Seed the example pack and trial only in test fixtures. No public endpoint for arbitrary credit issuance.
+- [x] Test an empty database and an upgrade from Phase 2. Re-run migrations to verify they skip applied files. Run migration commands only against the verified isolated database.
 
 **Done when** a new wallet starts at zero, a single grant adds 10,800 seconds, a repeated grant adds zero, and the worked example ends at 12,600 seconds. Concurrent spending cannot overdraw the balance. Test mixed expiry, rollback on database failure, ledger reconciliation and cross-account denial. Existing Phase 2 account behaviour remains unchanged.
 
 ### Sprint 3B
 
-**Goal — complete a purchase with no money and no Razorpay credentials.**
+**Goal — complete a purchase through Razorpay test mode without moving money.**
 
 - [ ] Add order snapshots, provider selection, payment attempts and unique order references. Distinguish failed attempts from a final order outcome.
-- [ ] Serve a plan list and hosted mock checkout. Restrict simulation to authorized testers in isolated environments. Use a metered tester outside `FREE_ACCESS_EMAILS`.
+- [ ] Extend the [existing Razorpay integration](server/src/billing/razorpay.js) for test orders, hosted Checkout, verified callbacks, captured payment confirmation and status lookup. Use the same database transaction for payment status and wallet issuance. Keep credentials in the isolated server environment only.
+- [ ] Serve the plan list and Razorpay test checkout. Configure the isolated test key pair and test webhook secret on the staging server. Verify signed events against the raw body and track `x-razorpay-event-id`. Use a metered tester outside `FREE_ACCESS_EMAILS`. Never use live keys for testing.
 - [ ] Connect checkout retries to the original order. Handle interrupted provider order creation without blindly opening a second order.
-- [ ] Implement one shared confirmation transaction. Prevent credit duplication across simultaneous events. Keep unsuccessful events retryable.
-- [ ] Add trial eligibility and one-time grants if approved. Keep the legacy subscription handler available for earlier orders.
+- [ ] Match the stored order, account, provider, mode, captured payment, amount and currency before granting access. Use the stored product revision and duration even if terms change. Reject conflicting references and unauthorized or incomplete payments. The client supplies the plan ID and retry identifier only.
+- [ ] Implement one shared confirmation transaction with a unique fulfillment per order and provider payment. Track received, processing, failed and processed events. A recorded event alone does not prove success. Retry failed or interrupted processing without granting twice. Test a database failure between receipt and fulfillment followed by redelivery, concurrent events for one order, and duplicate checkout requests.
+- [ ] Add trial eligibility and one-time grants if approved. Use the 3A inventory to route outstanding legacy orders to their original subscription terms only. Confirm one order cannot grant both a subscription and prepaid time.
 
-**Done when** a mock ₹1,000 confirmation adds exactly 180 minutes, even after repeated clicks, repeated events or a restart. Pending, cancelled, failed and mismatched payments grant nothing. Closing checkout and returning later shows the correct state. Production rejects mock mode and simulation requests.
+**Done when** a Razorpay test ₹1,000 confirmation adds exactly 180 minutes, even after repeated clicks, repeated events or a restart. Pending, cancelled, failed and mismatched payments grant nothing. Closing checkout and returning later shows the correct state. Production rejects test payments.
 
 ### Sprint 3C
 
@@ -178,18 +184,24 @@ Keep paid usage sessions separate from `/v1/speech/sessions`. Return distinct er
 
 **Goal — enforce the same access policy on every managed feature.**
 
+- [ ] **Legacy expiry.** Where subscription access remains, fix [the user access check](server/src/users/service.js). Require an active status and a valid current paid period. Deny expired access even if status still says active. Test the 3A fixtures through the account, subscription, AI and speech paths. Recheck ongoing streams at expiry and keep complimentary access distinct. Do not silently start spending prepaid seconds.
+- [ ] **A7 — authentication.** Review the current 30-day desktop bearer session against the Phase 2 short-lived token requirement. Define and test an expiry and renewal policy before paid access. Use OS-backed storage for any renewal credential. A confirmed expired session must invalidate stale managed access and stop further charges. Network outages and ordinary plan denials must not be treated as expired login.
+- [ ] **A8 — access.** With a signed-in non-tester who has no subscription, trial or balance, verify server denial for managed chat, images, speech and session creation. Account details, checkout and personal-key use must remain available.
 - [ ] Centralize account status, complimentary access, legacy subscription coverage, session ownership and deadline checks. Distinguish eligibility to start from permission to send a managed request.
 - [ ] Enforce the policy on [text and image requests](server/src/routes/ai.js), [speech creation](server/src/routes/speech.js), WebSocket connection, ongoing audio, and automatic answers. Stop active streams and release provider resources on pause, exhaustion, suspension or termination.
 - [ ] Renew or reconnect the speech transport independently of the paid session. Keep one charge across the existing 15-minute speech lifetime.
 - [ ] Review [provider selection](src/services/provider-manager.js) and [desktop session handling](src/main/application-controller.js). Require explicit consent to switch to personal keys. Keep free local features available.
 - [ ] Track request and provider counts separately. Replace or disclose the monthly cap and apply fair request-rate and concurrency limits.
 
-**Done when** 30 minutes of simultaneous chat, screenshots and speech consume exactly 30 minutes, including a speech reconnect. Direct API calls without a valid session fail. A paused or exhausted account cannot continue through an open socket. Complimentary and BYOK users retain their agreed access.
+**Done when** 30 minutes of simultaneous chat, screenshots and speech consume exactly 30 minutes, including a speech reconnect. Metered requests without a valid session fail. A paused or exhausted paid session cannot continue through an open socket. Valid legacy, complimentary and BYOK users retain their agreed access. A7 and A8 pass at the API level.
 
 ### Sprint 3E
 
 **Goal — make time, cost and controls visible to the user.**
 
+- [ ] **Mode choice.** Add a persistent **Use my keys** or **Managed** choice to onboarding and Settings, including when both modes are available. Selecting Managed while signed out prompts login. Switching away settles the paid session first. Never upload personal keys or silently switch who pays. Verify the selected mode after restart and account changes.
+- [ ] **A7 — desktop.** Simulate a short session lifetime in staging. Expire login during chat and cloud speech, verify a clear sign-in prompt and successful recovery. Repeat with an offline API and verify the account is retained without a hanging request.
+- [ ] **A8 — desktop.** Use the 3A non-tester account. Verify that the app offers a clear sign-in or purchase path, displays price, duration and validity before payment, and keeps personal keys usable. Confirm the first successful Razorpay test purchase unlocks **Start session** without a manual refresh. Show remaining validity for any supported legacy plan.
 - [ ] Connect [IPC handlers](src/main/ipc-handlers.js), [preload](preload.js), [main window](src/ui/main-window.js) and [Settings](src/ui/settings-window.js) to the billing APIs. Clear cached data and session credentials on account change.
 - [ ] Show available time, **Start session** and **Buy credits** before starting. During use show compact remaining time, elapsed active time, **Pause**, **Resume** and **End session**. Distinguish microphone mute from billing pause.
 - [ ] Add **Account → Billing & Credits** with purchased, remaining, consumed, reserved and expiring time, pack comparison, top-ups, payment status, history and support. Keep top-up visible for paying accounts.
@@ -202,7 +214,7 @@ Keep paid usage sessions separate from `/v1/speech/sessions`. Return distinct er
 
 **Goal — let customers explain every charge and balance change.**
 
-- [ ] Add payment history with order reference, purchase date, plan, amount, status, refunds and downloadable receipt. Clearly label mock receipts. Generate invoices under the approved billing policy.
+- [ ] Add payment history with order reference, purchase date, plan, amount, status, refunds and downloadable receipt. Clearly label test receipts. Generate invoices under the approved billing policy.
 - [ ] Add usage history with session start, end, pauses and time charged. Provide a ledger view for trials, purchases, consumption, expiry, refunds and compensation.
 - [ ] Show support contacts and copyable references. Plan opt-in reminders for expiring credit and transactional email for receipts and refunds.
 - [ ] Restrict downloads to the owner or authorized staff. Exclude prompts, screenshots, transcripts, audio and credentials from billing records.
@@ -216,36 +228,38 @@ Keep paid usage sessions separate from `/v1/speech/sessions`. Return distinct er
 - [ ] Build a protected admin area with server-enforced roles for read-only support, credit adjustments, finance and plan management. Require a reason for every change.
 - [ ] Search by email, account ID or order ID. Show payments, grants, active sessions and account restrictions. Support session termination, suspension, correction and compensation.
 - [ ] Add plan revisions, enable or disable offers, and report changes without rewriting historical orders. Keep pricing changes separate from credit adjustments.
-- [ ] Implement mock refunds, partial refund review and disputes. Reserve affected unspent credits while pending, reverse the approved amount once on confirmation and release the hold if rejected. Escalate already-spent credits for review.
+- [ ] Implement Razorpay test refunds, partial refund review and disputes. Reserve affected unspent credits while pending, reverse the approved amount once on confirmation and release the hold if rejected. Escalate already-spent credits for review.
 - [ ] Record actor, time, reason, affected account, original reference and outcome. Never mark complimentary credits as paid revenue.
 
-**Done when** an authorized operator can trace a purchase, compensate a user, resolve a stuck session and process a simulated refund. Repeated refund events do not deduct twice. Ordinary users cannot access admin actions.
+**Done when** an authorized operator can trace a purchase, compensate a user, resolve a stuck session and process a Razorpay test refund. Repeated refund events do not deduct twice. Ordinary users cannot access admin actions.
 
 ### Sprint 3H
 
 **Goal — validate reliability, economics and customer communication before real payments.**
 
 - [ ] Add reconciliation for pending payments, failed events, duplicate attempts, stale reservations and ledger discrepancies. Alert on paid orders without grants, abnormal spend and repeated confirmation failures.
-- [ ] Measure speech seconds, model tokens, images, request volume, failures and estimated cost per session. Track active users, paying users, active sessions, revenue, refunds, outstanding time and estimated margin. Separate mock activity from real revenue.
+- [ ] Measure speech seconds, model tokens, images, request volume, failures and estimated cost per session. Track active users, paying users, active sessions, revenue, refunds, outstanding time and estimated margin. Separate test activity from real revenue.
 - [ ] Run a three-hour simulated session and a representative long-running integration test. Include network loss, provider downtime, database failure, server restarts, simultaneous purchases and device changes. Test backup restoration and audit reconciliation.
-- [ ] Review storage and log retention, access controls, rate limits and secret handling. Keep client-facing errors free of sensitive details.
-- [ ] Update [website pricing](webapp/index.html), metadata, onboarding, checkout and release copy together. Explain time consumption, validity, trial conditions, personal-key mode, refunds, cancellation, limits, privacy, support and invoice availability. Review applicable business and tax requirements before launch.
+- [ ] Verify staging and production use distinct databases and secrets before gateway testing. Confirm only the API and authorized operational tools have database access. Check deployment access rules and ensure desktop and website clients cannot connect directly. Record evidence without exposing credentials.
+- [ ] Inspect packaged Windows, macOS and Linux builds and website bundles for platform keys, database credentials and server environment files. Verify personal keys go only to the selected provider. Use synthetic requests to check desktop and server logs and error responses for tokens, resumes, prompts, transcripts, audio and screenshots. Review retention and rate limits.
+- [ ] Prepare [website pricing](webapp/index.html), metadata, onboarding, checkout and release copy together. Link to download and explain **Settings → Account → Billing & Credits**. Test this path in staging. Keep the public offer aligned with the live catalogue at cutover. A separate customer web portal is outside scope. Explain time consumption, validity, trial conditions, personal-key mode, refunds, cancellation, limits, privacy, support and invoice availability. Review applicable business and tax requirements before launch.
 
 **Economics check.** ₹1,000 for three hours is about ₹333.33 gross per sold hour before expenses. Measure Azure speech, OpenAI or Gemini text and image usage, hosting, database, gateway fees, applicable taxes and refunds. Compare typical and heavy-use sessions before approving prices.
 
-**Done when** an operator can detect and recover a missing grant or stuck session without manual SQL, the three-hour scenario reconciles, and someone has reviewed measured costs and launch copy. This is the last sprint that can be completed without Razorpay keys.
+**Done when** an operator can detect and recover a missing grant or stuck session without manual SQL, the three-hour scenario reconciles, and someone has reviewed measured costs and launch copy.
 
 ### Sprint 3I
 
 **Goal — prove the integration in Razorpay test mode.**
 
-- [ ] Configure test credentials and a staging webhook at `/v1/webhooks/razorpay`. Reuse the [Razorpay client](server/src/billing/razorpay.js) and raw-body handling in [the Express app](server/src/app.js).
-- [ ] Connect the provider interface to real test orders, hosted Checkout, server-side signature verification, status lookup and refunds. Keep API secrets out of Electron and browser code.
+- [ ] **Phase 2 staging dry-run.** Use a signed-in regular account without any complimentary access. Complete a test payment from desktop checkout, close the app before confirmation, reopen it and verify one grant, the correct receipt, a paid session, a streamed answer and managed speech. Repeat a failed payment with a fresh zero-balance account and confirm no access. If legacy orders remain supported, separately verify a signed event activates only the original term and expiry ends it.
+- [ ] Recheck the isolated test credentials and staging webhook at `/v1/webhooks/razorpay` configured in 3B. Verify the staging endpoint uses the original raw request body.
+- [ ] Verify the 3B checkout, confirmation and status lookup and the 3G refund flow together using Razorpay test credentials. Confirm secrets stay out of Electron and browser code.
 - [ ] Validate webhook signatures against the raw request body and use `x-razorpay-event-id` for delivery tracking. Independently deduplicate the purchase grant. Handle `payment.captured` and `order.paid` in either order.
 - [ ] Verify the stored order, provider payment ID, captured status, amount, currency, environment and owner before crediting. Reconcile missing webhooks through authenticated provider status checks. An authorized but uncaptured payment earns no credits.
 - [ ] Exercise rejection, delayed success, checkout dismissal, invalid signature, mismatched values, repeated delivery, failed processing followed by retry, refunds and receipt generation.
 
-**Done when** the same tests that passed in mock mode pass through Razorpay test mode with no real money or production credit changes. A gateway switch requires no desktop rebuild.
+**Done when** the full desktop-to-gateway suite passes in staging with no real money or production credit changes. A gateway switch requires no desktop rebuild.
 
 **Provider references.** Use the official [Checkout integration guide](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps/), [webhook validation guide](https://razorpay.com/docs/webhooks/validate-test/) and [test and live key setup](https://razorpay.com/docs/payments/dashboard/account-settings/api-keys/).
 
@@ -253,21 +267,22 @@ Keep paid usage sessions separate from `/v1/speech/sessions`. Return distinct er
 
 **Goal — release paid access gradually while protecting existing customers.**
 
+- [ ] Re-run [A1–A8](PHASE2.md#sprint-a-manual-product-matrix) against the release candidate. Attach results for both account types and the actual packaged builds. Recheck production isolation, artifact exclusions, disabled test checkout and the 3I payment evidence before opening checkout. Publish the matching website offer and verify the desktop billing path.
 - [ ] Review legacy subscribers, complimentary accounts, in-flight orders and old desktop clients. Back up the database and verify restoration. Keep separate controls for opening checkout and enforcing paid sessions.
-- [ ] Deploy additive migrations and a compatible API first. Keep mock routes unavailable in production. Release the compatible desktop app as a soft update and pilot with restricted, metered accounts.
+- [ ] Deploy additive migrations and a compatible API first. Keep test checkout unavailable in production. Release the compatible desktop app as a soft update and pilot with restricted, metered accounts.
 - [ ] Verify Windows, Linux and both Mac architectures, including an actual upgrade and full session. Confirm support and refund procedures. Configure live keys, webhook and monitoring only after launch approval.
 - [ ] Confirm a separately authorized live purchase, credit grant and receipt before widening availability. Monitor failed orders, missing grants, provider costs and disconnects.
 - [ ] If older clients cannot safely enforce paid sessions, follow the [release guide](DEPLOY.md). Use `[hard-update]` on the tagged release commit only for a deliberate mandatory rollout. Verify all downloads first. If `RAILWAY_TOKEN` is absent, follow the workflow summary and manually raise `MIN_CLIENT_VERSION` after verification.
 - [ ] Verify supported clients can use the paid flow and unsupported clients receive the intended update notice. Check that app updates, account access and recharge remain reachable.
 
-**Rollback.** Disable new purchases first. Continue receiving and reconciling payments already in flight. Stop billing affected sessions, release unused reservations and preserve order, grant and audit history. Restore the last compatible access policy and API before lowering any minimum version. Never switch production to mock or discard financial records to recover.
+**Rollback.** Disable new purchases first. Continue receiving and reconciling payments already in flight. Stop billing affected sessions, release unused reservations and preserve order, grant and audit history. Restore the last compatible access policy and API before lowering any minimum version. Never switch production to test mode or discard financial records to recover.
 
 **Done when** production orders, grants, session consumption and refunds reconcile, customers can view their history, and the team has rehearsed rollback.
 
 ## Working agreement for every sprint
 
 - [ ] Record the chosen policies, dependencies and deferred decisions. Keep changes within the current sprint.
-- [ ] Add automated tests for the acceptance criteria and repeat the relevant earlier regression checks. Use synthetic accounts and a separate database. Verify the target before running `npm --prefix server run migrate` or `npm --prefix server test`.
+- [ ] Add acceptance tests and repeat relevant regression checks. Run `npm --prefix server test` with Docker running for disposable PostgreSQL. The standalone migration command targets the configured database and is unnecessary for these tests.
 - [ ] Run `npm test` for desktop changes and `npm run test:hard-update` for changes to access, speech or update behaviour. Record which checks used simulations and which used real devices.
 - [ ] Update this plan, the relevant configuration examples and [deployment notes](DEPLOY.md). Record a commit or pull request, test evidence, known limitations and the next step.
 
@@ -275,8 +290,8 @@ Keep paid usage sessions separate from `/v1/speech/sessions`. Return distinct er
 
 | Sprint | Status | Evidence and remaining work |
 |---|---|---|
-| 3A | Next | Confirm wallet rules and prepare an isolated database |
-| 3B | Planned | Mock checkout |
+| 3A | Verified on Neon Dev | [Migration 004](server/migrations/004_credit_wallets.sql), [wallet service](server/src/credits/service.js), [read routes](server/src/routes/credits.js) and [integration tests](server/test/credits.test.js). Fresh install, upgrade, repeat migration, concurrency, expiry, reconciliation, rollback and tenant isolation passed. 35 server tests, 88 desktop tests and 21 update checks passed locally. Verified [startup migrations](DEPLOY.md#database-changes-from-dev-to-production) and a second startup on Dev. Three empty wallets, no grants. Production migration pending the tested main deployment. |
+| 3B | Needs test keys and webhook secret | Razorpay test checkout |
 | 3C | Planned | Session accounting |
 | 3D | Planned | Managed feature enforcement |
 | 3E | Planned | Desktop experience |

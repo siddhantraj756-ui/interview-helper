@@ -1,7 +1,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-// Load helpers first so NODE_ENV=test + dotenv are set.
+// Load helpers first to isolate the test environment.
 require('./helpers');
 const { hasFreeAccess } = require('../src/config/access');
 const { toPublicUser } = require('../src/users/service');

@@ -2,10 +2,19 @@ const { Pool } = require('pg');
 
 let pool;
 
+function assertTestDatabase(url) {
+  if (!/^postgresql:\/\/wallet_test:[a-f0-9]+@127\.0\.0\.1:\d+\/opencluely_test(?:_upgrade)?$/.test(url)) {
+    throw Error('Tests need disposable local PostgreSQL. Run npm --prefix server test.');
+  }
+}
+
 function getPool() {
   if (pool) return pool;
 
   const connectionString = process.env.DATABASE_URL;
+  if (process.env.NODE_ENV === 'test' || process.env.NODE_TEST_CONTEXT) {
+    assertTestDatabase(connectionString);
+  }
   if (!connectionString) {
     throw new Error('DATABASE_URL is not set. Copy server/.env.example to server/.env and add your Neon URL.');
   }
@@ -42,4 +51,4 @@ async function close() {
   await current.end();
 }
 
-module.exports = { getPool, query, ping, close };
+module.exports = { getPool, query, ping, close, assertTestDatabase };

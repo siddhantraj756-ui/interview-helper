@@ -1,6 +1,6 @@
-require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
-
+// Never load the deployment .env into the test process.
 process.env.NODE_ENV = 'test';
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL || '';
 process.env.RAZORPAY_WEBHOOK_SECRET =
   process.env.RAZORPAY_WEBHOOK_SECRET || 'test_webhook_secret_sprint_b';
 process.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY || 'test-gemini-key-not-used';

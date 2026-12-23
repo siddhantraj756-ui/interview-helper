@@ -10,7 +10,7 @@
     "migrate": "node scripts/migrate.js",
     "db:ping": "node scripts/ping.js",
     "users:list": "node scripts/list-users.js",
-    "test": "node --test --test-concurrency=1 test/**/*.test.js",
+    "test": "node scripts/test-postgres.js",
     "smoke": "node scripts/smoke-phase2.js"
   },
   "engines": {
