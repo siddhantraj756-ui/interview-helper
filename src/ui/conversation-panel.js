@@ -318,11 +318,11 @@
             setConnectionModeBadge('byok', { speech: isRecording });
             return;
           }
-          const managed = sessionMode === 'managed' || !!(
+          const managed = sessionMode === 'managed' || (status?.preference !== 'personal' && !!(
             entitlements.managedAi
             || entitlements.complimentary
             || entitlements.managedSpeech
-          );
+          ));
           if (status?.user || entitlements.managedAi) {
             accountManaged = managed;
           } else if (status?.sessionPresent || status?.loggedIn) {

@@ -59,6 +59,7 @@ const resolveDesktopApiBaseUrl = () =>
   });
 
 const authService = new AuthService({
+  modeDirectory: path.join(app.getPath("userData"), "account-modes"),
   credentialStore,
   getApiBaseUrl: resolveDesktopApiBaseUrl,
 });

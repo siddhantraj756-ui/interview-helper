@@ -99,8 +99,11 @@ async function reconcile(orderId, paymentId) {
   if (order.id !== orderId || !order.receipt) fail('ORDER_MISMATCH');
   const row = await getPayment(order.receipt);
   checkOrder(row, order);
+  const attempts = paymentId ? [] : (await client.orders.fetchPayments(orderId)).items;
+  // A failed attempt leaves the same order available for retry.
   const payment = paymentId ? await client.payments.fetch(paymentId)
-    : (await client.orders.fetchPayments(orderId)).items.find(item => item.status === 'captured');
+    : attempts.find(item => item.status === 'captured') ||
+      attempts.find(item => item.status === 'failed');
   if (!payment) return row;
   if (!/^pay_[a-z0-9]+$/i.test(payment.id) || (paymentId && paymentId !== payment.id) ||
       payment.order_id !== orderId || payment.amount !== order.amount ||

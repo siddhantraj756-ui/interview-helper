@@ -92,13 +92,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Account / Clerk login (Phase 2)
   authGetStatus: () => ipcRenderer.invoke('auth-get-status'),
+  changeAccountMode: mode => ipcRenderer.invoke('account-mode', mode),
   usageSession: (action) => ipcRenderer.invoke('usage-session', action),
   authGetManagedAccess: () => ipcRenderer.invoke('auth-get-managed-access'),
   authLogin: () => ipcRenderer.invoke('auth-login'),
   authLogout: () => ipcRenderer.invoke('auth-logout'),
   authGetMe: () => ipcRenderer.invoke('auth-get-me'),
   authClearEntitlementCache: () => ipcRenderer.invoke('auth-clear-entitlement-cache'),
-  authStartCheckout: () => ipcRenderer.invoke('auth-start-checkout'),
+  authStartCheckout: planId => ipcRenderer.invoke('auth-start-checkout', planId),
   prefetchCloudSpeechStatus: () => ipcRenderer.invoke('prefetch-cloud-speech-status'),
   onAuthChanged: (callback) => {
     const wrapped = (_event, payload) => {

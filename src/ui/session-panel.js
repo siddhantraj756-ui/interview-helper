@@ -10,7 +10,7 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
   card.hidden = true;
   card.setAttribute('aria-label', 'Test credits and sessions');
   card.innerHTML = `
-    <header><strong>Session time</strong><span class="usage-state" role="status"></span></header>
+    <header><strong>Billing &amp; Credits</strong><span class="usage-state" role="status"></span></header>
     <div class="usage-clocks">
       <div><small>Remaining</small><b data-time="balance">—</b></div>
       <div><small>Active time</small><b data-time="elapsed">00:00</b></div>
@@ -21,8 +21,16 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
       <button type="button" class="btn" data-control="personal" hidden>Use personal keys</button>
       <button type="button" class="btn" data-control="end" hidden>End session</button>
     </div>
+    <div class="usage-warning" role="status" hidden></div>
+    <select class="usage-packs" aria-label="Compare test packs" hidden></select>
     <footer><div><strong>Test mode</strong><div class="usage-offer"></div></div></footer>
-    <div class="usage-notice" role="status"></div>`;
+    <div class="usage-notice" role="status"></div>
+    <details class="usage-details">
+      <summary>Balance, payments &amp; support</summary>
+      <div data-totals></div>
+      <div data-history></div>
+      <p>Missing credits? Refresh first. If the payment still shows as paid without credit, share the order reference with support. Never share keys or card details.</p>
+    </details>`;
   account.prepend(card);
   const find = selector => card.querySelector(selector);
   const primary = find('[data-control="primary"]');
@@ -33,6 +41,20 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
   const hub = document.getElementById('hubSettingsButton');
   const badge = hub?.querySelector('span');
   find('footer').append(buy);
+  const packs = find('.usage-packs');
+  find('.usage-details').addEventListener('toggle', event => {
+    if (event.target.open && !card.hidden) refresh();
+  });
+  const terms = p => '₹' + (p.amountPaise / 100).toLocaleString('en-IN') + ' · ' + p.seconds/60 +
+    ' min · ' + (p.validityDays ? p.validityDays + ' days' : 'No expiry');
+  let billing, catalogue = [], cap, selected;
+  function choosePack() {
+    selected = catalogue.find(p => p.id === packs.value);
+    buy.dataset.planId = selected?.id || '';
+    find('.usage-offer').textContent = selected ? terms(selected) + (cap ? ' · ' + cap + ' answers/month' : '')
+      : 'Pack unavailable. Refresh to try again.';
+  }
+  packs.addEventListener('change', choosePack);
   const messages = {
     STOP_UNCONFIRMED: 'Stop was not confirmed. Renewals are off. End the session or refresh after 30 seconds.',
     OTHER_DEVICE: 'Pause on the other device, then refresh to resume here.',
@@ -52,15 +74,27 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
   let action, busy = false, polling, accountId, checking = false;
   function render(state) {
     if (card.hidden || !state) return;
+    const warning = find('.usage-warning');
+    // Preserve the threshold across an interrupted connection. The connection
+    // message takes precedence while offline, without a second live announcement.
+    const low = state.owned && state.status === 'active' && state.remainingSeconds <= 1800;
+    const threshold = [1,5,15,30].find(m => state.remainingSeconds <= m*60);
+    const text = low ? (state.remainingSeconds ? threshold + ' min or less remaining. Add time before the session ends.' : 'Out of time. Add credits to restart.') : '';
+    if (warning.textContent !== text) warning.textContent = text;
+    warning.hidden = !text;
+    if (hub) hub.classList.toggle('usage-low', !!text);
+    if (billing) find('[data-totals]').textContent = 'Purchased ' + clock(billing.purchased) +
+      ' · Consumed ' + clock(billing.consumed) + ' · Reserved ' + clock(state.reservedSeconds || 0) +
+      ' (included in remaining)';
     const active = state.status === 'active';
     const paused = state.status === 'paused';
     const remote = active && !state.owned;
     personal.hidden = !state.requireChoice || active || !!state.error;
     personal.disabled = busy;
-    const mode = state.managed ? 'managed' : state.requireChoice ? 'blocked' : 'byok';
+    const mode = state.managed ? 'managed' : state.requireChoice || state.preference === 'managed' ? 'blocked' : 'byok';
     const plan = document.getElementById('planStatus');
     if (plan && !buy.disabled) plan.textContent = state.managed ? 'Managed AI and speech' :
-      state.requireChoice ? 'Managed access stopped. Resume or choose personal keys.' : 'Your keys (BYOK)';
+      mode === 'blocked' ? 'Managed selected. Start or resume a session to continue.' : 'Your keys (BYOK)';
     window.dispatchEvent(new CustomEvent('usage-mode', { detail: mode }));
     const empty = state.remainingSeconds === 0;
     const offline = state.error || state.expired;
@@ -146,6 +180,14 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
     if (!card.hidden && polling && refreshCount <= 12) refresh();
   });
   return function accountChanged(status, reopened = false) {
+    if (accountId !== status?.user?.id) {
+      selected = null;
+      billing = null;
+      find('[data-history]').replaceChildren();
+      find('[data-totals]').textContent = '';
+      find('.usage-details').open = false;
+      hub?.classList.remove('usage-low');
+    }
     accountId = status?.user?.id;
     card.hidden = !(status?.testCheckout && status.user && !status.user.entitlements?.managedAi);
     if (card.hidden || !status.checkoutPending) {
@@ -154,7 +196,7 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
       notice.textContent = '';
     }
     if (card.hidden) {
-      window.dispatchEvent(new CustomEvent('usage-mode', { detail: status?.user?.entitlements?.managedAi ? 'managed' : null }));
+      window.dispatchEvent(new CustomEvent('usage-mode', { detail: status?.preference === 'personal' ? 'byok' : status?.user?.entitlements?.managedAi ? 'managed' : null }));
       if (badge) {
         badge.textContent = 'Settings';
         hub.classList.remove('usage-live');
@@ -163,15 +205,39 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
       }
       return;
     }
-    const plan = status.testPlan;
-    find('.usage-offer').textContent = plan
-      ? '₹' + (plan.amountPaise / 100).toLocaleString('en-IN') + ' · ' + (plan.seconds / 60) +
-        ' min · ' + (plan.validityDays ? plan.validityDays + ' days' : 'No expiry')
-      : 'Pack unavailable. Refresh to try again.';
-    if (status.monthlyLimit) find('.usage-offer').textContent += ' · ' + status.monthlyLimit + ' answers/month';
+    catalogue = status.testPlans || [];
+    cap = status.monthlyLimit;
+    packs.replaceChildren(...catalogue.map(p => new Option(p.name + ' · ' + terms(p), p.id)));
+    packs.hidden = catalogue.length < 2;
+    packs.disabled = !!status.checkoutPending;
+    if (!status.checkoutPending && catalogue.some(p => p.id === selected?.id)) packs.value = selected.id;
+    else if (status.testPlan) packs.value = status.testPlan.id;
+    choosePack();
     buy.textContent = status.checkoutPending ? 'Reopen checkout' : 'Buy test credits';
-    buy.disabled = !plan;
+    buy.disabled = !selected;
+    billing = status.overview;
+    const history = find('[data-history]');
+    history.replaceChildren();
+    const line = value => {
+      const row = document.createElement('div');
+      row.textContent = value;
+      history.append(row);
+    };
+    if (!billing) {
+      find('[data-totals]').textContent = '';
+      line('History unavailable. Refresh to retry.');
+    } else {
+      for (const g of billing.expiring) line(clock(g.seconds) + ' expires ' + new Date(g.date).toLocaleString());
+      line(billing.payments.length ? 'Recent payments' : 'No payments yet');
+      for (const p of billing.payments) {
+        const result = p.status === 'pending' && p.attempt === 'failed' ? 'Attempt failed · retry checkout' : p.status;
+        line(new Date(p.created_at).toLocaleDateString() + ' · ' + p.plan_name + ' · ₹' + p.amount_paise/100 +
+          ' · ' + result + ' · ' + p.id);
+      }
+    }
     if (status.checkoutPending && (!polling || reopened)) monitorCheckout();
+    if (status.checkoutPending && billing?.payments[0]?.attempt === 'failed')
+      notice.textContent = 'Payment failed. Reopen checkout to retry.';
     update('snapshot');
   };
 };

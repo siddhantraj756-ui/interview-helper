@@ -51,6 +51,28 @@ function summary(row) {
 
 router.get('/plans', endpoint(async (_req, res) => res.json({ plans: await billing.plans() })));
 
+router.get('/overview', requireAuth, endpoint(async (req, res) => {
+  const { query } = require('../db');
+  const user = [req.auth.user.id];
+  const [grants, spent, payments] = await Promise.all([
+    query(`SELECT source_type,original_seconds,available_seconds,reserved_seconds,expires_at
+      FROM credit_grants WHERE user_id=$1 ORDER BY expires_at NULLS LAST`, user),
+    query(`SELECT COALESCE(SUM(-reserved_delta),0)::int AS seconds FROM credit_ledger
+      WHERE user_id=$1 AND kind='consume'`, user),
+    query(`SELECT id, plan_name, amount_paise, grant_seconds, status, created_at,
+      (SELECT status FROM payment_attempts WHERE payment_id=p.id ORDER BY updated_at DESC LIMIT 1) AS attempt
+      FROM payments p WHERE user_id=$1 AND provider_mode='razorpay_test'
+      ORDER BY created_at DESC LIMIT 20`, user)
+  ]);
+  const expiring = grants.rows.filter(g => g.expires_at > new Date() && g.available_seconds + g.reserved_seconds > 0);
+  res.json({
+    purchased: grants.rows.reduce((n,g) => n + (g.source_type === 'purchase' ? g.original_seconds : 0),0),
+    consumed: spent.rows[0].seconds,
+    expiring: expiring.map(g => ({seconds:g.available_seconds+g.reserved_seconds, date:g.expires_at})),
+    payments: payments.rows
+  });
+}));
+
 router.post('/checkout', requireAuth, endpoint(async (req, res) => {
   if (hasFreeAccess(req.auth.user.email)) billing.fail('COMPLIMENTARY_ACCESS', 403);
   const row = await billing.createCheckout({
@@ -115,7 +137,7 @@ const result = document.querySelector('#result');
 button.onclick = () => {
   if (!window.Razorpay) { result.textContent = 'Reload to try again.'; return; }
   button.disabled = true;
-  new Razorpay({ ...${options}, modal: { ondismiss() { button.disabled = false; } },
+  new Razorpay({ ...${options}, modal: { ondismiss() { button.disabled = false; result.textContent = 'Checkout cancelled. No payment confirmed. Choose Pay to retry.'; } },
     async handler(data) {
       button.hidden = true;
       result.textContent = 'Waiting for confirmation. You can return to the app and refresh your balance.';

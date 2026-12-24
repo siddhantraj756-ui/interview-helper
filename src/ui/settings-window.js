@@ -449,7 +449,37 @@ document.addEventListener('DOMContentLoaded', () => {
     const authRefreshButton = document.getElementById('authRefreshButton');
     const showSession = window.createSessionPanel?.(authSubscribeButton, () => refreshAuthStatus());
 
+    const picker = document.createElement('div');
+    picker.className = 'account-modes';
+    picker.innerHTML = '<button type="button" class="btn" data-choice="personal">Use my keys</button><button type="button" class="btn" data-choice="managed">Managed</button>';
+    authStatusEl?.after(picker);
+    const showChoice = mode => {
+        for (const b of picker.children) b.setAttribute('aria-pressed', String(b.dataset.choice === mode));
+    };
+    window.addEventListener('usage-mode', e => {
+        if (e.detail) showChoice(e.detail === 'byok' ? 'personal' : 'managed');
+    });
+    let afterLogin = false;
+    picker.addEventListener('click', async event => {
+        const mode = event.target.dataset.choice;
+        if (!mode) return;
+        for (const b of picker.children) b.disabled = true;
+        try {
+            const result = await window.electronAPI.changeAccountMode(mode);
+            if (result.error === 'AUTH_REQUIRED') {
+                afterLogin = true;
+                authLoginButton.click();
+            } else if (!result.ok) {
+                authStatusEl.textContent = 'Could not confirm the switch. Refresh and try again.';
+            } else {
+                showChoice(mode);
+                await refreshAuthStatus();
+            }
+        } catch { authStatusEl.textContent = 'Mode change failed. Refresh and try again.'; }
+        finally { for (const b of picker.children) b.disabled = false; }
+    });
     const renderAuthStatus = (status, reopened) => {
+        showChoice(status?.preference || (status?.user?.entitlements?.managedAi ? 'managed' : 'personal'));
         showSession?.(status, reopened);
         if (!authStatusEl) return;
         if (!status) {
@@ -462,10 +492,12 @@ document.addEventListener('DOMContentLoaded', () => {
             authStatusEl.textContent = `Signed in as ${status.user.email || status.user.id}`;
             if (planStatusEl) {
                 planStatusEl.style.display = 'block';
-                if (entitlements.complimentary) {
+                if (status.preference === 'personal' && entitlements.managedAi) {
+                    planStatusEl.textContent = 'Using personal keys. Managed access is also available.';
+                } else if (entitlements.complimentary) {
                     planStatusEl.textContent = `AI + Speech: Managed · Plan: ${sub?.planCode || 'tester'} (full access)`;
                 } else if (sub?.status === 'active') {
-                    planStatusEl.textContent = `AI + Speech: Managed · Plan: ${sub.planCode || 'pro'} · active`;
+                    planStatusEl.textContent = `AI + Speech: Managed · Plan: ${sub.planCode || 'pro'} · valid until ${new Date(sub.periodEnd).toLocaleString()}`;
                 } else {
                     planStatusEl.textContent = 'AI mode: Your keys (BYOK) · managed access not active for this account';
                 }
@@ -565,12 +597,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 const result = await window.electronAPI.authLogin();
                 if (!result?.success) throw new Error(result?.error || 'Could not complete login');
+                if (afterLogin) await window.electronAPI.changeAccountMode('managed');
                 await refreshAuthStatus();
             } catch (error) {
                 if (authStatusEl) authStatusEl.textContent = error.message || 'Login failed.';
                 if (authLoginButton) authLoginButton.style.display = 'inline-flex';
                 if (authLogoutButton) authLogoutButton.style.display = 'none';
             } finally {
+                afterLogin = false;
                 authLoginButton.disabled = false;
             }
         });
@@ -596,7 +630,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     planStatusEl.style.display = 'block';
                     planStatusEl.textContent = 'Opening checkout…';
                 }
-                const result = await window.electronAPI.authStartCheckout();
+                const result = await window.electronAPI.authStartCheckout(authSubscribeButton.dataset.planId);
                 if (!result?.ok) throw new Error(result?.message || 'Checkout failed');
                 if (showSession) {
                     await refreshAuthStatus(true);

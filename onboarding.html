@@ -820,7 +820,12 @@
                 </p>
 
                 <div class="auth-box">
-                    <div class="auth-title">Managed AI (recommended)</div>
+                    <label class="auth-title" for="accessMode">AI mode</label>
+                    <select id="accessMode">
+                        <option value="">Choose how to connect</option>
+                        <option value="managed">Managed · sign in</option>
+                        <option value="personal">Use my keys</option>
+                    </select>
                     <div class="auth-desc">
                         Sign in with your OpenCluely account. Requires the local or hosted API to be reachable.
                     </div>

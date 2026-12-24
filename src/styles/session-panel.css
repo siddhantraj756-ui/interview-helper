@@ -70,3 +70,13 @@
   #authRefreshButton[aria-busy="true"]::before { animation: none; }
 }
 .account-refresh-note:not(:empty) { margin-top: 8px; }
+.usage-details { border-top:1px solid #ffffff20; margin-top:12px; padding-top:10px; font-size:.9em; line-height:1.6; overflow-wrap:anywhere; }
+.usage-details summary { cursor:pointer; color:var(--accent); font-weight:600; }
+.usage-details [data-history] div { padding:6px 0; border-bottom:1px solid #ffffff15; user-select:text; }
+.usage-details [data-totals] { margin-top:8px; }
+.usage-packs { width:100%; background:#182437; color:inherit; padding:8px; margin-top:10px; border-radius:6px; }
+.usage-warning { color:#ffda91; margin-top:8px; }
+#hubSettingsButton.usage-low span { color:#ffda91; }
+.account-modes { display:flex; gap:6px; flex-wrap:wrap; margin:10px 0; }
+.account-modes [aria-pressed=true] { background:#b1d2ff; color:#102039; }
+.account-modes button:focus-visible, .usage-card :focus-visible { outline:2px solid #ffd185; outline-offset:2px; }

@@ -72,3 +72,37 @@ test('getManagedAccess returns byok when logged out', async () => {
   assert.equal(access.entitled, false);
   assert.equal(access.mode, 'byok');
 });
+
+test('mode survives restart and stays separate by account and API', async t => {
+  const fs = require('node:fs');
+  const dir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'oc-modes-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const make = () => new AuthService({modeDirectory:dir, credentialStore:memoryCredentials({clerkAccessToken:'fixture'})});
+  const first = make();
+  first.loadMode('one');
+  assert.equal((await first.changeMode('personal')).ok,true);
+  const second = make();
+  second.loadMode('one');
+  assert.equal(second.preference,'personal');
+  second.loadMode('two');
+  assert.equal(second.preference,null);
+  await second.changeMode('managed');
+  second.loadMode('one');
+  assert.equal(second.preference,'personal');
+  second.getApiBaseUrl = ()=>'http://localhost:7777';
+  second.loadMode('one');
+  assert.equal(second.preference,null);
+  second.clearSession();
+  assert.equal(second.preference,null);
+  assert.equal((await second.changeMode('managed')).error,'AUTH_REQUIRED');
+});
+
+test('offline account refresh retains credentials and returns promptly', {timeout:5000}, async () => {
+  const auth = new AuthService({credentialStore:memoryCredentials({clerkAccessToken:'fixture'}),
+    getApiBaseUrl:()=> 'http://127.0.0.1:9'});
+  const status = await auth.getStatus();
+  assert.equal(status.apiReachable,false);
+  assert.equal(status.loggedIn,true);
+  assert.equal(status.needsReauth,false);
+  assert.equal(auth.getAccessToken(),'fixture');
+});

@@ -1,6 +1,6 @@
 # OpenCluely Phase 3 — Prepaid time, payments and credit management
 
-**Planning baseline** · v1.0.33 · **Next** · [3E — Desktop purchasing, timer and warnings](#sprint-3e) · **Implementation** · 4 of 10 sprints complete
+**Planning baseline** · v1.0.33 · **In progress** · [3E — Desktop purchasing, timer and warnings](#sprint-3e) · **Implementation** · 4 of 10 sprints complete
 
 A customer buys three hours, uses 45 minutes of managed speech, chat and screenshots together, and has **2h 15m** left. They can use that balance on another day or device. Opening Settings, signing in and buying more time cost nothing.
 
@@ -257,14 +257,31 @@ Use the same regular test account on Neon Dev. Check Razorpay Test Mode against 
 
 **Goal — make time, cost and controls visible to the user.**
 
-- [ ] **Mode choice.** Add a persistent **Use my keys** or **Managed** choice to onboarding and Settings, including when both modes are available. Selecting Managed while signed out prompts login. Switching away settles the paid session first. Never upload personal keys or silently switch who pays. Verify the selected mode after restart and account changes.
+#### Sprint 3E verification
+
+- [x] All 94 desktop tests passed. The Windows Electron preview verified two-pack selection, switching a complimentary account to personal keys, and a second account with zero time and no prior history. Browser authentication and payment capture were simulated.
+- [x] Windows Electron loaded onboarding signed out, selected personal mode and opened simulated browser login for Managed. A simulated expired account response displayed the login prompt and sign-in restored the account.
+- [x] The checkout page handled dismissal and enabled retry. An unsuccessful gateway attempt surfaced on Refresh with zero credit. A subsequent captured attempt on that order unlocked Start. The test used simulated Razorpay responses and disposable PostgreSQL.
+- [x] The one-minute warning remained unchanged across a simulated disconnect and session refresh. All 21 update regression checks passed. The last Electron run used DOM assertions because screenshot capture was unavailable.
+- [ ] Repeat with a fresh packaged install, staging login expiry during chat and speech, and actual Razorpay Test Mode cancellation, failure and purchase on a zero-balance account. Repeat keyboard and layout checks on macOS and Linux.
+
+- [x] Windows Electron verified the timer, active and paused controls, all four low-time thresholds with injected snapshots, connection recovery, and Enter on **Use my keys**. The open session settled before personal mode took effect. Selecting Managed while signed out invoked browser login.
+- [x] All 52 server tests passed. The billing overview returned the buyer's paid order and expiry, an empty history for another account and HTTP 401 without authentication.
+
+- [x] [Sprint 3D](https://github.com/siddhantraj756-ui/interview-helper/commit/36a3d18) pushed to dev only.
+- [x] The Electron preview displayed 180 minutes and 60 days, then a simulated successful capture unlocked Start on browser focus without manual refresh. Billing showed the purchase, expiry date and paid order.
+- [x] Recreating the desktop authentication service restored the saved preference. Changing accounts or API environments isolated preferences. An offline API returned promptly and retained the stored login.
+
+#### Implementation checklist
+
+- [x] **Mode choice.** Add a persistent **Use my keys** or **Managed** choice to onboarding and Settings, including when both modes are available. Selecting Managed while signed out prompts login. Switching away settles the paid session first. Never upload personal keys or silently switch who pays. Verify the selected mode after restart and account changes.
 - [ ] **A7 — desktop.** Simulate a short session lifetime in staging. Expire login during chat and cloud speech, verify a clear sign-in prompt and successful recovery. Repeat with an offline API and verify the account is retained without a hanging request.
 - [ ] **A8 — desktop.** Use the 3A non-tester account. Verify that the app offers a clear sign-in or purchase path, displays price, duration and validity before payment, and keeps personal keys usable. Confirm the first successful Razorpay test purchase unlocks **Start session** without a manual refresh. Show remaining validity for any supported legacy plan.
-- [ ] Connect [IPC handlers](src/main/ipc-handlers.js), [preload](preload.js), [main window](src/ui/main-window.js) and [Settings](src/ui/settings-window.js) to the billing APIs. Clear cached data and session credentials on account change.
-- [ ] Show available time, **Start session** and **Buy credits** before starting. During use show compact remaining time, elapsed active time, **Pause**, **Resume** and **End session**. Distinguish microphone mute from billing pause.
-- [ ] Add **Account → Billing & Credits** with purchased, remaining, consumed, reserved and expiring time, pack comparison, top-ups, payment status, history and support. Keep top-up visible for paying accounts.
-- [ ] Open checkout in the browser. Refresh on return, poll pending orders for a bounded period and offer manual refresh. Display clear failure, cancellation, pending and retry states.
-- [ ] Show discreet warnings at 30, 15, 5 and 1 minute as thresholds are crossed. At zero show a recharge action. Avoid repeated alerts on reconnect. Explain connection loss and allow safe session recovery.
+- [x] Connect [IPC handlers](src/main/ipc-handlers.js), [preload](preload.js), the [hub session panel](src/ui/session-panel.js) and [Settings](src/ui/settings-window.js) to the billing APIs. Clear cached data and session credentials on account change.
+- [x] Show available time, **Start session** and **Buy credits** before starting. During use show compact remaining time, elapsed active time, **Pause**, **Resume** and **End session**. Distinguish microphone mute from billing pause.
+- [x] Add **Account → Billing & Credits** with purchased, remaining, consumed, reserved and expiring time, pack comparison, top-ups, payment status, history and support guidance. Show the 20 latest orders. Keep top-up visible for paying accounts.
+- [x] Open checkout in the browser. Refresh on return, poll pending orders for a bounded period and offer manual refresh. Display clear failure, cancellation, pending and retry states.
+- [x] Show discreet warnings at 30, 15, 5 and 1 minute as thresholds are crossed. At zero show a recharge action. Avoid repeated alerts on reconnect. Explain connection loss and allow safe session recovery.
 
 **Done when** a test user can sign in, buy a pack, see the balance, start, pause, resume, top up and end from the desktop. Verify zero balance, no trial offer, complimentary access, account switching and offline behaviour. Check Windows, macOS and Linux layouts and keyboard controls.
 
@@ -354,7 +371,7 @@ Use the same regular test account on Neon Dev. Check Razorpay Test Mode against 
 | 3B | Verified on Neon Dev | [Commit 2c216e4](https://github.com/siddhantraj756-ui/interview-helper/commit/2c216e4ef85cd2141863ff694728c36254c143d8) · [Checkout and webhook results](#sprint-3b-verification). Three purchases, 540 minutes, one grant per order. Trials disabled. All 40 server tests passed. Repeat on deployed staging in 3I. |
 | 3C | Prototype verified locally and on Neon Dev | [Verification results](#sprint-3c-verification) · 46 server tests, 91 desktop tests and 21 update checks passed. Both temporary schemas were removed. The original wallet retained 540 minutes with zero held. Physical sleep and two computers remain in [3I](#sprint-3i). |
 | 3D | Verified locally | [Managed routing and enforcement](#sprint-3d-verification) · provider responses simulated. Staging checks remain in 3I. |
-| 3E | Planned | Desktop experience |
+| 3E | In progress locally | Desktop experience |
 | 3F | Planned | Customer records |
 | 3G | Planned | Admin and refunds |
 | 3H | Planned | Readiness and cost review |

@@ -70,12 +70,57 @@ function sleep(ms) {
 }
 
 class AuthService {
-  constructor({ credentialStore, getApiBaseUrl } = {}) {
+  constructor({ credentialStore, getApiBaseUrl, modeDirectory } = {}) {
     this.credentials = credentialStore;
+    this.modeDirectory = modeDirectory;
+    this.modeKey = null;
+    this.preference = null;
     this.getApiBaseUrl = getApiBaseUrl || (() => process.env.OPENCLUELY_API_URL || 'http://127.0.0.1:8787');
     this._loginAbort = null;
     this.usage = new UsageSession({ request: requestJson, token: () => this.getAccessToken(),
       base: () => this.getApiBaseUrlValue() });
+  }
+
+  loadMode(userId) {
+    const key = crypto.createHash('sha256').update(JSON.stringify([this.getApiBaseUrlValue(), userId])).digest('hex');
+    if (this.modeKey === key) return;
+    this.modeKey = key;
+    this.preference = null;
+    if (!this.modeDirectory) return;
+    const file = require('path').join(this.modeDirectory, key);
+    try {
+      const mode = require('fs').readFileSync(file, 'utf8');
+      if (['managed','personal'].includes(mode)) this.preference = mode;
+    } catch (err) { if (err.code !== 'ENOENT') this.preference = 'managed'; }
+  }
+
+  saveMode(mode) {
+    if (this.modeDirectory && this.modeKey) {
+      const fs = require('fs');
+      fs.mkdirSync(this.modeDirectory, { recursive: true });
+      fs.writeFileSync(require('path').join(this.modeDirectory, this.modeKey), mode);
+    }
+    this.preference = mode;
+  }
+
+  async changeMode(mode) {
+    if (!['personal', 'managed'].includes(mode)) return { error: 'INVALID_MODE' };
+    const token = this.getAccessToken();
+    if (!token && mode === 'managed') return { error: 'AUTH_REQUIRED' };
+    if (!token) this.loadMode(null);
+    if (token && !this.modeKey && !(await this.fetchMe()).ok) return { error: 'ACCOUNT_UNAVAILABLE' };
+    const state = this.usage.snapshot();
+    if (mode === 'personal' && state.owned && ['active','paused'].includes(state.status)) {
+      const ended = await this.usage.send('end');
+      if (ended.error || !['ended','timed_out','exhausted'].includes(ended.status)) return { error:'STOP_UNCONFIRMED' };
+    }
+    if (token !== this.getAccessToken()) return {error:'ACCOUNT_CHANGED'};
+    if (token && mode === 'personal') {
+      const result = await this.usage.send('personal');
+      if (result.error || result.managed || result.requireChoice) return {error:'STOP_UNCONFIRMED'};
+    }
+    this.saveMode(mode);
+    return { ok:true };
   }
 
   getApiBaseUrlValue() {
@@ -97,12 +142,16 @@ class AuthService {
       throw new Error('Missing access token');
     }
     this.usage.reset();
+    this.modeKey = this.preference = null;
+    this.clearEntitlementCache();
     this._checkout = null;
     this.credentials.save({ [TOKEN_KEY]: token.trim() });
   }
 
   clearSession() {
     this.usage.reset();
+    this.modeKey = this.preference = null;
+    this.clearEntitlementCache();
     this._checkout = null;
     this.credentials.save({ [TOKEN_KEY]: null });
   }
@@ -303,15 +352,19 @@ class AuthService {
       };
     }
 
+    if (token !== this.getAccessToken()) return {ok:false,error:'ACCOUNT_CHANGED'};
+    this.loadMode(response.body.id);
     return { ok: true, user: response.body };
   }
 
   async getStatus() {
-    const ping = await this.pingApi();
+    const ping = await this.pingApi({ retries: 1, timeoutMs: 3500 });
     const hasToken = this.isLoggedIn();
     if (!hasToken) {
+      this.loadMode(null);
       this.clearEntitlementCache();
       return {
+        preference: this.preference,
         loggedIn: false,
         sessionPresent: false,
         apiBaseUrl: this.getApiBaseUrlValue(),
@@ -325,7 +378,9 @@ class AuthService {
     // Do not clear the stored session just because /v1/me failed (wrong API URL,
     // server restart, expired short Clerk JWT, etc.). Opening Settings must not
     // log the user out.
-    const me = await this.fetchMe({ clearOnUnauthorized: false });
+    const originalToken = this.getAccessToken();
+    const me = ping.ok ? await this.fetchMe({ clearOnUnauthorized: false })
+      : { ok:false, error:'API_UNREACHABLE', message:'Offline. Your account is still signed in.' };
     if (me.ok && me.user) {
       // Keep entitlement cache in sync so mic/badge can use it without another /me.
       const entitled = !!me.user?.entitlements?.managedAi;
@@ -338,7 +393,7 @@ class AuthService {
         },
       };
     }
-    let availableSeconds, testPlan, refreshFailed = false;
+    let availableSeconds, testPlan, testPlans, overview, refreshFailed = false;
     const testCheckout = ping.body?.testCheckout === true;
     if (me.ok && testCheckout && !me.user?.entitlements?.managedAi) {
       const headers = { Authorization: 'Bearer ' + this.getAccessToken() };
@@ -350,18 +405,23 @@ class AuthService {
         if (result?.body?.status === 'paid' && this._checkout === pending) this._checkout = null;
         if (!result?.ok) refreshFailed = true;
       }
-      const [usage, plans] = await Promise.all([
+      const [usage, history, plans] = await Promise.all([
         this.usage.send('current'),
+        requestJson('GET', base + '/v1/billing/overview', { headers, timeoutMs: 5000 }).catch(() => null),
         requestJson('GET', base + '/v1/billing/plans', { timeoutMs: 5000 }).catch(() => null),
       ]);
       availableSeconds = usage.remainingSeconds;
       if (usage.error || !plans?.ok) refreshFailed = true;
-      if (plans?.ok && plans.body.plans?.length === 1) testPlan = plans.body.plans[0];
+      if (history?.ok) overview = history.body;
+      else refreshFailed = true;
+      testPlans = plans?.ok ? plans.body.plans : [];
+      testPlan = testPlans.find(p => p.id === this._checkout?.planId) || testPlans[0];
     }
+    if (originalToken !== this.getAccessToken()) return this.getStatus();
     const needsReauth = !!(me.needsReauth || me.status === 401);
     return {
       availableSeconds, refreshFailed,
-      testPlan,
+      testPlan, testPlans, overview, preference: this.preference,
       checkoutPending: !!this._checkout?.paymentId,
       monthlyLimit: ping.body?.monthlyLimit,
       testCheckout,
@@ -380,7 +440,17 @@ class AuthService {
     };
   }
 
-  async getManagedAccess({ force = false } = {}) {
+  async getManagedAccess(options = {}) {
+    if (this.preference === 'personal') return {entitled:false,mode:'byok'};
+    const access = await this.resolveAccess(options);
+    if (this.preference === 'personal') return {entitled:false,mode:'byok'};
+    if (this.preference === 'managed' && !access.entitled) {
+      return {...access, mode:'blocked', requiresConsent:true};
+    }
+    return access;
+  }
+
+  async resolveAccess({ force = false } = {}) {
     const usage = this.usage.snapshot();
     if (usage.error === 'AUTH_REQUIRED') return { entitled: false, mode: 'blocked', requiresConsent: true, needsReauth: true };
     if (this.isLoggedIn() && usage.managed) return { entitled: true, mode: 'managed', prepaid: true };
@@ -445,7 +515,7 @@ class AuthService {
     this._entitlementCache = null;
   }
 
-  async startCheckout() {
+  async startCheckout(selectedId) {
     const token = this.getAccessToken();
     if (!token) {
       return { ok: false, error: 'AUTH_REQUIRED', message: 'Log in first' };
@@ -456,10 +526,11 @@ class AuthService {
     try {
       const base = this.getApiBaseUrlValue();
       const catalogue = await requestJson('GET', base + '/v1/billing/plans');
-      if (!catalogue.ok || catalogue.body?.plans?.length !== 1) {
-        return { ok: false, message: 'Test checkout requires one enabled paid pack and Razorpay test credentials.' };
+      if (!catalogue.ok || !catalogue.body?.plans?.length) {
+        return { ok: false, message: 'No test packs available. Refresh and try again.' };
       }
-      const planId = catalogue.body.plans[0].id;
+      const planId = selectedId || catalogue.body.plans[0].id;
+      if (!catalogue.body.plans.some(p => p.id === planId)) return {ok:false,message:'Pack changed. Refresh and try again.'};
       if (this._checkout?.token !== token || this._checkout.base !== base || this._checkout.planId !== planId) {
         this._checkout = { token, base, planId, key: crypto.randomUUID() };
       }

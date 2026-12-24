@@ -57,6 +57,7 @@ async function run() {
   const updates = [];
   const status = { currentVersion: '1.0.33', checkedAt: Date.now(), updateRequired: 'none' };
   registerIpcHandlers({
+    firstRunManager: { getStatus: () => ({}), needsOnboarding: () => true },
     getAppUpdateHardBlock: () => null, getSettings: () => ({ providerStatus: { configured: {} } }),
     saveSettings: () => ({ success: true }), refreshSpeechAvailability: () => false,
     isChatCapableWindow: () => true, isTrustedAppContents: contents => contents === win.webContents,
@@ -69,6 +70,7 @@ async function run() {
       download() { updates.push('download'); status.downloaded = true; },
       install() { updates.push('install'); },
     },
+    providerManager: { getStatus: () => ({configured:{}}) },
     logger: console, authService, sessionManager: { getOptimizedHistory: () => [] },
     cloudSpeechClient: { getStatus: () => ({ isRecording: false }) },
     windowManager: { hubExpanded: true, hubTab: 'settings', getWindow: () => win,
@@ -85,26 +87,82 @@ async function run() {
   const capture = async name => {
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
     await wait(280);
-    fs.writeFileSync(path.join(output, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    for (let n=0; n<5; n++) {
+      try {
+        win.webContents.invalidate();
+        await wait(200);
+        const screenshot = await win.webContents.capturePage();
+        fs.writeFileSync(path.join(output, name + '.png'), screenshot.toPNG());
+        return;
+      } catch (error) {
+        if (!error.message.includes('display surface')) throw error;
+      }
+    }
+    console.warn('Preview unavailable for', name, 'on this display. Continuing DOM checks.');
   };
+  authService.clearSession();
+  await win.loadFile(path.join(root, 'onboarding.html'));
+  await evaluate('document.querySelector("#nextBtn").click()');
+  await until('document.querySelector("#accessMode").offsetWidth > 0');
+  await evaluate('const choice=document.querySelector("#accessMode"); choice.value="personal"; choice.dispatchEvent(new Event("change")); true');
+  for (let i=0; i<50 && authService.preference!=='personal'; i++) await wait(100);
+  assert.equal(authService.preference,'personal');
+  authService.pollLogin = async () => {
+    authService.saveAccessToken(testToken(email));
+    return authService.fetchMe();
+  };
+  await evaluate('document.querySelector("#accessMode").value="managed"; document.querySelector("#accessMode").dispatchEvent(new Event("change"))');
+  await until('document.querySelector("#authStatus").textContent.includes("Signed in")');
+  assert.equal(authService.preference,'managed');
+  assert.equal(opened.length,1);
+  opened.length = 0;
+  console.log('Onboarding signed-out choice and Managed login verified.');
   await win.loadFile(path.join(root, 'index.html'));
   await until('document.querySelector(".usage-card:not([hidden])")?.offsetWidth > 0');
   await evaluate('window.primaryBtn=document.querySelector("[data-control=primary]");window.sessionEnd=document.querySelector("[data-control=end]");true');
   await until('primaryBtn.disabled && primaryBtn.textContent.includes("Start")');
   await capture('empty');
+  await until('document.querySelector(".usage-offer").textContent.includes("180 min")');
+  assert.match(await evaluate('document.querySelector(".usage-offer").textContent'), /60 days/);
   await evaluate('authSubscribeButton.click()');
   await until('authSubscribeButton.textContent === "Reopen checkout" && !authSubscribeButton.disabled');
   assert.equal(opened[0].pathname, '/billing/pay/' + authService._checkout.paymentId);
+  const checkout = await (await fetch(opened[0])).text();
+  // Execute only our inline checkout code with a simulated gateway dismissal.
+  const button = {}, message = {};
+  const browser = {
+    document: { querySelector: id => id === '#pay' ? button : message },
+    Razorpay: class { constructor(options) { this.open = () => options.modal.ondismiss(); } }
+  };
+  browser.window = browser;
+  require('node:vm').runInNewContext(checkout.split('<script>')[1].split('</script>')[0], browser);
+  button.onclick();
+  assert.match(message.textContent,/cancelled/);
+  assert.equal(button.disabled,false);
+  payment.status='failed';
+  await evaluate('authRefreshButton.click()');
+  await until('document.querySelector(".usage-notice").textContent.includes("Payment failed") && !authRefreshButton.disabled');
+  assert.equal(authService.usage.snapshot().remainingSeconds,0);
   await evaluate('authSubscribeButton.click()');
   await until('!authSubscribeButton.disabled');
   assert.equal(opened[1].pathname, opened[0].pathname);
   assert.equal(orders, 1);
   assert.equal(authService.usage.snapshot().remainingSeconds, 0);
-  Object.assign(payment, { status: 'captured', captured: true });
+  Object.assign(payment, { id:'pay_retry', status: 'captured', captured: true });
   Object.assign(order, { status: 'paid', amount_paid: order.amount });
+  await evaluate('window.dispatchEvent(new Event("focus"))');
+  await until('!primaryBtn.disabled && authSubscribeButton.textContent === "Buy test credits" && !authRefreshButton.disabled');
+  await evaluate('document.querySelector(".usage-details summary").click()');
+  await until('document.querySelector("[data-totals]").textContent.includes("3:00:00")');
+  assert.match(await evaluate('document.querySelector("[data-history]").textContent'), /expires.*paid/);
+  await capture('billing');
+  await evaluate('document.querySelector(".usage-details summary").click()');
+  await wait(150);
+  await until('!authRefreshButton.disabled');
   const previousReads = reads;
   assert.ok(await evaluate('authRefreshButton.click(); authRefreshButton.disabled && authRefreshButton.textContent === "Refreshing…"'));
   await until('!primaryBtn.disabled && authSubscribeButton.textContent === "Buy test credits"');
+  await until('!authRefreshButton.disabled');
   assert.ok(reads > previousReads);
   await until('document.querySelector(".account-refresh-note").textContent.startsWith("Last updated")');
   assert.equal(await evaluate('document.querySelector("[data-time=balance]").textContent'), '3:00:00');
@@ -125,6 +183,21 @@ async function run() {
   assert.equal(await evaluate('sessionEnd.getBoundingClientRect().bottom < innerHeight'), true);
   assert.equal(await evaluate('hubSettingsButton.classList.contains("usage-live")'), true);
   await capture('running');
+  const originalSnapshot = authService.usage.snapshot.bind(authService.usage);
+  try {
+    for (const minutes of [30,15,5,1]) {
+      authService.usage.snapshot = () => ({...originalSnapshot(), remainingSeconds: minutes * 60});
+      await until('document.querySelector(".usage-warning").textContent.startsWith("' + minutes + ' min")');
+    }
+    await evaluate('window.warningChanges=0; new MutationObserver(()=>window.warningChanges++).observe(document.querySelector(".usage-warning"),{childList:true}); true');
+    authService.usage.snapshot = () => ({...originalSnapshot(), managed:false, error:'CONNECTION_LOST', remainingSeconds:59});
+    await until('primaryBtn.textContent === "Refresh session"');
+    authService.usage.snapshot = () => ({...originalSnapshot(), remainingSeconds:58});
+    await evaluate('primaryBtn.click()');
+    await until('primaryBtn.textContent === "Pause"');
+    assert.equal(await evaluate('window.warningChanges'),0);
+  } finally { authService.usage.snapshot = originalSnapshot; }
+  await until('document.querySelector(".usage-warning").hidden');
   assert.equal(await evaluate('electronAPI.authGetManagedAccess().then(x => x.mode)'), 'managed');
   await until('connectionModeBadge.textContent === "Managed"');
   const activeId = authService.usage.state.session.id;
@@ -159,6 +232,20 @@ async function run() {
   assert.equal(wallet.available_seconds, 10800 - authService.usage.snapshot().elapsedSeconds);
   await evaluate('primaryBtn.click()');
   await until('primaryBtn.textContent === "Pause"');
+  await evaluate('document.querySelector("[data-choice=personal]").focus()');
+  assert.equal(await evaluate('document.activeElement.dataset.choice'), 'personal');
+  // Hidden preview windows have no OS keyboard focus. Send Enter to this renderer only.
+  win.webContents.debugger.attach();
+  try {
+    for (const type of ['keyDown','keyUp']) {
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
+        {type, key:'Enter', code:'Enter', windowsVirtualKeyCode:13, text:type === 'keyDown' ? '\r' : ''});
+    }
+  } finally { win.webContents.debugger.detach(); }
+  await until('primaryBtn.textContent.includes("Start") && connectionModeBadge.textContent === "BYOK"');
+  assert.equal((await query('SELECT * FROM usage_sessions WHERE ended_at IS NULL')).rowCount,0);
+  await evaluate('primaryBtn.click()');
+  await until('primaryBtn.textContent === "Pause"');
   await evaluate('authLogoutButton.click()');
   await until('document.querySelector(".usage-card").hidden && authLoginButton.offsetWidth > 0');
   assert.equal(authService.isLoggedIn(), false);
@@ -168,11 +255,39 @@ async function run() {
     token = testToken(email);
     return authService.fetchMe();
   };
-  await evaluate('authLoginButton.click()');
+  await evaluate('document.querySelector("[data-choice=managed]").click()');
   await until('authLogoutButton.offsetWidth > 0 && !authLoginButton.disabled');
   assert.equal(opened.length, 3);
   assert.equal(authService.isLoggedIn(), true);
   console.log('Verified Log in with simulated browser sign-in.');
+  await until('!authRefreshButton.disabled && !document.querySelector(".usage-card").hidden');
+  await query("INSERT INTO plans(code,revision,name,price_paise,seconds,validity_days,enabled) VALUES ('short',1,'Short pack',50000,3600,30,true)");
+  await evaluate('authRefreshButton.click()');
+  await until('document.querySelector(".usage-packs").options.length === 2');
+  await evaluate('const pack=document.querySelector(".usage-packs"); pack.selectedIndex=0; pack.dispatchEvent(new Event("change")); true');
+  await until('document.querySelector(".usage-offer").textContent.includes("60 min")');
+  assert.equal(await evaluate('authSubscribeButton.dataset.planId === document.querySelector(".usage-packs").value'), true);
+  process.env.FREE_ACCESS_EMAILS = email;
+  await evaluate('authRefreshButton.click()');
+  await until('document.querySelector(".usage-card").hidden && !authRefreshButton.disabled');
+  assert.equal((await authService.getManagedAccess()).mode, 'managed');
+  await evaluate('document.querySelector("[data-choice=personal]").click()');
+  await until('connectionModeBadge.textContent === "BYOK" && !document.querySelector("[data-choice=managed]").disabled');
+  assert.equal((await authService.getManagedAccess()).mode,'byok');
+  process.env.FREE_ACCESS_EMAILS = '';
+  authService.saveAccessToken(testToken('new-preview@opencluely.test'));
+  await evaluate('authRefreshButton.click()');
+  await until('!document.querySelector(".usage-card").hidden && document.querySelector("[data-history]").textContent.includes("No payments yet")');
+  assert.equal(authService.usage.snapshot().remainingSeconds,0);
+  console.log('Verified pack selection, complimentary mode switching and account isolation.');
+  const fetchMe = authService.fetchMe.bind(authService);
+  authService.fetchMe = async () => ({ok:false,status:401,needsReauth:true,message:'Session expired'});
+  await evaluate('authRefreshButton.click()');
+  await until('authLoginButton.offsetWidth > 0 && planStatus.textContent.includes("Session expired") && !authRefreshButton.disabled');
+  authService.fetchMe = fetchMe;
+  await evaluate('authLoginButton.click()');
+  await until('!authLoginButton.disabled && !document.querySelector(".usage-card").hidden && authStatus.textContent.includes("Signed in")');
+  console.log('Confirmed expired account prompt and reauthentication.');
   await evaluate('appUpdateCheckBtn.click()');
   await until('!appUpdateCheckBtn.disabled && appUpdateSettingsActionBtn.textContent === "Update now" && appUpdateSettingsActionBtn.offsetWidth > 0');
   await evaluate('appUpdateOpenReleaseBtn.click(); appUpdateSettingsActionBtn.click()');

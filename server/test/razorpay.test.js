@@ -86,6 +86,16 @@ test('recover interrupted order creation and grant once across callbacks and web
   assert.equal((await deliver('evt_retry')).json.duplicate, true);
   assert.equal((await post(path + '/refresh', {})).json.status, 'paid');
   assert.deepEqual((await ledger()).map(r => Number(r.available_delta)), [10800]);
+  const overview = (await get('/v1/billing/overview')).json;
+  assert.equal(overview.purchased,10800);
+  assert.equal(overview.consumed,0);
+  assert.equal(overview.expiring[0].seconds,10800);
+  assert.equal(overview.payments[0].status,'paid');
+  const other = await request(ctx.port,'GET','/v1/billing/overview',{headers:{
+    Authorization:'Bearer '+testToken('other@opencluely.test')
+  }});
+  assert.deepEqual(other.json,{purchased:0,consumed:0,expiring:[],payments:[]});
+  assert.equal((await request(ctx.port,'GET','/v1/billing/overview')).status,401);
 });
 
 test('webhook alone fulfills an order while checkout API is offline and survives replay', async t => {

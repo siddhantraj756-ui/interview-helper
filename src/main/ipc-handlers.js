@@ -672,12 +672,27 @@ function registerIpcHandlers(ctrl, deps) {
       }
     });
 
+    ipcMain.handle("account-mode", async (_event, mode) => {
+      const result = await authService.changeMode(mode);
+      if (result.ok) {
+        cloudSpeechClient.clearStatusCache?.();
+        if (mode === "personal" && ctrl._usingCloudSpeech) await ctrl.stopSpeechCapture({flush:false,waitMs:0});
+      }
+      return result;
+    });
+
     ipcMain.handle("usage-session", async (_event, action) => {
-      if (action === "snapshot") return authService.usage.snapshot();
+      if (action === "snapshot") return { ...authService.usage.snapshot(), preference: authService.preference };
       if (!["start", "pause", "resume", "end", "current", "personal"].includes(action)) {
         return { error: "INVALID_ACTION" };
       }
+      if (action === "personal") {
+        const changed = await authService.changeMode("personal");
+        return { ...authService.usage.snapshot(), preference: authService.preference, error: changed.error };
+      }
       const result = await authService.usage.send(action);
+      if (result.managed && (action === "start" || action === "resume")) authService.saveMode('managed');
+      result.preference = authService.preference;
       cloudSpeechClient.clearStatusCache?.();
       if (!result.managed && ctrl._usingCloudSpeech && result.requireChoice) {
         await ctrl.stopSpeechCapture({ flush: false, waitMs: 0 });
@@ -838,10 +853,10 @@ function registerIpcHandlers(ctrl, deps) {
       return { ok: true };
     });
 
-    ipcMain.handle("auth-start-checkout", async () => {
+    ipcMain.handle("auth-start-checkout", async (_event, planId) => {
       try {
         authService.clearEntitlementCache();
-        const result = await authService.startCheckout();
+        const result = await authService.startCheckout(planId);
         if (result?.checkoutUrl) {
           const { shell } = require("electron");
           await shell.openExternal(result.checkoutUrl);

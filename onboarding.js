@@ -215,6 +215,13 @@
 
   // ── Wire up: Managed sign-in on Access step ───────────────────────
   const authLoginBtn = $('#authLoginBtn');
+  const accessMode = $('#accessMode');
+  accessMode?.addEventListener('change', async () => {
+    if (!accessMode.value) return;
+    const result = await window.electronAPI.changeAccountMode(accessMode.value);
+    if (result.error === 'AUTH_REQUIRED') authLoginBtn.click();
+    else if (!result.ok) setAuthStatus('error', 'Could not change mode. Try again.');
+  });
   const authStatus = $('#authStatus');
 
   function setAuthStatus(state_, text) {
@@ -258,6 +265,7 @@
       setAuthStatus('testing', 'Opening browser…');
       try {
         const result = await window.electronAPI.authLogin();
+        if (result?.success && accessMode?.value) await window.electronAPI.changeAccountMode(accessMode.value);
         applyAuthPayload(result);
       } catch (e) {
         applyAuthPayload({ success: false, error: e.message || 'Sign-in failed' });
@@ -273,6 +281,7 @@
 
   if (window.electronAPI && window.electronAPI.authGetStatus) {
     window.electronAPI.authGetStatus().then((s) => {
+      if (accessMode && !accessMode.value && s?.preference) accessMode.value = s.preference;
       if (s && s.loggedIn && s.user) {
         applyAuthPayload({ success: true, user: s.user });
       }
