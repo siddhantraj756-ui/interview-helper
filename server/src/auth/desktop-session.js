@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 
 const TOKEN_PREFIX = 'ocd1';
-const DEFAULT_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
+const DEFAULT_TTL_SECONDS = 60 * 60; // Renew through browser sign-in.
 
 function getSessionSecret() {
   const explicit = String(process.env.DESKTOP_SESSION_SECRET || '').trim();
@@ -21,7 +21,7 @@ function getSessionSecret() {
 function getTtlSeconds() {
   const raw = Number(process.env.DESKTOP_SESSION_TTL_SECONDS || DEFAULT_TTL_SECONDS);
   if (!Number.isFinite(raw) || raw < 60) return DEFAULT_TTL_SECONDS;
-  return Math.floor(raw);
+  return Math.min(DEFAULT_TTL_SECONDS, Math.floor(raw));
 }
 
 function b64url(input) {
@@ -132,7 +132,8 @@ function verifyDesktopSession(token) {
   }
 
   const now = Math.floor(Date.now() / 1000);
-  if (payload.exp && now >= Number(payload.exp)) {
+  const expires = Math.min(payload.exp, payload.iat + getTtlSeconds());
+  if (!Number.isFinite(expires) || now >= expires) {
     throw Object.assign(new Error('Desktop session expired. Please log in again.'), {
       status: 401,
       code: 'AUTH_REQUIRED',
@@ -145,7 +146,7 @@ function verifyDesktopSession(token) {
     sessionId: payload.sid || null,
     email: payload.email || null,
     displayName: payload.name || null,
-    expiresAt: payload.exp ? Number(payload.exp) * 1000 : null,
+    expiresAt: expires * 1000,
   };
 }
 

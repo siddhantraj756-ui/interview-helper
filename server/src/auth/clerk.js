@@ -39,6 +39,7 @@ async function verifyAccessToken(token) {
     return {
       subject: payload.sub,
       sessionId: payload.sid || null,
+      expiresAt: payload.exp * 1000,
     };
   } catch (err) {
     console.error('[auth] verifyToken failed:', err?.message || err);

@@ -519,10 +519,28 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
+    const refreshNote = document.createElement('div');
+    refreshNote.className = 'settings-note account-refresh-note';
+    refreshNote.setAttribute('role', 'status');
+    authRefreshButton?.parentElement.after(refreshNote);
+    const finishRefresh = ok => {
+        if (!authRefreshButton) return;
+        authRefreshButton.disabled = false;
+        authRefreshButton.removeAttribute('aria-busy');
+        authRefreshButton.textContent = ok ? 'Refresh' : 'Retry';
+        refreshNote.textContent = ok ? 'Last updated ' + new Date().toLocaleTimeString()
+            : 'Could not refresh all account details. Check your connection and retry.';
+    };
     let refreshingAccount = false;
     const refreshAuthStatus = async (reopened = false) => {
         if (!window.electronAPI?.authGetStatus || refreshingAccount) return;
         refreshingAccount = true;
+        if (authRefreshButton) {
+            authRefreshButton.disabled = true;
+            authRefreshButton.setAttribute('aria-busy', 'true');
+            authRefreshButton.textContent = 'Refreshing…';
+            refreshNote.textContent = '';
+        }
         try {
             if (authStatusEl && !authStatusEl.textContent) authStatusEl.textContent = 'Checking account…';
             if (window.electronAPI.authClearEntitlementCache) {
@@ -530,7 +548,9 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             const status = await window.electronAPI.authGetStatus();
             renderAuthStatus(status, reopened);
+            finishRefresh(status?.apiReachable && !status.error && !status.refreshFailed);
         } catch (error) {
+            finishRefresh(false);
             console.error('Failed to load auth status', error);
             if (authStatusEl) authStatusEl.textContent = error.message || 'Could not load account status.';
         } finally { refreshingAccount = false; }

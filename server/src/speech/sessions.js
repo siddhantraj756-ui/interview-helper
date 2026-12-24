@@ -16,11 +16,15 @@ function createSpeechSession({ userId, email, prompt = '', history = [], skill =
     language: language || 'en-US',
     createdAt: Date.now(),
     expiresAt: Date.now() + SESSION_TTL_MS,
+    renew() {
+      if (!this.closed && Date.now() < this.expiresAt) this.expiresAt = Date.now() + SESSION_TTL_MS;
+    },
     lastTranscript: '',
     pendingUtterance: '',
     utteranceTimer: null,
     llmBusy: false,
     closed: false,
+    controller: new AbortController(),
     recognizer: null,
     send: null,
   };
@@ -42,6 +46,9 @@ async function destroySpeechSession(id) {
   const session = sessions.get(id);
   if (!session) return;
   session.closed = true;
+  session.dispose?.();
+  session.controller?.abort();
+  session.disconnect?.();
   if (session.utteranceTimer) {
     clearTimeout(session.utteranceTimer);
     session.utteranceTimer = null;

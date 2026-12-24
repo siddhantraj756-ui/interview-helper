@@ -55,3 +55,18 @@
   .usage-card .btn { width: 100%; }
   .usage-clocks { gap: 6px; }
 }
+#authRefreshButton[aria-busy="true"]::before {
+  content: "";
+  width: .8em;
+  height: .8em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  margin-right: 6px;
+  animation: account-spin .8s linear infinite;
+}
+@keyframes account-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  #authRefreshButton[aria-busy="true"]::before { animation: none; }
+}
+.account-refresh-note:not(:empty) { margin-top: 8px; }

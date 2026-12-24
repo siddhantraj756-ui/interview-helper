@@ -281,11 +281,17 @@ class AuthService {
     if (!response.ok) {
       // Never wipe the stored session from a status poll. Only AI/speech
       // callers pass clearOnUnauthorized=true for a confirmed auth failure.
-      if (response.status === 401 && clearOnUnauthorized) {
+      if (response.status === 401 && token === this.getAccessToken()) {
+        clearTimeout(this.usage.timer);
+        this.usage.stopIntent = 'end';
+        this.usage.error = 'AUTH_REQUIRED';
+        this.clearEntitlementCache();
+      }
+      if (response.status === 401 && clearOnUnauthorized && token === this.getAccessToken()) {
         this.clearSession();
         this.clearEntitlementCache();
       }
-      const isAuth = response.status === 401 || response.status === 403;
+      const isAuth = response.status === 401;
       return {
         ok: false,
         status: response.status,
@@ -332,7 +338,7 @@ class AuthService {
         },
       };
     }
-    let availableSeconds, testPlan;
+    let availableSeconds, testPlan, refreshFailed = false;
     const testCheckout = ping.body?.testCheckout === true;
     if (me.ok && testCheckout && !me.user?.entitlements?.managedAi) {
       const headers = { Authorization: 'Bearer ' + this.getAccessToken() };
@@ -342,19 +348,22 @@ class AuthService {
         const result = await requestJson('POST', base + '/v1/billing/payments/' + pending.paymentId + '/refresh',
           { headers, timeoutMs: 5000 }).catch(() => null);
         if (result?.body?.status === 'paid' && this._checkout === pending) this._checkout = null;
+        if (!result?.ok) refreshFailed = true;
       }
       const [usage, plans] = await Promise.all([
         this.usage.send('current'),
         requestJson('GET', base + '/v1/billing/plans', { timeoutMs: 5000 }).catch(() => null),
       ]);
       availableSeconds = usage.remainingSeconds;
+      if (usage.error || !plans?.ok) refreshFailed = true;
       if (plans?.ok && plans.body.plans?.length === 1) testPlan = plans.body.plans[0];
     }
-    const needsReauth = !!(me.needsReauth || me.status === 401 || me.status === 403);
+    const needsReauth = !!(me.needsReauth || me.status === 401);
     return {
-      availableSeconds,
+      availableSeconds, refreshFailed,
       testPlan,
       checkoutPending: !!this._checkout?.paymentId,
+      monthlyLimit: ping.body?.monthlyLimit,
       testCheckout,
       loggedIn: !!me.ok || hasToken,
       sessionPresent: hasToken,
@@ -372,6 +381,10 @@ class AuthService {
   }
 
   async getManagedAccess({ force = false } = {}) {
+    const usage = this.usage.snapshot();
+    if (usage.error === 'AUTH_REQUIRED') return { entitled: false, mode: 'blocked', requiresConsent: true, needsReauth: true };
+    if (this.isLoggedIn() && usage.managed) return { entitled: true, mode: 'managed', prepaid: true };
+    if (usage.requireChoice) return { entitled: false, mode: 'blocked', requiresConsent: true };
     if (!this.isLoggedIn()) {
       return { entitled: false, mode: 'byok', user: null };
     }
@@ -388,7 +401,6 @@ class AuthService {
       const isAuthFailure = !!(
         me.needsReauth
         || me.status === 401
-        || me.status === 403
         || me.error === 'AUTH_REQUIRED'
       );
       const isApiUnreachable = me.error === 'API_UNREACHABLE' || me.apiReachable === false;

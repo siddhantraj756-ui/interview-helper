@@ -40,7 +40,8 @@ async function getActiveSubscription(userId) {
     `SELECT id, plan_code, status, period_start, period_end, cancel_at_period_end, updated_at
      FROM subscriptions
      WHERE user_id = $1
-       AND status IN ('active', 'past_due')
+       AND (status = 'past_due' OR
+            (status = 'active' AND period_start <= NOW() AND period_end > NOW()))
      ORDER BY
        CASE WHEN status = 'active' THEN 0 ELSE 1 END,
        updated_at DESC
@@ -62,10 +63,12 @@ function complimentarySubscription() {
   };
 }
 
-function toPublicUser(user, subscription, profile = {}) {
+function toPublicUser(user, subscription, profile = {}, now = Date.now()) {
   const free = hasFreeAccess(user.email);
   const effective = free ? complimentarySubscription() : subscription;
-  const managedAi = free || effective?.status === 'active';
+  const managedAi = free || (effective?.status === 'active' &&
+    effective.period_start != null && effective.period_end != null &&
+    +new Date(effective.period_start) <= now && now < +new Date(effective.period_end));
 
   return {
     id: user.id,

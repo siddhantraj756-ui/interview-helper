@@ -76,6 +76,7 @@ async function runManagedLlm(session, text) {
     return;
   }
 
+  let release;
   session.llmBusy = true;
   if (!session.closed) {
     send(session, { type: 'llm_start', text: raw, skill: session.skill });
@@ -83,12 +84,16 @@ async function runManagedLlm(session, text) {
 
   try {
     if (session.closed) return;
+    if (session.checkAccess && !await session.checkAccess()) {
+      throw Object.assign(Error('Managed access ended'), {code: 'ENTITLEMENT_REQUIRED', expose: true});
+    }
+    release = require('../usage/limits').acquire(session.userId);
     await assertWithinLimit(session.userId);
     if (session.closed) return;
     const prompt = buildSpeechAwarePrompt(session.prompt);
     const result = await generateManagedText(
       {
-        prompt,
+        signal: session.controller?.signal, prompt,
         history: session.history,
         text: wrapSpeechTranscriptForLlm(raw),
       },
@@ -124,6 +129,7 @@ async function runManagedLlm(session, text) {
       });
     }
   } finally {
+    release?.();
     session.llmBusy = false;
     // A follow-up fragment may have arrived while answering; flush after a gap.
     if (!session.closed && session.autoRespond && normalizeTranscript(session.pendingUtterance)) {
@@ -161,6 +167,7 @@ async function attachRecognizer(session) {
   const maxPendingBytes = 16000 * 2 * 4; // ~4s of PCM16 mono @ 16kHz
   let azureReady = false;
 
+  require('../usage/limits').counts.azure++;
   const recognizer = createAzureRecognizer({
     language: session.language,
     onInterim: (text) => onSpeechInterim(session, text),

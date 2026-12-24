@@ -154,9 +154,10 @@ async function requestSse(method, urlString, options = {}) {
 }
 
 class ManagedAiClient {
-  constructor({ getApiBaseUrl, getAccessToken, onUnauthorized = null, onUpdateRequired }) {
+  constructor({ getApiBaseUrl, getAccessToken, getSessionHeaders = () => ({}), onUnauthorized = null, onUpdateRequired }) {
     this.getApiBaseUrl = getApiBaseUrl;
     this.getAccessToken = getAccessToken;
+    this.getSessionHeaders = getSessionHeaders;
     this.onUnauthorized = onUnauthorized;
     this.onUpdateRequired = onUpdateRequired;
   }
@@ -185,7 +186,7 @@ class ManagedAiClient {
         bodyObj.mimeType = mimeType || 'image/png';
       }
       result = await requestSse('POST', `${this.baseUrl}/v1/ai/responses`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { ...this.getSessionHeaders(), Authorization: `Bearer ${token}` },
         bodyObj,
         signal,
         onEvent: (event) => {

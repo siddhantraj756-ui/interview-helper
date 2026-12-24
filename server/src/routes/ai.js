@@ -1,6 +1,6 @@
 const express = require('express');
 const { requireAuth } = require('../middleware/requireAuth');
-const { getActiveSubscription, toPublicUser } = require('../users/service');
+const { managedAccess, monitor } = require('../usage/access');
 const { assertWithinLimit, incrementUsage } = require('../usage/service');
 const { generateManagedText, isPlatformAiConfigured } = require('../providers/platform');
 
@@ -12,8 +12,7 @@ function writeSse(res, event) {
 
 router.get('/status', requireAuth, async (req, res, next) => {
   try {
-    const subscription = await getActiveSubscription(req.auth.user.id);
-    const me = toPublicUser(req.auth.user, subscription, req.auth.profile);
+    const me = await managedAccess(req.auth, req.headers);
     res.json({
       platformAiConfigured: isPlatformAiConfigured(),
       entitlements: me.entitlements,
@@ -25,8 +24,7 @@ router.get('/status', requireAuth, async (req, res, next) => {
 });
 
 router.post('/responses', requireAuth, async (req, res) => {
-  const subscription = await getActiveSubscription(req.auth.user.id);
-  const me = toPublicUser(req.auth.user, subscription, req.auth.profile);
+  const me = await managedAccess(req.auth, req.headers);
 
   if (!me.entitlements.managedAi) {
     return res.status(403).json({
@@ -60,6 +58,10 @@ router.post('/responses', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'INVALID_REQUEST', message: 'text or imageBase64 is required' });
   }
 
+  let release;
+  try { release = require('../usage/limits').acquire(req.auth.user.id); }
+  catch (err) { return res.status(429).json({ error: err.code, message: err.message }); }
+  res.once('close', release);
   const prompt = String(req.body?.prompt || '');
   const history = Array.isArray(req.body?.history) ? req.body.history : [];
   const skill = String(req.body?.skill || 'interview');
@@ -86,10 +88,13 @@ router.post('/responses', requireAuth, async (req, res) => {
     hasImage: !!imageBase64,
   });
 
+  const controller = new AbortController();
+  const dispose = monitor(req.auth, req.headers, me, () => { controller.abort(); res.end(); });
+  res.once('close', () => { dispose(); controller.abort(); });
   try {
     const result = await generateManagedText(
       {
-        prompt,
+        signal: controller.signal, prompt,
         history,
         text: text || (imageBase64
           ? 'An image is attached. Read the interview/technical question from the image and answer it directly. Do not ask the user to re-upload or type the question.'
@@ -112,6 +117,7 @@ router.post('/responses', requireAuth, async (req, res) => {
     });
     res.end();
   } catch (err) {
+    if (controller.signal.aborted) return;
     writeSse(res, {
       type: 'error',
       error: err.code || 'PROVIDER_ERROR',

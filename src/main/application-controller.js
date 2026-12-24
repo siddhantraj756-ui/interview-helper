@@ -108,12 +108,14 @@ function handleManagedAuthExpired(message) {
 const managedAiClient = new ManagedAiClient({
   getApiBaseUrl: () => authService.getApiBaseUrlValue(),
   getAccessToken: () => authService.getAccessToken(),
+  getSessionHeaders: () => authService.usage.managedHeaders(),
   onUnauthorized: handleManagedAuthExpired,
   onUpdateRequired: (policy) => appUpdateService.applyRequiredUpdate(policy),
 });
 const cloudSpeechClient = new CloudSpeechClient({
   getApiBaseUrl: () => authService.getApiBaseUrlValue(),
   getAccessToken: () => authService.getAccessToken(),
+  getSessionHeaders: () => authService.usage.managedHeaders(),
   onUnauthorized: handleManagedAuthExpired,
   onUpdateRequired: (policy) => appUpdateService.applyRequiredUpdate(policy),
 });
@@ -1159,6 +1161,9 @@ class ApplicationController {
       } catch (_) { /* ignore if already idle */ }
 
       const useCloud = await this.shouldUseCloudSpeech();
+      if (!useCloud && authService.usage.snapshot().requireChoice) {
+        return { success: false, isRecording: false, error: "Managed speech unavailable. Resume or choose personal keys in Account." };
+      }
       const hardBlock = this.getAppUpdateHardBlock();
       if (hardBlock) return { ...hardBlock, success: false, isRecording: false };
       this._systemAudioCaptureArmed = true;
@@ -1206,6 +1211,10 @@ class ApplicationController {
           }
           if (!this._systemAudioCaptureArmed) {
             return { success: false, isRecording: false, requestId: captureRequestId };
+          }
+          if (authService.usage.snapshot().requireChoice) {
+            this._releaseSpeechAudioCapture();
+            return { success: false, isRecording: false, error: err.message };
           }
           logger.warn("Cloud speech unavailable, falling back to local speech", {
             error: err.message,

@@ -54,10 +54,11 @@ function requestJson(method, urlString, { headers = {}, bodyObj } = {}) {
 }
 
 class CloudSpeechClient extends EventEmitter {
-  constructor({ getApiBaseUrl, getAccessToken, onUnauthorized = null, onUpdateRequired }) {
+  constructor({ getApiBaseUrl, getAccessToken, getSessionHeaders = () => ({}), onUnauthorized = null, onUpdateRequired }) {
     super();
     this.getApiBaseUrl = getApiBaseUrl;
     this.getAccessToken = getAccessToken;
+    this.getSessionHeaders = getSessionHeaders;
     this.onUnauthorized = onUnauthorized;
     this.onUpdateRequired = onUpdateRequired;
     this.isRecording = false;
@@ -100,7 +101,7 @@ class CloudSpeechClient extends EventEmitter {
     }
     try {
       const res = await requestJson('GET', `${this.getApiBaseUrlValue()}/v1/speech/status`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { ...this.getSessionHeaders(), Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
         if (res.status === 426) this.onUpdateRequired?.(res.body);
@@ -221,7 +222,7 @@ class CloudSpeechClient extends EventEmitter {
     let created;
     try {
       created = await requestJson('POST', `${apiBase}/v1/speech/sessions`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { ...this.getSessionHeaders(), Authorization: `Bearer ${token}` },
         bodyObj: { prompt, history, skill, autoRespond, language },
       });
     } catch (err) {
@@ -252,7 +253,7 @@ class CloudSpeechClient extends EventEmitter {
       await new Promise((resolve, reject) => {
         let settled = false;
         const ws = new WebSocket(wsUrl, {
-          headers: { ...clientVersionHeaders(), Authorization: `Bearer ${token}` },
+          headers: { ...clientVersionHeaders(), ...this.getSessionHeaders(), Authorization: `Bearer ${token}` },
         });
         this.ws = ws;
 

@@ -20,7 +20,7 @@ function handle(action) {
   return async (req, res, next) => {
     try {
       const user = req.auth.user;
-      if (action === 'start' || action === 'resume') {
+      if (['start','resume','heartbeat'].includes(action)) {
         const sub = await getActiveSubscription(user.id);
         if (hasFreeAccess(user.email) || sub?.status === 'active') {
           return res.status(403).json({ error: 'ALREADY_COVERED' });

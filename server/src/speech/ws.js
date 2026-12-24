@@ -2,7 +2,7 @@ const { WebSocketServer } = require('ws');
 const { resolveAuthFromToken } = require('../auth/resolveAuth');
 const { compareSemver, evaluateClientVersion } = require('../config/app-version');
 const { requiredUpdateBody } = require('../middleware/require-min-client');
-const { getActiveSubscription, toPublicUser } = require('../users/service');
+const { managedAccess, monitor } = require('../usage/access');
 const { getSpeechSession, destroySpeechSession } = require('./sessions');
 const { attachRecognizer, handleControlMessage } = require('./pipeline');
 const { isAzureSpeechConfigured } = require('./azure-recognizer');
@@ -68,8 +68,7 @@ function attachSpeechWebSocket(server) {
         return;
       }
 
-      const subscription = await getActiveSubscription(auth.user.id);
-      const me = toPublicUser(auth.user, subscription, auth.profile);
+      const me = await managedAccess(auth, req.headers);
       if (!me.entitlements.managedAi) {
         socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
         socket.destroy();
@@ -77,13 +76,20 @@ function attachSpeechWebSocket(server) {
       }
 
       const session = getSpeechSession(sessionId);
-      if (!session || session.userId !== auth.user.id) {
+      if (!session || session.connected || session.lease !== me.lease || session.userId !== auth.user.id) {
         socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
       }
 
       wss.handleUpgrade(req, socket, head, (ws) => {
+        session.checkAccess = async () => {
+          const current = await managedAccess(auth, req.headers);
+          return current.entitlements.managedAi && current.lease === session.lease;
+        };
+        session.connected = true;
+        session.dispose = monitor(auth, req.headers, me, () => { void destroySpeechSession(session.id); }, () => session.renew());
+        session.disconnect = () => ws.terminate();
         wss.emit('connection', ws, req, session);
       });
     } catch (err) {
@@ -117,7 +123,8 @@ function attachSpeechWebSocket(server) {
 
     ws.on('message', async (data, isBinary) => {
       try {
-        if (isBinary || Buffer.isBuffer(data)) {
+        if (session.closed) return;
+        if (isBinary) {
           const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
           if (acceptMessages && session.recognizer) {
             session.recognizer.write(buf);

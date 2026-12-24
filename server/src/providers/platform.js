@@ -21,7 +21,7 @@ function getPreferredPlatformProvider() {
   return null;
 }
 
-async function streamOpenAiText({ prompt, history = [], text, imageBase64 = null, mimeType = 'image/png', onDelta }) {
+async function streamOpenAiText({ prompt, history = [], text, imageBase64 = null, mimeType = 'image/png', signal, onDelta }) {
   const apiKey = getPlatformOpenAiKey();
   if (!apiKey) throw Object.assign(new Error('OPENAI_API_KEY is not configured on the server'), { status: 503, code: 'PROVIDER_UNAVAILABLE', expose: true });
 
@@ -55,6 +55,7 @@ async function streamOpenAiText({ prompt, history = [], text, imageBase64 = null
     input.push({ role: 'user', content: text });
   }
 
+  require('../usage/limits').counts.openai++;
   const response = await fetch('https://api.openai.com/v1/responses', {
     method: 'POST',
     headers: {
@@ -69,7 +70,7 @@ async function streamOpenAiText({ prompt, history = [], text, imageBase64 = null
       stream: true,
       store: false,
     }),
-    signal: AbortSignal.timeout(Number(process.env.AI_TIMEOUT_MS || 90000)),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(Number(process.env.AI_TIMEOUT_MS || 90000))]) : AbortSignal.timeout(Number(process.env.AI_TIMEOUT_MS || 90000)),
   });
 
   if (!response.ok) {
@@ -116,7 +117,7 @@ async function streamOpenAiText({ prompt, history = [], text, imageBase64 = null
   };
 }
 
-async function streamGeminiText({ prompt, history = [], text, imageBase64 = null, mimeType = 'image/png', onDelta }) {
+async function streamGeminiText({ prompt, history = [], text, imageBase64 = null, mimeType = 'image/png', signal, onDelta }) {
   const apiKey = getPlatformGeminiKey();
   if (!apiKey) throw Object.assign(new Error('GEMINI_API_KEY is not configured on the server'), { status: 503, code: 'PROVIDER_UNAVAILABLE', expose: true });
 
@@ -146,6 +147,7 @@ async function streamGeminiText({ prompt, history = [], text, imageBase64 = null
   contents.push({ role: 'user', parts: userParts });
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+  require('../usage/limits').counts.gemini++;
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -154,7 +156,7 @@ async function streamGeminiText({ prompt, history = [], text, imageBase64 = null
       contents,
       generationConfig: { maxOutputTokens: Number(process.env.AI_MAX_OUTPUT_TOKENS || 8192) },
     }),
-    signal: AbortSignal.timeout(Number(process.env.AI_TIMEOUT_MS || 90000)),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(Number(process.env.AI_TIMEOUT_MS || 90000))]) : AbortSignal.timeout(Number(process.env.AI_TIMEOUT_MS || 90000)),
   });
 
   if (!response.ok) {
@@ -219,6 +221,7 @@ async function generateManagedText(payload, onDelta) {
       return await streamOpenAiText({ ...payload, onDelta });
     } catch (err) {
       console.error('[managed-ai] OpenAI failed, trying Gemini fallback:', err.message);
+      if (payload.signal?.aborted) throw err;
       if (getPlatformGeminiKey()) return streamGeminiText({ ...payload, onDelta });
       throw err;
     }

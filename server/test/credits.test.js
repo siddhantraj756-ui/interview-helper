@@ -87,19 +87,23 @@ test('sign-in grants no trial minutes and complimentary access stays independent
   }
 });
 
-test('Phase 2 fixtures expose stale active access at and after expiry for 3D', async () => {
+test('legacy coverage begins at period start and stops at expiry even when active', async () => {
   const user = await account();
-  const end = new Date('2026-01-01T00:00:00Z');
+  const end = new Date(Date.now() + 60000);
   await query(`INSERT INTO subscriptions(user_id,plan_code,status,period_start,period_end)
     VALUES ($1,'legacy','active',$2,$3)`, [user.id, new Date(end.getTime() - 86400000), end]);
   const sub = await getActiveSubscription(user.id);
   for (const offset of [-1, 0, 1]) {
     const at = new Date(end.getTime() + offset);
     const expected = at < sub.period_end;
-    // Characterize the current status-only policy. Replace with expected in 3D.
-    const actual = toPublicUser(user, sub).entitlements.managedAi;
-    assert.equal(actual !== expected, offset >= 0);
+    const access = toPublicUser(user, sub, {}, +at).entitlements;
+    assert.equal(access.managedAi, expected);
+    assert.equal(access.managedSpeech, expected);
   }
+  assert.equal(toPublicUser(user, sub, {}, +sub.period_start - 1).entitlements.managedAi, false);
+  assert.equal(toPublicUser(user, sub, {}, +sub.period_start).entitlements.managedAi, true);
+  await query("UPDATE subscriptions SET period_end=NOW() WHERE user_id=$1", [user.id]);
+  assert.equal(await getActiveSubscription(user.id), null);
   for (const status of ['past_due', 'canceled']) {
     await query('UPDATE subscriptions SET status=$2 WHERE user_id=$1', [user.id, status]);
     assert.equal(toPublicUser(user, await getActiveSubscription(user.id)).entitlements.managedAi, false);

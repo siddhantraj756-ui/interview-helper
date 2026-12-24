@@ -24,7 +24,9 @@ test('cloud speech before and after the mandatory desktop upgrade', { timeout: 3
   });
   const users = require('../src/users/service');
   t.mock.method(users, 'upsertUser', async ({ email }) => ({ id: 'local-user', email }));
-  t.mock.method(users, 'getActiveSubscription', async () => ({ status: 'active' }));
+  t.mock.method(users, 'getActiveSubscription', async () => ({
+    status: 'active', period_start: new Date(Date.now() - 60000), period_end: new Date(Date.now() + 60000),
+  }));
   t.mock.method(require('../src/speech/azure-recognizer'), 'createAzureRecognizer', () => ({
     start() {}, stop() {}, write() {},
   }));

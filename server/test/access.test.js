@@ -69,7 +69,7 @@ describe('free access + entitlements', () => {
           plan_code: 'pro',
           status: 'active',
           period_start: new Date(),
-          period_end: new Date(),
+          period_end: new Date(Date.now() + 60000),
           cancel_at_period_end: false,
         },
         {}

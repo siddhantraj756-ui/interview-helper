@@ -90,6 +90,7 @@ class ProviderManager {
     if (!this.managedAiClient || !this.getManagedAccess) return null;
 
     const access = await this.getManagedAccess();
+    if (access?.requiresConsent) throw Error('Resume managed access or choose Use personal keys in Account.');
     if (!access?.entitled) return null;
 
     options.onRequestStart?.('OpenCluely Managed');
@@ -171,15 +172,8 @@ class ProviderManager {
   }
 
   async _run(textRequest, options) {
-    try {
-      const managed = await this._tryManaged(textRequest, options);
-      if (managed) return managed;
-    } catch (error) {
-      const code = error?.code || '';
-      if (error?.name === 'AbortError' || code === 'ABORT_ERR') throw error;
-      // Fall through to BYOK only for auth/entitlement problems; provider failures stay visible.
-      if (!['AUTH_REQUIRED', 'ENTITLEMENT_REQUIRED'].includes(code)) throw error;
-    }
+    const managed = await this._tryManaged(textRequest, options);
+    if (managed) return managed;
 
     const providers = [];
     const openaiKey = usableKey(this.credentials?.get('openai')) || usableKey(process.env.OPENAI_API_KEY);

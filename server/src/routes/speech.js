@@ -1,6 +1,6 @@
 const express = require('express');
 const { requireAuth } = require('../middleware/requireAuth');
-const { getActiveSubscription, toPublicUser } = require('../users/service');
+const { managedAccess, monitor } = require('../usage/access');
 const { isAzureSpeechConfigured } = require('../speech/azure-recognizer');
 const { isPlatformAiConfigured } = require('../providers/platform');
 const { createSpeechSession, destroySpeechSessionsForUser } = require('../speech/sessions');
@@ -9,8 +9,7 @@ const router = express.Router();
 
 router.get('/status', requireAuth, async (req, res, next) => {
   try {
-    const subscription = await getActiveSubscription(req.auth.user.id);
-    const me = toPublicUser(req.auth.user, subscription, req.auth.profile);
+    const me = await managedAccess(req.auth, req.headers);
     res.json({
       azureSpeechConfigured: isAzureSpeechConfigured(),
       platformAiConfigured: isPlatformAiConfigured(),
@@ -26,8 +25,7 @@ router.get('/status', requireAuth, async (req, res, next) => {
 });
 
 router.post('/sessions', requireAuth, async (req, res) => {
-  const subscription = await getActiveSubscription(req.auth.user.id);
-  const me = toPublicUser(req.auth.user, subscription, req.auth.profile);
+  const me = await managedAccess(req.auth, req.headers);
 
   if (!me.entitlements.managedAi) {
     return res.status(403).json({
@@ -70,6 +68,7 @@ router.post('/sessions', requireAuth, async (req, res) => {
     language,
   });
 
+  session.lease = me.lease;
   const publicBase = String(process.env.PUBLIC_API_URL || `http://127.0.0.1:${process.env.PORT || 8787}`).replace(/\/$/, '');
   const wsBase = publicBase.replace(/^http/, 'ws');
 

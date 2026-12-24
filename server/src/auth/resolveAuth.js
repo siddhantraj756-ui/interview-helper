@@ -37,7 +37,7 @@ async function resolveAuthFromToken(token) {
     };
   }
 
-  // Long-lived desktop sessions minted at Clerk handoff (preferred for Electron).
+  // Short-lived desktop sessions minted at Clerk handoff (preferred for Electron).
   if (isDesktopSessionToken(raw)) {
     const session = verifyDesktopSession(raw);
     const user = await upsertUser({
@@ -53,6 +53,7 @@ async function resolveAuthFromToken(token) {
     }
     return {
       subject: session.subject,
+      expiresAt: session.expiresAt,
       sessionId: session.sessionId,
       user,
       profile: {
@@ -82,6 +83,7 @@ async function resolveAuthFromToken(token) {
   return {
     subject: identity.subject,
     sessionId: identity.sessionId,
+    expiresAt: identity.expiresAt,
     user,
     profile,
   };

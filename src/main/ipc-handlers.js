@@ -674,10 +674,15 @@ function registerIpcHandlers(ctrl, deps) {
 
     ipcMain.handle("usage-session", async (_event, action) => {
       if (action === "snapshot") return authService.usage.snapshot();
-      if (!["start", "pause", "resume", "end", "current"].includes(action)) {
+      if (!["start", "pause", "resume", "end", "current", "personal"].includes(action)) {
         return { error: "INVALID_ACTION" };
       }
-      return authService.usage.send(action);
+      const result = await authService.usage.send(action);
+      cloudSpeechClient.clearStatusCache?.();
+      if (!result.managed && ctrl._usingCloudSpeech && result.requireChoice) {
+        await ctrl.stopSpeechCapture({ flush: false, waitMs: 0 });
+      }
+      return result;
     });
 
     ipcMain.handle("auth-get-status", async () => {

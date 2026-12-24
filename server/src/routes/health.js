@@ -10,6 +10,7 @@ const router = express.Router();
  */
 router.get('/healthz', (_req, res) => {
   res.json({
+    monthlyLimit: require('../usage/service').getMonthlyLimit(),
     testCheckout: isRazorpayConfigured(),
     ok: true,
     service: 'opencluely-api',

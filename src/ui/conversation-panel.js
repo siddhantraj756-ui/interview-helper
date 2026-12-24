@@ -256,7 +256,12 @@
 
       function setConnectionModeBadge(mode, { speech = false } = {}) {
         if (!connectionModeBadge) return;
-        const resolved = resolveModeLabel(mode);
+        if (sessionMode === 'blocked') {
+          connectionModeBadge.dataset.mode = 'blocked';
+          connectionModeBadge.textContent = 'Managed off';
+          return;
+        }
+        const resolved = sessionMode === 'managed' ? 'managed' : resolveModeLabel(mode);
         const listeningNow = speech || isRecording || isCaptureStarting || isCapturePreparing;
         connectionModeBadge.dataset.mode = resolved;
         connectionModeBadge.dataset.speechMode = listeningNow ? activeSpeechMode : '';
@@ -275,6 +280,16 @@
         }
         connectionModeBadge.removeAttribute('title');
       }
+
+      let sessionMode;
+      window.addEventListener('usage-mode', ({ detail }) => {
+        if (sessionMode === detail) return;
+        sessionMode = detail;
+        accountManaged = detail === 'managed';
+        activeResponseMode = accountManaged ? 'managed' : 'byok';
+        setConnectionModeBadge(activeResponseMode, { speech: isRecording });
+        if (detail === 'blocked' && connectionModeBadge) connectionModeBadge.textContent = 'Managed off';
+      });
 
       async function refreshAccountMode({ retry = true } = {}) {
         try {
@@ -303,7 +318,7 @@
             setConnectionModeBadge('byok', { speech: isRecording });
             return;
           }
-          const managed = !!(
+          const managed = sessionMode === 'managed' || !!(
             entitlements.managedAi
             || entitlements.complimentary
             || entitlements.managedSpeech

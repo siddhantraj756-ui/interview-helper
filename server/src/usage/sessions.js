@@ -18,7 +18,8 @@ function createUsageService({ clock = serverClock } = {}) {
         (action !== 'start' && (!Number.isSafeInteger(revision) || revision < 0)))) {
       reject('INVALID_SESSION_REQUEST', 400);
     }
-    return credits.withSessionWallet(userId, async (db, now, apply, expireDue) => {
+    let revoked;
+    const result = await credits.withSessionWallet(userId, async (db, now, apply, expireDue) => {
       const one = async (sql, params) => (await db.query(sql, params)).rows[0];
       let s = await one('SELECT * FROM usage_sessions WHERE user_id=$1 AND ended_at IS NULL FOR UPDATE', [userId]);
 
@@ -36,6 +37,7 @@ function createUsageService({ clock = serverClock } = {}) {
       }
 
       async function save(state, held = 0, until = null) {
+        if (state !== 'active') revoked = s.id;
         const reservation = held ? 'session:' + s.id + ':' + (s.revision + 1) : null;
         if (held) await apply({ kind: 'reserve', operationId: reservation, seconds: held });
         s = await one(`UPDATE usage_sessions SET status=$2,revision=revision+1,device_id=$3,
@@ -126,6 +128,8 @@ function createUsageService({ clock = serverClock } = {}) {
       } else reject('INVALID_TRANSITION');
       return result();
     });
+    if (revoked) require('./access').revoke(revoked);
+    return result;
   }
 
   async function cleanup() {

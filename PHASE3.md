@@ -1,6 +1,6 @@
 # OpenCluely Phase 3 — Prepaid time, payments and credit management
 
-**Planning baseline** · v1.0.33 · **Next** · [3D — Managed feature enforcement](#sprint-3d) · **Implementation** · 3 of 10 sprints complete
+**Planning baseline** · v1.0.33 · **Next** · [3E — Desktop purchasing, timer and warnings](#sprint-3e) · **Implementation** · 4 of 10 sprints complete
 
 A customer buys three hours, uses 45 minutes of managed speech, chat and screenshots together, and has **2h 15m** left. They can use that balance on another day or device. Opening Settings, signing in and buying more time cost nothing.
 
@@ -35,7 +35,7 @@ The example prices and policies below are **proposals**. Use them as test fixtur
 - [ ] **Before publishing prices** approve the live catalogue and tax treatment. Revisit trials only after session metering and access enforcement are verified, with explicit eligibility, cost limits and duplicate prevention. Keep trial offers out of the app and website until approved.
 - [ ] **Before 3C** approve the charging rules below, including silence, disconnects, expiry during a session and outages.
 - [x] **Legacy orders.** The 3A inventory found none to convert. Preserve complimentary access and any subsequent valid legacy rights through their original end dates. Repeat inventory before cutover.
-- [ ] **Before 3D** decide how to handle complimentary users and the current monthly request cap. Avoid consuming purchased seconds while equivalent access is complimentary or already covered.
+- [x] **3D test policy.** Complimentary and current paid subscriptions take priority. Retain and disclose the configured monthly answer cap.
 - [ ] **Before 3G** agree on full and partial refunds, treatment of used credits, disputes and who can approve adjustments.
 - [ ] **Before 3J** approve pricing against measured provider costs, published limits, support policies and the rollout plan.
 
@@ -212,7 +212,7 @@ Use the same regular test account on Neon Dev. Check Razorpay Test Mode against 
 
 #### Sprint 3C verification
 
-- [x] Account buttons — Buy and Reopen reused one order. Refresh displayed three hours after capture and preserved the running session. Refresh session recovered after a simulated request failure. Login, sign-out and update button routing passed. The 3C timer leaves the prepaid test account in BYOK until 3D integrates managed access.
+- [x] Account buttons — Buy and Reopen reused one order. Refresh displayed three hours after capture and preserved the running session. Refresh session recovered after a simulated request failure. Login, sign-out and update button routing passed. Sprint 3D adds automatic Managed routing to this timer.
 
 - [x] Neon Dev already recorded migration 006. Two migration runs skipped it safely. Verified the primary key, unique open-session index, deadline and history indexes.
 - [x] Disposable PostgreSQL with an accelerated clock — 20 active + 10 paused + 25 active minutes debited 2,700 seconds exactly. Duplicate start, heartbeat, pause, resume and end left 8,100 seconds available and zero held. All 46 server tests passed.
@@ -227,14 +227,29 @@ Use the same regular test account on Neon Dev. Check Razorpay Test Mode against 
 
 **Goal — enforce the same access policy on every managed feature.**
 
-- [ ] **Legacy expiry.** Where subscription access remains, fix [the user access check](server/src/users/service.js). Require an active status and a valid current paid period. Deny expired access even if status still says active. Test the 3A fixtures through the account, subscription, AI and speech paths. Recheck ongoing streams at expiry and keep complimentary access distinct. Do not silently start spending prepaid seconds.
-- [ ] **A7 — authentication.** Review the current 30-day desktop bearer session against the Phase 2 short-lived token requirement. Define and test an expiry and renewal policy before paid access. Use OS-backed storage for any renewal credential. A confirmed expired session must invalidate stale managed access and stop further charges. Network outages and ordinary plan denials must not be treated as expired login.
-- [ ] **A8 — access.** With a signed-in non-tester who has no subscription, trial or balance, verify server denial for managed chat, images, speech and session creation. Account details, checkout and personal-key use must remain available.
-- [ ] Centralize account status, complimentary access, legacy subscription coverage, session ownership and deadline checks. Distinguish eligibility to start from permission to send a managed request.
-- [ ] Enforce the policy on [text and image requests](server/src/routes/ai.js), [speech creation](server/src/routes/speech.js), WebSocket connection, ongoing audio, and automatic answers. Stop active streams and release provider resources on pause, exhaustion, suspension or termination.
-- [ ] Renew or reconnect the speech transport independently of the paid session. Keep one charge across the existing 15-minute speech lifetime.
-- [ ] Review [provider selection](src/services/provider-manager.js) and [desktop session handling](src/main/application-controller.js). Require explicit consent to switch to personal keys. Keep free local features available.
-- [ ] Track request and provider counts separately. Replace or disclose the monthly cap and apply fair request-rate and concurrency limits.
+- [x] Verify [Sprint 3C on dev](https://github.com/siddhantraj756-ui/interview-helper/commit/8ecdd445e4cc5f63d6ce7b9888d07b2e5f0337b3).
+- [x] Account Refresh shows a spinner, disables duplicate clicks, timestamps successful reads and offers Retry on failure. Verified in Electron with simulated payment capture and connection failure.
+- [x] Restrict legacy subscription lookup and shared entitlements to the current paid interval. Tested start, expiry, stale active status and complimentary access. 46 server and 91 desktop tests passed.
+
+- [x] **Legacy expiry.** Where subscription access remains, fix [the user access check](server/src/users/service.js). Require an active status and a valid current paid period. Deny expired access even if status still says active. Test the 3A fixtures through the account, subscription, AI and speech paths. Recheck ongoing streams at expiry and keep complimentary access distinct. Do not silently start spending prepaid seconds.
+- [x] **A7 — authentication.** Desktop bearer tokens expire after at most one hour from issuance, including older tokens. Renew by signing in through the browser again. No separate renewal token is stored. Expiry closes speech, denies AI and rejects further heartbeats. Missed reservations clear on timeout. A network failure or ordinary plan denial does not clear credentials. Review the one-hour interruption before launch.
+- [x] **A8 — access.** With a signed-in non-tester who has no subscription, trial or balance, verify server denial for managed chat, images, speech and session creation. Account details, checkout and personal-key use must remain available.
+- [x] Centralize account status, complimentary access, legacy subscription coverage, session ownership and deadline checks. Distinguish eligibility to start from permission to send a managed request.
+- [x] Enforce the policy on [text and image requests](server/src/routes/ai.js), [speech creation](server/src/routes/speech.js), WebSocket connection, ongoing audio, and automatic answers. Stop active streams and release provider resources on pause, exhaustion, suspension or termination.
+- [x] Renew or reconnect the speech transport independently of the paid session. Keep one charge across the existing 15-minute speech lifetime.
+- [x] Review [provider selection](src/services/provider-manager.js) and [desktop session handling](src/main/application-controller.js). Require explicit consent to switch to personal keys. Keep free local features available.
+- [x] Track request and provider counts separately. Replace or disclose the monthly cap and apply fair request-rate and concurrency limits.
+
+#### Sprint 3D verification
+
+- [x] Local results — 52 server tests, 92 desktop tests, 21 update checks and the Electron session preview passed. Open sockets closed on login and balance expiry. The expired login could not confirm another heartbeat. A freshly issued credential restored account access.
+- [x] Run `npm --prefix server test`, `npm test`, `npm run test:hard-update` and `npm run test:session-ui`. Repeat with live provider credentials and packaged devices in staging (3I).
+
+- [x] [Electron checks](server/scripts/preview-session.js) observed Managed on Start and Resume, Managed off on Pause and End, then BYOK after choosing **Use personal keys**. The provider test confirms denial does not trigger personal billing. Persistent preferences across restarts belong to 3E.
+- [x] [API and WebSocket tests](server/test/managed-session.test.js) used disposable PostgreSQL, simulated provider responses and real HTTP and WebSocket connections. Covered zero balance, foreign devices, automatic speech answers, concurrent text and image requests, suspension, paused sockets and legacy expiry.
+- [x] Accelerated 120 billing intervals of 15 seconds with a speech reconnect halfway through. The 3,600-second fixture retained 1,800 seconds including the hold. Successful periodic rechecks renew the speech connection without extending the paid deadline.
+- [x] Stop local streams on session revocation. Recheck remote changes every two seconds and set a separate deadline timer. Abort upstream requests and stop recognizers on disconnect.
+- [x] Disclose the configured answer cap (default 500/month). Each server process allows 30 starts per minute and three concurrent managed answer requests per account. Provider attempt counters are process-local. The monthly successful-answer counter remains in PostgreSQL.
 
 **Done when** 30 minutes of simultaneous chat, screenshots and speech consume exactly 30 minutes, including a speech reconnect. Metered requests without a valid session fail. A paused or exhausted paid session cannot continue through an open socket. Valid legacy, complimentary and BYOK users retain their agreed access. A7 and A8 pass at the API level.
 
@@ -338,7 +353,7 @@ Use the same regular test account on Neon Dev. Check Razorpay Test Mode against 
 | 3A | Verified on Neon Dev | [Migration 004](server/migrations/004_credit_wallets.sql), [wallet service](server/src/credits/service.js), [read routes](server/src/routes/credits.js) and [integration tests](server/test/credits.test.js). Fresh install, upgrade, repeat migration, concurrency, expiry, reconciliation, rollback and tenant isolation passed. 35 server tests, 88 desktop tests and 21 update checks passed locally. Verified [startup migrations](DEPLOY.md#database-changes-from-dev-to-production) and a second startup on Dev. Three empty wallets, no grants. Production migration pending the tested main deployment. |
 | 3B | Verified on Neon Dev | [Commit 2c216e4](https://github.com/siddhantraj756-ui/interview-helper/commit/2c216e4ef85cd2141863ff694728c36254c143d8) · [Checkout and webhook results](#sprint-3b-verification). Three purchases, 540 minutes, one grant per order. Trials disabled. All 40 server tests passed. Repeat on deployed staging in 3I. |
 | 3C | Prototype verified locally and on Neon Dev | [Verification results](#sprint-3c-verification) · 46 server tests, 91 desktop tests and 21 update checks passed. Both temporary schemas were removed. The original wallet retained 540 minutes with zero held. Physical sleep and two computers remain in [3I](#sprint-3i). |
-| 3D | Planned | Managed feature enforcement |
+| 3D | Verified locally | [Managed routing and enforcement](#sprint-3d-verification) · provider responses simulated. Staging checks remain in 3I. |
 | 3E | Planned | Desktop experience |
 | 3F | Planned | Customer records |
 | 3G | Planned | Admin and refunds |

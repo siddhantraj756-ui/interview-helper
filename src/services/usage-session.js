@@ -13,12 +13,18 @@ class UsageSession {
 
   reset() {
     clearTimeout(this.timer);
+    this.requireChoice = false;
     this.device = randomUUID();
     this.startId = null;
     this.state = null;
     this.error = null;
     this.sessionBase = null;
     this.stopIntent = null;
+  }
+
+  managedHeaders() {
+    if (!this.snapshot().managed) return {};
+    return { 'x-session-device': this.device, 'x-usage-session': this.state.session.id };
   }
 
   snapshot() {
@@ -31,6 +37,8 @@ class UsageSession {
     const remainingMs = active ? Math.max(0, this.duration - sinceRead) : 0;
     const unconfirmed = active ? Math.min(session.reservedSeconds, Math.floor(elapsed / 1000)) : 0;
     return {
+      managed: !!(active && session.owned && remainingMs && !this.error && !this.stopIntent),
+      requireChoice: this.requireChoice,
       status: session?.status || 'ready', owned: !!session?.owned,
       remainingSeconds: availableSeconds + (session?.reservedSeconds || 0) - unconfirmed,
       elapsedSeconds: (session?.consumedSeconds || 0) + unconfirmed,
@@ -53,6 +61,10 @@ class UsageSession {
       }
       this.sessionBase = base;
       const session = this.state?.session;
+      if (action === 'personal') {
+        if (session?.status !== 'active' && !this.error) this.requireChoice = false;
+        return this.snapshot();
+      }
       if (action === 'heartbeat' && (this.stopIntent || session?.status !== 'active')) return this.snapshot();
       if (action === 'pause' || action === 'end') this.stopIntent = action;
       if (action === 'start' || action === 'resume') this.stopIntent = null;
@@ -77,6 +89,7 @@ class UsageSession {
           if (start || this.state.session) this.startId = null;
           this.received = this.clock();
           const s = this.state.session;
+          if (s?.owned && s.status === 'active') this.requireChoice = true;
           this.duration = Date.parse(s?.authorizedUntil) - Date.parse(this.state.serverTime);
           clearTimeout(this.timer);
           if (s?.status === 'active' && s.owned) {

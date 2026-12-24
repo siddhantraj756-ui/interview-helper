@@ -18,6 +18,7 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
     <p class="usage-help"></p>
     <div class="usage-actions">
       <button type="button" class="btn btn-primary" data-control="primary" disabled>Checking…</button>
+      <button type="button" class="btn" data-control="personal" hidden>Use personal keys</button>
       <button type="button" class="btn" data-control="end" hidden>End session</button>
     </div>
     <footer><div><strong>Test mode</strong><div class="usage-offer"></div></div></footer>
@@ -26,6 +27,8 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
   const find = selector => card.querySelector(selector);
   const primary = find('[data-control="primary"]');
   const end = find('[data-control="end"]');
+  const personal = find('[data-control="personal"]');
+  personal.addEventListener('click', () => update('personal'));
   const notice = find('.usage-notice');
   const hub = document.getElementById('hubSettingsButton');
   const badge = hub?.querySelector('span');
@@ -52,6 +55,13 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
     const active = state.status === 'active';
     const paused = state.status === 'paused';
     const remote = active && !state.owned;
+    personal.hidden = !state.requireChoice || active || !!state.error;
+    personal.disabled = busy;
+    const mode = state.managed ? 'managed' : state.requireChoice ? 'blocked' : 'byok';
+    const plan = document.getElementById('planStatus');
+    if (plan && !buy.disabled) plan.textContent = state.managed ? 'Managed AI and speech' :
+      state.requireChoice ? 'Managed access stopped. Resume or choose personal keys.' : 'Your keys (BYOK)';
+    window.dispatchEvent(new CustomEvent('usage-mode', { detail: mode }));
     const empty = state.remainingSeconds === 0;
     const offline = state.error || state.expired;
     const label = offline ? 'Check connection' : remote ? 'Other device' : active ? 'Running'
@@ -64,10 +74,10 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
     find('.usage-help').textContent = offline
       ? messages[state.error] || 'Session status unavailable. Refresh before continuing.'
       : remote ? messages.OTHER_DEVICE
-      : active ? 'Test time is running, even when muted. Pause stops the clock.'
+      : active ? 'Managed AI and speech are on. Test time runs even when muted.'
       : paused ? 'Time is paused. Resume here to continue on this device.'
       : empty ? 'Buy test credits to start. Personal keys still work at zero balance.'
-      : 'This timer spends test credits only. It runs while muted and does not unlock managed AI or speech.';
+      : 'Start to use Managed AI and speech. Test time runs even when muted.';
     action = offline || remote ? 'current' : active ? 'pause' : paused ? 'resume' : 'start';
     primary.textContent = busy ? 'Updating…' : { current: 'Refresh session', pause: 'Pause',
       resume: state.owned ? 'Resume' : 'Resume here', start: 'Start test session' }[action];
@@ -144,6 +154,7 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
       notice.textContent = '';
     }
     if (card.hidden) {
+      window.dispatchEvent(new CustomEvent('usage-mode', { detail: status?.user?.entitlements?.managedAi ? 'managed' : null }));
       if (badge) {
         badge.textContent = 'Settings';
         hub.classList.remove('usage-live');
@@ -157,6 +168,7 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
       ? '₹' + (plan.amountPaise / 100).toLocaleString('en-IN') + ' · ' + (plan.seconds / 60) +
         ' min · ' + (plan.validityDays ? plan.validityDays + ' days' : 'No expiry')
       : 'Pack unavailable. Refresh to try again.';
+    if (status.monthlyLimit) find('.usage-offer').textContent += ' · ' + status.monthlyLimit + ' answers/month';
     buy.textContent = status.checkoutPending ? 'Reopen checkout' : 'Buy test credits';
     buy.disabled = !plan;
     if (status.checkoutPending && (!polling || reopened)) monitorCheckout();

@@ -382,3 +382,24 @@ function fakeGemini(onRequest) {
 
 
 
+
+test('prepaid chat and images never fall through to a personal key without consent', async () => {
+  let access = {entitled:true}, personal = 0;
+  const manager = new ProviderManager({
+    credentialStore:{get: key => key === 'openai' ? 'personal-fixture' : ''},
+    getManagedAccess: async () => access,
+    managedAiClient:{generateText:async ({imageBase64}) => {
+      if (!imageBase64) throw Object.assign(Error('denied'),{code:'ENTITLEMENT_REQUIRED'});
+      return {response:'managed image'};
+    }}
+  });
+  manager.openai = {generate:async () => {personal++; return {response:'personal'};}};
+  assert.equal((await manager._run({imageBase64:'AAAA'},{})).metadata.mode,'managed');
+  await assert.rejects(manager._run({text:'chat'},{}),/denied/);
+  access = {entitled:false,requiresConsent:true};
+  await assert.rejects(manager._run({text:'chat'},{}),/personal keys/);
+  assert.equal(personal,0);
+  access = {entitled:false};
+  await manager._run({text:'chat'},{});
+  assert.equal(personal,1);
+});
