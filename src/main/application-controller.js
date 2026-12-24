@@ -59,6 +59,7 @@ const resolveDesktopApiBaseUrl = () =>
   });
 
 const authService = new AuthService({
+  onExpired: handleManagedAuthExpired,
   modeDirectory: path.join(app.getPath("userData"), "account-modes"),
   credentialStore,
   getApiBaseUrl: resolveDesktopApiBaseUrl,
@@ -73,8 +74,7 @@ let activeController = null;
 
 function handleManagedAuthExpired(message) {
   const error = message || "Session expired. Please log in again.";
-  authService.clearSession();
-  authService.clearEntitlementCache();
+  if (authService.isLoggedIn()) authService.clearSession();
   try {
     cloudSpeechClient.clearStatusCache?.();
   } catch (_) {}
@@ -108,16 +108,20 @@ function handleManagedAuthExpired(message) {
 
 const managedAiClient = new ManagedAiClient({
   getApiBaseUrl: () => authService.getApiBaseUrlValue(),
-  getAccessToken: () => authService.getAccessToken(),
+  getAccessToken: () => authService.validToken(),
   getSessionHeaders: () => authService.usage.managedHeaders(),
-  onUnauthorized: handleManagedAuthExpired,
+  onUnauthorized: (message, token) => {
+    if (token === authService.getAccessToken()) handleManagedAuthExpired(message);
+  },
   onUpdateRequired: (policy) => appUpdateService.applyRequiredUpdate(policy),
 });
 const cloudSpeechClient = new CloudSpeechClient({
   getApiBaseUrl: () => authService.getApiBaseUrlValue(),
-  getAccessToken: () => authService.getAccessToken(),
+  getAccessToken: () => authService.validToken(),
   getSessionHeaders: () => authService.usage.managedHeaders(),
-  onUnauthorized: handleManagedAuthExpired,
+  onUnauthorized: (message, token) => {
+    if (token === authService.getAccessToken()) handleManagedAuthExpired(message);
+  },
   onUpdateRequired: (policy) => appUpdateService.applyRequiredUpdate(policy),
 });
 const providerManager = new ProviderManager({
@@ -223,6 +227,9 @@ class ApplicationController {
 
   setupEventHandlers() {
     app.whenReady().then(() => {
+      const renewLogin = () => { void authService.validToken().catch(() => {}); };
+      renewLogin();
+      require("electron").powerMonitor?.on("resume", renewLogin);
       require("electron").powerMonitor?.on("suspend", () => {
         const state = authService.usage.snapshot();
         if (state.owned && state.status === "active") authService.usage.send("pause");

@@ -7,6 +7,7 @@ const { clientVersionHeaders } = require('../core/client-version');
 const { UsageSession } = require('./usage-session');
 
 const TOKEN_KEY = 'clerkAccessToken';
+const RENEWAL_KEY = 'desktopRenewal';
 
 function requestJson(method, urlString, { headers = {}, bodyObj, timeoutMs = 15000 } = {}) {
   const body = bodyObj === undefined ? null : JSON.stringify(bodyObj);
@@ -70,15 +71,95 @@ function sleep(ms) {
 }
 
 class AuthService {
-  constructor({ credentialStore, getApiBaseUrl, modeDirectory } = {}) {
+  constructor({ credentialStore, getApiBaseUrl, modeDirectory, onExpired } = {}) {
+    this.onExpired = onExpired;
+    this.generation = 1;
     this.credentials = credentialStore;
     this.modeDirectory = modeDirectory;
     this.modeKey = null;
     this.preference = null;
     this.getApiBaseUrl = getApiBaseUrl || (() => process.env.OPENCLUELY_API_URL || 'http://127.0.0.1:8787');
     this._loginAbort = null;
-    this.usage = new UsageSession({ request: requestJson, token: () => this.getAccessToken(),
+    this.usage = new UsageSession({ request: async (method,url,opts) => {
+      const token = await this.validToken();
+      if (!token) return {ok:false,status:401,body:{error:'AUTH_REQUIRED'}};
+      return requestJson(method,url,{...opts,headers:{...opts.headers,Authorization:'Bearer '+token}});
+    }, token: () => this.isLoggedIn() ? this.generation : null,
       base: () => this.getApiBaseUrlValue() });
+  }
+
+  renewal() {
+    try {
+      const data = JSON.parse(this.credentials?.get(RENEWAL_KEY) || 'null');
+      return data?.base === this.getApiBaseUrlValue() && data.refreshToken ? data : null;
+    } catch { return null; }
+  }
+
+  scheduleRenewal(data, retry = false) {
+    clearTimeout(this.renewTimer);
+    if (!data) return;
+    const delay = retry ? 10000 : Math.max(0, data.renewAt - Date.now());
+    this.renewTimer = setTimeout(() => { void this.validToken().catch(() => {}); }, delay);
+    this.renewTimer.unref?.();
+  }
+
+  async validToken() {
+    const token = this.getAccessToken();
+    const data = this.renewal();
+    if (!token || !data) return token;
+    if (this.refreshing) return this.refreshing;
+    if (Date.now() < data.renewAt) {
+      this.scheduleRenewal(data);
+      return token;
+    }
+    const generation = this.generation;
+    const current = () => generation === this.generation && data.base === this.getApiBaseUrlValue();
+    const task = this.rotate(data,current).catch(err => {
+      if (!current()) throw err;
+      this.scheduleRenewal(data,true);
+      if (Date.now() < data.expiresAt - 2000) return token;
+      throw err;
+    }).finally(() => { if (this.refreshing === task) this.refreshing = null; });
+    this.refreshing = task;
+    return task;
+  }
+
+  async rotate(data,current) {
+    if (!data.nextToken) {
+      data.nextToken = crypto.randomBytes(32).toString('base64url');
+      this.credentials.save({[RENEWAL_KEY]:JSON.stringify(data)});
+    }
+    const response = await requestJson('POST',data.base+'/auth/desktop/renew',{
+      bodyObj:{refreshToken:data.refreshToken,nextToken:data.nextToken},timeoutMs:8000
+    });
+    if (!current()) throw Error('Account changed during renewal');
+    if (response.status === 401 && response.body.error === 'AUTH_REQUIRED') {
+      this.clearSession();
+      this.onExpired?.('Sign-in expired. Log in again in Settings → Account.');
+      return '';
+    }
+    if (!response.ok || !response.body.token || !Number.isFinite(response.body.expiresAt))
+      throw Error('Automatic sign-in temporarily unavailable');
+    this.storeLogin(response.body.token,{...response.body,refreshToken:data.nextToken});
+    return response.body.token;
+  }
+
+  storeLogin(token,details) {
+    const remaining = details?.expiresAt - Date.now();
+    const data = details?.refreshToken && remaining > 0 ? {
+      base:this.getApiBaseUrlValue(),refreshToken:details.refreshToken,expiresAt:details.expiresAt,
+      renewAt: details.expiresAt - Math.min(300000,Math.floor(remaining/3))
+    } : null;
+    this.credentials.save({[TOKEN_KEY]:token.trim(),[RENEWAL_KEY]:data ? JSON.stringify(data) : null});
+    this.scheduleRenewal(data);
+  }
+
+  async logout() {
+    const data = this.renewal();
+    this.clearSession();
+    if (data) await requestJson('POST',data.base+'/auth/desktop/logout',{
+      bodyObj:{refreshToken:data.refreshToken},timeoutMs:4000
+    }).catch(() => null);
   }
 
   loadMode(userId) {
@@ -104,6 +185,7 @@ class AuthService {
   }
 
   async changeMode(mode) {
+    const generation = this.generation;
     if (!['personal', 'managed'].includes(mode)) return { error: 'INVALID_MODE' };
     const token = this.getAccessToken();
     if (!token && mode === 'managed') return { error: 'AUTH_REQUIRED' };
@@ -114,7 +196,7 @@ class AuthService {
       const ended = await this.usage.send('end');
       if (ended.error || !['ended','timed_out','exhausted'].includes(ended.status)) return { error:'STOP_UNCONFIRMED' };
     }
-    if (token !== this.getAccessToken()) return {error:'ACCOUNT_CHANGED'};
+    if (generation !== this.generation) return {error:'ACCOUNT_CHANGED'};
     if (token && mode === 'personal') {
       const result = await this.usage.send('personal');
       if (result.error || result.managed || result.requireChoice) return {error:'STOP_UNCONFIRMED'};
@@ -137,23 +219,28 @@ class AuthService {
     return !!this.getAccessToken();
   }
 
-  saveAccessToken(token) {
+  saveAccessToken(token,details) {
     if (!token || typeof token !== 'string') {
       throw new Error('Missing access token');
     }
+    this.generation++;
+    this.refreshing = null;
     this.usage.reset();
     this.modeKey = this.preference = null;
     this.clearEntitlementCache();
     this._checkout = null;
-    this.credentials.save({ [TOKEN_KEY]: token.trim() });
+    this.storeLogin(token,details);
   }
 
   clearSession() {
+    this.generation++;
+    this.refreshing = null;
+    clearTimeout(this.renewTimer);
     this.usage.reset();
     this.modeKey = this.preference = null;
     this.clearEntitlementCache();
     this._checkout = null;
-    this.credentials.save({ [TOKEN_KEY]: null });
+    this.credentials.save({ [TOKEN_KEY]: null, [RENEWAL_KEY]:null });
   }
 
   getLoginUrl(state) {
@@ -237,7 +324,7 @@ class AuthService {
     const url = `${this.getApiBaseUrlValue()}/auth/desktop/exchange`;
     let response;
     try {
-      response = await requestJson('POST', url, { bodyObj: { code } });
+      response = await requestJson('POST', url, { headers:{'x-desktop-renewal':'1'}, bodyObj: { code } });
     } catch (err) {
       throw new Error(
         `Cannot reach API at ${url} (${err.code || err.message}). Is the server running?`
@@ -246,10 +333,11 @@ class AuthService {
     if (!response.ok || !response.body.token) {
       throw new Error(response.body.message || 'Could not exchange login code');
     }
-    return response.body.token;
+    return response.body;
   }
 
   async pollLogin(state, { timeoutMs = 180000, intervalMs = 1500, signal } = {}) {
+    const generation = this.generation;
     const started = Date.now();
     const urlBase = `${this.getApiBaseUrlValue()}/auth/desktop/poll/${encodeURIComponent(state)}`;
     let lastNetworkError = null;
@@ -261,7 +349,7 @@ class AuthService {
 
       let response;
       try {
-        response = await requestJson('GET', urlBase);
+        response = await requestJson('GET', urlBase, {headers:{'x-desktop-renewal':'1'}});
         lastNetworkError = null;
       } catch (err) {
         // API restarts (nodemon) briefly drop the connection; keep polling.
@@ -271,7 +359,8 @@ class AuthService {
       }
 
       if (response.ok && response.body.status === 'ready' && response.body.token) {
-        this.saveAccessToken(response.body.token);
+        if (generation !== this.generation) throw Error('Login cancelled');
+        this.saveAccessToken(response.body.token,response.body);
         return this.fetchMe();
       }
 
@@ -293,20 +382,20 @@ class AuthService {
 
   async completeCallback(rawUrl) {
     const { code, token: directToken } = this.extractCallbackParams(rawUrl);
-    let token = directToken;
-    if (code) {
-      token = await this.exchangeHandoffCode(code);
-    }
+    const details = code ? await this.exchangeHandoffCode(code) : null;
+    const token = details?.token || directToken;
     if (!token) {
       return { ok: false, error: 'AUTH_REQUIRED', message: 'Missing login code in callback' };
     }
 
-    this.saveAccessToken(token);
+    this.saveAccessToken(token,details);
     return this.fetchMe();
   }
 
   async fetchMe({ clearOnUnauthorized = false } = {}) {
-    const token = this.getAccessToken();
+    let token;
+    try { token = await this.validToken(); }
+    catch { return {ok:false,error:'API_UNREACHABLE',apiReachable:false}; }
     if (!token) {
       return { ok: false, error: 'AUTH_REQUIRED', message: 'Not logged in' };
     }
@@ -399,7 +488,7 @@ class AuthService {
       const headers = { Authorization: 'Bearer ' + this.getAccessToken() };
       const base = this.getApiBaseUrlValue();
       const pending = this._checkout;
-      if (pending?.paymentId && pending.base === base && pending.token === this.getAccessToken()) {
+      if (pending?.paymentId && pending.base === base && pending.generation === this.generation) {
         const result = await requestJson('POST', base + '/v1/billing/payments/' + pending.paymentId + '/refresh',
           { headers, timeoutMs: 5000 }).catch(() => null);
         if (result?.body?.status === 'paid' && this._checkout === pending) this._checkout = null;
@@ -516,7 +605,7 @@ class AuthService {
   }
 
   async startCheckout(selectedId) {
-    const token = this.getAccessToken();
+    const token = await this.validToken();
     if (!token) {
       return { ok: false, error: 'AUTH_REQUIRED', message: 'Log in first' };
     }
@@ -531,8 +620,8 @@ class AuthService {
       }
       const planId = selectedId || catalogue.body.plans[0].id;
       if (!catalogue.body.plans.some(p => p.id === planId)) return {ok:false,message:'Pack changed. Refresh and try again.'};
-      if (this._checkout?.token !== token || this._checkout.base !== base || this._checkout.planId !== planId) {
-        this._checkout = { token, base, planId, key: crypto.randomUUID() };
+      if (this._checkout?.generation !== this.generation || this._checkout.base !== base || this._checkout.planId !== planId) {
+        this._checkout = { generation:this.generation, base, planId, key: crypto.randomUUID() };
       }
       const pending = this._checkout;
       response = await requestJson('POST', url, {

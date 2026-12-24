@@ -85,7 +85,11 @@ function createAzureRecognizer({ onInterim, onFinal, onError, language = DEFAULT
     language: locale,
     languages: [locale],
     write(pcmBuffer) {
-      pushStream.write(pcmBuffer);
+      // WebSocket frames can be views into a larger pooled Node buffer.
+      const audio = ArrayBuffer.isView(pcmBuffer)
+        ? pcmBuffer.buffer.slice(pcmBuffer.byteOffset, pcmBuffer.byteOffset + pcmBuffer.byteLength)
+        : pcmBuffer;
+      pushStream.write(audio);
     },
     async start() {
       await new Promise((resolve, reject) => {

@@ -169,7 +169,7 @@ class ManagedAiClient {
   }
 
   async generateText({ prompt, history, text, skill, imageBase64 = null, mimeType = null, onDelta, signal } = {}) {
-    const token = this.getAccessToken();
+    const token = await this.getAccessToken();
     if (!token) {
       throw Object.assign(new Error('Not signed in for managed AI'), {
         code: 'AUTH_REQUIRED',
@@ -201,7 +201,7 @@ class ManagedAiClient {
       if (err.updatePolicy) this.onUpdateRequired?.(err.updatePolicy);
       if (err.status === 401 || err.code === 'AUTH_REQUIRED') {
         try {
-          this.onUnauthorized?.(err.message || 'Session expired. Please log in again.');
+          this.onUnauthorized?.(err.message || 'Session expired. Please log in again.', token);
         } catch (_) {}
         throw err;
       }

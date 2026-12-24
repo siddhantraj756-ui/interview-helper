@@ -76,9 +76,9 @@ class CloudSpeechClient extends EventEmitter {
     this.provider = 'cloud-azure';
   }
 
-  _handleUnauthorized(message) {
+  _handleUnauthorized(message, token) {
     try {
-      this.onUnauthorized?.(message || 'Session expired. Please log in again.');
+      this.onUnauthorized?.(message || 'Session expired. Please log in again.', token);
     } catch (_) {}
   }
 
@@ -93,7 +93,9 @@ class CloudSpeechClient extends EventEmitter {
     if (!force && this._statusCache && now - this._statusAt < 30_000) {
       return this._statusCache;
     }
-    const token = this.getAccessToken();
+    let token;
+    try { token = await this.getAccessToken(); }
+    catch { return {available:false,reason:'API_UNREACHABLE'}; }
     if (!token) {
       this._statusCache = { available: false, reason: 'AUTH_REQUIRED' };
       this._statusAt = now;
@@ -211,7 +213,13 @@ class CloudSpeechClient extends EventEmitter {
     const captureAlreadyRequested = this._starting;
     if (!captureAlreadyRequested) this.armAudioPipeline();
 
-    const token = this.getAccessToken();
+    let token;
+    try { token = await this.getAccessToken(); }
+    catch (err) {
+      this._starting = false;
+      this._clearStartAudioBuffer();
+      throw err;
+    }
     if (!token) {
       this._starting = false;
       this._clearStartAudioBuffer();
@@ -236,7 +244,7 @@ class CloudSpeechClient extends EventEmitter {
       this._clearStartAudioBuffer();
       if (created.status === 426) this.onUpdateRequired?.(created.body);
       if (created.status === 401) {
-        this._handleUnauthorized(created.body.message);
+        this._handleUnauthorized(created.body.message, token);
       }
       throw Object.assign(new Error(created.body.message || 'Could not create speech session'), {
         code: created.body.error || 'SPEECH_SESSION_FAILED',

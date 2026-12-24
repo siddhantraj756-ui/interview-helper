@@ -3,6 +3,19 @@ const { isClerkConfigured } = require('../auth/clerk');
 const { createHandoff, consumeHandoff, pollHandoff } = require('../auth/handoff');
 
 const router = express.Router();
+const renewal = require('../auth/renewal');
+router.use('/desktop', (_req,res,next) => { res.set('Cache-Control','no-store'); next(); });
+router.post('/desktop/renew', async (req,res) => {
+  try { res.json(await renewal.renew(req.body?.refreshToken,req.body?.nextToken)); }
+  catch (err) {
+    if (err.code === 'AUTH_REQUIRED') return res.status(401).json({error:'AUTH_REQUIRED'});
+    res.status(503).json({error:'RENEWAL_UNAVAILABLE'});
+  }
+});
+router.post('/desktop/logout', async (req,res) => {
+  try { await renewal.revoke(req.body?.refreshToken); res.sendStatus(204); }
+  catch { res.status(503).json({error:'LOGOUT_UNAVAILABLE'}); }
+});
 
 // Browser posts Clerk JWT (+ optional desktop state) → handoff row.
 router.post('/desktop/handoff', async (req, res) => {
@@ -25,6 +38,7 @@ router.post('/desktop/handoff', async (req, res) => {
 router.get('/desktop/poll/:state', async (req, res) => {
   try {
     const result = await pollHandoff(req.params.state);
+    if (result.token && req.get('x-desktop-renewal') === '1') Object.assign(result, await renewal.enroll(result.token));
     res.json(result);
   } catch (err) {
     res.status(err.status || 500).json({
@@ -38,7 +52,7 @@ router.get('/desktop/poll/:state', async (req, res) => {
 router.post('/desktop/exchange', async (req, res) => {
   try {
     const accessToken = await consumeHandoff(req.body?.code);
-    res.json({ token: accessToken });
+    res.json(req.get('x-desktop-renewal') === '1' ? await renewal.enroll(accessToken) : { token: accessToken });
   } catch (err) {
     res.status(err.status || 500).json({
       error: err.code || 'EXCHANGE_FAILED',

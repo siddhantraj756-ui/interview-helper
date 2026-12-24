@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 
 const TOKEN_PREFIX = 'ocd1';
-const DEFAULT_TTL_SECONDS = 60 * 60; // Renew through browser sign-in.
+const DEFAULT_TTL_SECONDS = 60 * 60; // Renewable desktop access lifetime.
 
 function getSessionSecret() {
   const explicit = String(process.env.DESKTOP_SESSION_SECRET || '').trim();
@@ -38,7 +38,7 @@ function fromB64url(value) {
   return Buffer.from(padded + pad, 'base64');
 }
 
-function signDesktopSession({ subject, sessionId = null, email = null, displayName = null } = {}) {
+function signDesktopSession({ subject, sessionId = null, email = null, displayName = null, loginId } = {}) {
   if (!subject) {
     throw Object.assign(new Error('Missing subject for desktop session'), {
       status: 500,
@@ -52,6 +52,7 @@ function signDesktopSession({ subject, sessionId = null, email = null, displayNa
     typ: 'opencluely.desktop',
     sub: subject,
     sid: sessionId || null,
+    loginId,
     email: email || null,
     name: displayName || null,
     iat: now,
@@ -143,6 +144,7 @@ function verifyDesktopSession(token) {
 
   return {
     subject: payload.sub,
+    loginId: payload.loginId,
     sessionId: payload.sid || null,
     email: payload.email || null,
     displayName: payload.name || null,

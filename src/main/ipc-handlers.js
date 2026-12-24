@@ -817,7 +817,7 @@ function registerIpcHandlers(ctrl, deps) {
         } catch (_) { /* ignore */ }
         ctrl._usingCloudSpeech = false;
         ctrl._cloudSpeechAutoRespond = false;
-        authService.clearSession();
+        await authService.logout();
         authService.clearEntitlementCache();
         cloudSpeechClient.clearStatusCache?.();
         const payload = { success: true, loggedOut: true, user: null };

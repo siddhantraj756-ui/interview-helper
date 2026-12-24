@@ -10,7 +10,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 
 /**
  * Clerk session JWTs expire in ~60s. Convert immediately at handoff create
- * time (while the Clerk JWT is still fresh), then store the long-lived
+ * time (while the Clerk JWT is still fresh), then store the short-lived
  * desktop session token for Electron to poll.
  */
 async function toDesktopSessionToken(storedToken) {
@@ -62,6 +62,10 @@ async function createHandoff(accessToken, state) {
     });
   }
 
+  // A desktop access credential must never be exchangeable for renewal rights.
+  if (isDesktopSessionToken(accessToken.trim())) {
+    throw Object.assign(Error('Browser login required'), { status:401, code:'AUTH_REQUIRED' });
+  }
   // Mint before insert so a slow Electron poll cannot miss the Clerk JWT TTL.
   const desktopToken = await toDesktopSessionToken(accessToken.trim());
   const expiresAt = new Date(Date.now() + HANDOFF_TTL_MS);

@@ -40,6 +40,7 @@ async function resolveAuthFromToken(token) {
   // Short-lived desktop sessions minted at Clerk handoff (preferred for Electron).
   if (isDesktopSessionToken(raw)) {
     const session = verifyDesktopSession(raw);
+    if (session.loginId) session.expiresAt = await require('./renewal').checkLogin(session.loginId,session.subject);
     const user = await upsertUser({
       loginSubject: session.subject,
       email: session.email,
@@ -53,6 +54,7 @@ async function resolveAuthFromToken(token) {
     }
     return {
       subject: session.subject,
+      loginId: session.loginId,
       expiresAt: session.expiresAt,
       sessionId: session.sessionId,
       user,

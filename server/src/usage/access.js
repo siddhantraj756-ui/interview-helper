@@ -45,6 +45,7 @@ function monitor(auth, headers, initial, stop, renew) {
     try {
       const { rows: [user] } = await query('SELECT * FROM users WHERE id=$1', [auth.user.id]);
       if (user?.status !== 'active') return expire();
+      if (auth.loginId) auth.expiresAt = await require('../auth/renewal').checkLogin(auth.loginId, auth.subject);
       const current = await managedAccess({ ...auth, user }, headers);
       if (!current.entitlements.managedAi || current.lease !== initial.lease) return expire();
       if (!closed) { arm(current.until); renew?.(); }
