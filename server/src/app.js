@@ -50,6 +50,7 @@ function createApp() {
   app.use('/v1/me', meRouter);
   app.use('/v1/billing', billingRouter);
   app.use('/v1/credits', creditsRouter);
+  app.use('/v1/usage/sessions', require('./routes/usage').router);
   app.use('/v1/ai', requireMinClient, aiRouter);
   app.use('/v1/speech', requireMinClient, speechRouter);
   // Hosted checkout page

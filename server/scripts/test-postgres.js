@@ -61,6 +61,13 @@ async function run() {
     for (const key of ['PATH', 'SystemRoot', 'HOME', 'TEMP', 'TMP', 'TMPDIR', 'USERPROFILE']) {
       if (process.env[key]) env[key] = process.env[key];
     }
+    if (process.argv.includes('--desktop-session')) {
+      const path = require('node:path');
+      const root = path.resolve(__dirname, '../..');
+      execFileSync(require(path.join(root, 'node_modules/electron')), [path.join(__dirname, 'preview-session.js')],
+        { env: { ...process.env, ...env }, cwd: root, stdio: 'inherit', timeout: 120000 });
+      return;
+    }
     execFileSync(process.execPath, ['--test', '--test-concurrency=1', 'test'],
       { env, stdio: 'inherit', cwd: require('node:path').join(__dirname, '..') });
   } finally {

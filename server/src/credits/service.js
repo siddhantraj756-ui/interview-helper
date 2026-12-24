@@ -125,15 +125,21 @@ async function allocate(client, userId, now, op) {
 // Every operation takes the wallet lock first, including expiry. A caller
 // such as payment confirmation can supply its own open transaction.
 function createCreditService({ clock = () => new Date() } = {}) {
-  async function locked(userId, work, transaction) {
+  async function locked(userId, work, transaction, settleFirst = false) {
     const client = transaction || await getPool().connect();
     try {
       if (!transaction) await client.query('BEGIN');
       const lock = await client.query('SELECT user_id FROM credit_wallets WHERE user_id=$1 FOR UPDATE', [userId]);
       if (!lock.rowCount) fail('WALLET_NOT_FOUND');
-      const now = clock();
-      await expire(client, userId, now);
-      const result = await work(client, now);
+      const now = await clock(client);
+      let checked = false;
+      const expireDue = async () => {
+        if (!checked) await expire(client, userId, now);
+        checked = true;
+      };
+      if (!settleFirst) await expireDue();
+      const result = await work(client, now, expireDue);
+      if (!checked) await expireDue();
       if (!transaction) await client.query('COMMIT');
       return result;
     } catch (error) {
@@ -144,13 +150,25 @@ function createCreditService({ clock = () => new Date() } = {}) {
     }
   }
 
-  async function apply(userId, op, transaction) {
+  async function applyLocked(client, userId, now, op) {
     validate(op);
-    return locked(userId, async (client, now) => {
-      const prior = await replay(client, userId, op);
-      if (prior) return prior;
-      return op.kind === 'grant' ? issue(client, userId, now, op) : allocate(client, userId, now, op);
-    }, transaction);
+    const prior = await replay(client, userId, op);
+    if (prior) return prior;
+    return op.kind === 'grant' ? issue(client, userId, now, op) : allocate(client, userId, now, op);
+  }
+
+  // At a grant boundary, settle the already held interval before expiring
+  // unused time. Expire before reserving from a top-up or reading the result.
+  function withSessionWallet(userId, work) {
+    return locked(userId, (client, now, expireDue) =>
+      work(client, now, async op => {
+        if (op.kind === 'reserve') await expireDue();
+        return applyLocked(client, userId, now, op);
+      }, expireDue), null, true);
+  }
+
+  async function apply(userId, op, transaction) {
+    return locked(userId, (client, now) => applyLocked(client, userId, now, op), transaction);
   }
 
   function balance(userId) {
@@ -174,7 +192,7 @@ function createCreditService({ clock = () => new Date() } = {}) {
     });
   }
 
-  return { apply, balance, ledger };
+  return { apply, balance, ledger, withSessionWallet };
 }
 
 module.exports = { createCreditService };

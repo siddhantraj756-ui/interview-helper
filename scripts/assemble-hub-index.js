@@ -184,6 +184,8 @@ ${settingsMarkup}
     </script>
     <script src="./src/ui/custom-select.js"></script>
     <script src="./src/ui/conversation-panel.js"></script>
+    <link rel="stylesheet" href="./src/styles/session-panel.css" />
+    <script src="./src/ui/session-panel.js"></script>
     <script src="./src/ui/settings-window.js"></script>
     <script src="./src/ui/main-window.js"></script>
   </body>

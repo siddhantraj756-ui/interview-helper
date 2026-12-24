@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { URL } = require('url');
 
 const { clientVersionHeaders } = require('../core/client-version');
+const { UsageSession } = require('./usage-session');
 
 const TOKEN_KEY = 'clerkAccessToken';
 
@@ -73,6 +74,8 @@ class AuthService {
     this.credentials = credentialStore;
     this.getApiBaseUrl = getApiBaseUrl || (() => process.env.OPENCLUELY_API_URL || 'http://127.0.0.1:8787');
     this._loginAbort = null;
+    this.usage = new UsageSession({ request: requestJson, token: () => this.getAccessToken(),
+      base: () => this.getApiBaseUrlValue() });
   }
 
   getApiBaseUrlValue() {
@@ -93,10 +96,13 @@ class AuthService {
     if (!token || typeof token !== 'string') {
       throw new Error('Missing access token');
     }
+    this.usage.reset();
+    this._checkout = null;
     this.credentials.save({ [TOKEN_KEY]: token.trim() });
   }
 
   clearSession() {
+    this.usage.reset();
     this._checkout = null;
     this.credentials.save({ [TOKEN_KEY]: null });
   }
@@ -326,7 +332,7 @@ class AuthService {
         },
       };
     }
-    let availableSeconds;
+    let availableSeconds, testPlan;
     const testCheckout = ping.body?.testCheckout === true;
     if (me.ok && testCheckout && !me.user?.entitlements?.managedAi) {
       const headers = { Authorization: 'Bearer ' + this.getAccessToken() };
@@ -337,12 +343,18 @@ class AuthService {
           { headers, timeoutMs: 5000 }).catch(() => null);
         if (result?.body?.status === 'paid' && this._checkout === pending) this._checkout = null;
       }
-      const balance = await requestJson('GET', base + '/v1/credits', { headers, timeoutMs: 5000 }).catch(() => null);
-      if (balance?.ok) availableSeconds = balance.body.availableSeconds;
+      const [usage, plans] = await Promise.all([
+        this.usage.send('current'),
+        requestJson('GET', base + '/v1/billing/plans', { timeoutMs: 5000 }).catch(() => null),
+      ]);
+      availableSeconds = usage.remainingSeconds;
+      if (plans?.ok && plans.body.plans?.length === 1) testPlan = plans.body.plans[0];
     }
     const needsReauth = !!(me.needsReauth || me.status === 401 || me.status === 403);
     return {
       availableSeconds,
+      testPlan,
+      checkoutPending: !!this._checkout?.paymentId,
       testCheckout,
       loggedIn: !!me.ok || hasToken,
       sessionPresent: hasToken,

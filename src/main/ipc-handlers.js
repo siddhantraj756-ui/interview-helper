@@ -672,6 +672,14 @@ function registerIpcHandlers(ctrl, deps) {
       }
     });
 
+    ipcMain.handle("usage-session", async (_event, action) => {
+      if (action === "snapshot") return authService.usage.snapshot();
+      if (!["start", "pause", "resume", "end", "current"].includes(action)) {
+        return { error: "INVALID_ACTION" };
+      }
+      return authService.usage.send(action);
+    });
+
     ipcMain.handle("auth-get-status", async () => {
       try {
         return await authService.getStatus();
@@ -780,6 +788,7 @@ function registerIpcHandlers(ctrl, deps) {
 
     ipcMain.handle("auth-logout", async () => {
       try {
+        await authService.usage?.stop();
         // Drop managed speech/AI state so the next session is clean BYOK.
         try {
           if (ctrl._usingCloudSpeech || cloudSpeechClient.getStatus().isRecording) {

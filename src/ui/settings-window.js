@@ -447,8 +447,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const authLogoutButton = document.getElementById('authLogoutButton');
     const authSubscribeButton = document.getElementById('authSubscribeButton');
     const authRefreshButton = document.getElementById('authRefreshButton');
+    const showSession = window.createSessionPanel?.(authSubscribeButton, () => refreshAuthStatus());
 
-    const renderAuthStatus = (status) => {
+    const renderAuthStatus = (status, reopened) => {
+        showSession?.(status, reopened);
         if (!authStatusEl) return;
         if (!status) {
             authStatusEl.textContent = 'Could not load account status.';
@@ -472,7 +474,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (authLogoutButton) authLogoutButton.style.display = 'inline-flex';
             if (authSubscribeButton) {
                 const needsSubscribe = status.testCheckout && !entitlements.managedAi;
-                if (needsSubscribe) {
+                if (needsSubscribe && !showSession) {
                     authSubscribeButton.textContent = 'Test checkout';
                     if (planStatusEl && Number.isFinite(status.availableSeconds)) {
                         planStatusEl.textContent += ' · Test balance: ' + Math.floor(status.availableSeconds / 60) + ' min';
@@ -517,19 +519,21 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const refreshAuthStatus = async () => {
-        if (!window.electronAPI?.authGetStatus) return;
+    let refreshingAccount = false;
+    const refreshAuthStatus = async (reopened = false) => {
+        if (!window.electronAPI?.authGetStatus || refreshingAccount) return;
+        refreshingAccount = true;
         try {
-            if (authStatusEl) authStatusEl.textContent = 'Checking account…';
+            if (authStatusEl && !authStatusEl.textContent) authStatusEl.textContent = 'Checking account…';
             if (window.electronAPI.authClearEntitlementCache) {
                 await window.electronAPI.authClearEntitlementCache();
             }
             const status = await window.electronAPI.authGetStatus();
-            renderAuthStatus(status);
+            renderAuthStatus(status, reopened);
         } catch (error) {
             console.error('Failed to load auth status', error);
             if (authStatusEl) authStatusEl.textContent = error.message || 'Could not load account status.';
-        }
+        } finally { refreshingAccount = false; }
     };
 
     if (authLoginButton) {
@@ -541,15 +545,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 const result = await window.electronAPI.authLogin();
                 if (!result?.success) throw new Error(result?.error || 'Could not complete login');
-                if (result.user) {
-                    renderAuthStatus({
-                        loggedIn: true,
-                        user: result.user,
-                        apiReachable: true,
-                    });
-                } else {
-                    await refreshAuthStatus();
-                }
+                await refreshAuthStatus();
             } catch (error) {
                 if (authStatusEl) authStatusEl.textContent = error.message || 'Login failed.';
                 if (authLoginButton) authLoginButton.style.display = 'inline-flex';
@@ -564,6 +560,7 @@ document.addEventListener('DOMContentLoaded', () => {
         authLogoutButton.addEventListener('click', async () => {
             try {
                 await window.electronAPI.authLogout();
+                showSession?.(null);
                 await refreshAuthStatus();
             } catch (error) {
                 if (authStatusEl) authStatusEl.textContent = error.message || 'Logout failed.';
@@ -581,6 +578,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 const result = await window.electronAPI.authStartCheckout();
                 if (!result?.ok) throw new Error(result?.message || 'Checkout failed');
+                if (showSession) {
+                    await refreshAuthStatus(true);
+                    return;
+                }
                 if (result.complimentary) {
                     await refreshAuthStatus();
                     return;
@@ -614,7 +615,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
             if (payload?.success && payload.user) {
-                renderAuthStatus({ loggedIn: true, user: payload.user, apiReachable: true });
+                refreshAuthStatus();
                 return;
             }
             if (payload?.error && !payload.success) {

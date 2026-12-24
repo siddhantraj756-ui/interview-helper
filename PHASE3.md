@@ -1,6 +1,6 @@
 # OpenCluely Phase 3 — Prepaid time, payments and credit management
 
-**Planning baseline** · v1.0.33 · **Next sprint** · [3C — Timed sessions and crash recovery](#sprint-3c) · **Implementation** · 2 of 10 sprints complete
+**Planning baseline** · v1.0.33 · **Next** · [3D — Managed feature enforcement](#sprint-3d) · **Implementation** · 3 of 10 sprints complete
 
 A customer buys three hours, uses 45 minutes of managed speech, chat and screenshots together, and has **2h 15m** left. They can use that balance on another day or device. Opening Settings, signing in and buying more time cost nothing.
 
@@ -197,13 +197,31 @@ Use the same regular test account on Neon Dev. Check Razorpay Test Mode against 
 
 **Goal — charge exactly once for each active interval.**
 
-- [ ] Persist session state and grant allocations. Enforce one active session per user in PostgreSQL, including simultaneous starts on two servers.
-- [ ] Prototype a 15-second heartbeat with up to 30 seconds reserved ahead. Cap authorization at the available balance and grant expiry. Renew only after settling confirmed elapsed time using server timestamps.
-- [ ] Make pause, resume and end safe to retry. On normal pause or end, settle the final interval and release unused time. Prevent stale heartbeats from reopening ended sessions.
-- [ ] On missed heartbeats, revoke access at the deadline and release unused reservations. Run cleanup on startup, periodically and when the user reconnects. Resolve laptop sleep, logout, device transfer and server restart.
-- [ ] Allow top-ups during an active session. A top-up after exhaustion requires an explicit restart.
+- [x] Persist session state and grant allocations. Enforce one open session per user with a wallet lock and partial unique index in [migration 006](server/migrations/006_usage_sessions.sql). Concurrent independent service instances tested against PostgreSQL.
+- [x] Prototype a 15-second heartbeat with up to 30 seconds reserved ahead. Cap authorization at available grant time and expiry. [Session service](server/src/usage/sessions.js) uses server time, carries fractional seconds, settles confirmed time and releases unused holds.
+- [x] Retry start by session UUID and other actions by revision. [Integration tests](server/test/usage-sessions.test.js) confirm 20 active minutes, 10 paused and 25 active consume 2,700 seconds. Stale heartbeats cannot reopen ended sessions.
+- [x] Stop session authorization at the deadline. Release unconfirmed holds on startup, periodic sweep and reconnect. Verified stale leases, restart, clock rollback and device transfer in disposable PostgreSQL. Desktop requests pause on suspend, ends on logout or quit, and stops renewing after a failed pause. Physical sleep and multi-machine testing remain in the staging dry-run.
+- [x] Allow top-ups during an active session. Verified a 12-second cap, continued spending from a second grant and explicit restart after exhaustion.
+- [x] Verify the [desktop test controls](src/ui/session-panel.js) and toolbar badge against the session API. Show pack terms, pending checkout and top-up alongside the test timer. Keep metering separate from the 3D access rollout.
+
+**Prototype boundaries.** Only the test environment exposes this timer. The server measures active time even in silence. Short final holds allow up to two seconds for the confirming request to arrive, with elapsed time capped at the original deadline. The 15-second cleanup task releases missed holds after that grace period. An explicit resume can move a paused session to another device. For a new device when the first is active, pause there or wait for timeout. Production charging rules, provider availability checks and outage handling still need approval and integration with 3D.
+
+**Reproduction.** Run `npm --prefix server test` and `npm run test:session-ui` with Docker running. The [Windows Electron check](server/scripts/preview-session.js) uses real IPC, local HTTP and disposable PostgreSQL with simulated Razorpay responses, browser handoffs and updater actions. Run `npm test` and `npm run test:hard-update` for desktop and update regressions. No Neon credits are consumed by these checks.
 
 **Done when** 20 active minutes, 10 paused minutes and 25 more active minutes consume exactly 45 minutes. A 12-second balance cannot authorize 30 seconds. Verify a crash, clock change, duplicate heartbeat, expiry, two devices and a server restart without negative balances or double deductions.
+
+#### Sprint 3C verification
+
+- [x] Account buttons — Buy and Reopen reused one order. Refresh displayed three hours after capture and preserved the running session. Refresh session recovered after a simulated request failure. Login, sign-out and update button routing passed. The 3C timer leaves the prepaid test account in BYOK until 3D integrates managed access.
+
+- [x] Neon Dev already recorded migration 006. Two migration runs skipped it safely. Verified the primary key, unique open-session index, deadline and history indexes.
+- [x] Disposable PostgreSQL with an accelerated clock — 20 active + 10 paused + 25 active minutes debited 2,700 seconds exactly. Duplicate start, heartbeat, pause, resume and end left 8,100 seconds available and zero held. All 46 server tests passed.
+- [x] Isolated Neon Dev schema — two concurrent device IDs produced one winner. Pause and explicit resume transferred ownership. The previous device and another account could not change the session.
+- [x] Isolated Neon Dev schema — a 12-second balance authorized exactly 12 seconds. Fractional intervals, an active top-up, exhaustion and explicit restart passed.
+- [x] Isolated Neon Dev schema — a grant expiring in 9 seconds stopped at its deadline. The newer 75-second grant remained intact until the next interval, then ended with 71 seconds after 4 seconds of use.
+- [x] Isolated Neon Dev schema with a controlled clock — missed heartbeats, clock rollback, fresh service cleanup and reconnect released all holds. Only the confirmed 15 seconds were spent.
+- [x] Isolated Neon Dev schema with real server time — stopped the test API process after 13 confirmed seconds, waited past the deadline and started a fresh process with startup cleanup. Reconnect showed no open session and 107 of 120 seconds available. A late heartbeat left the balance unchanged.
+- [x] Windows Electron against disposable PostgreSQL — zero balance, top-up, start, toolbar badge, live heartbeat, pause, resume, end and sign-out passed with zero outstanding holds. All 91 desktop tests passed.
 
 ### Sprint 3D
 
@@ -277,6 +295,8 @@ Use the same regular test account on Neon Dev. Check Razorpay Test Mode against 
 
 **Goal — prove the integration in Razorpay test mode.**
 
+- [ ] Repeat [3C recovery checks](#sprint-3c-verification) with physical sleep and wake, then two separate computers. Verify no charge during sleep, no overlapping active sessions and no outstanding holds after timeout. Confirm explicit resume transfers a paused session.
+
 - [ ] **Phase 2 staging dry-run.** Use a signed-in regular account without any complimentary access. Complete a test payment from desktop checkout, close the app before confirmation, reopen it and verify one grant, the correct receipt, a paid session, a streamed answer and managed speech. Repeat a failed payment with a fresh zero-balance account and confirm no access. If legacy orders remain supported, separately verify a signed event activates only the original term and expiry ends it.
 - [ ] Configure the deployed staging service with separate test credentials and its own webhook at `/v1/webhooks/razorpay`. Repeat the 3B recovery and replay checks with an account outside `FREE_ACCESS_EMAILS`. Verify the staging endpoint uses the original raw request body. The temporary Dev tunnel is only for local tests.
 - [ ] Verify the 3B checkout, confirmation and status lookup and the 3G refund flow together using Razorpay test credentials. Confirm secrets stay out of Electron and browser code.
@@ -316,8 +336,8 @@ Use the same regular test account on Neon Dev. Check Razorpay Test Mode against 
 | Sprint | Status | Evidence and remaining work |
 |---|---|---|
 | 3A | Verified on Neon Dev | [Migration 004](server/migrations/004_credit_wallets.sql), [wallet service](server/src/credits/service.js), [read routes](server/src/routes/credits.js) and [integration tests](server/test/credits.test.js). Fresh install, upgrade, repeat migration, concurrency, expiry, reconciliation, rollback and tenant isolation passed. 35 server tests, 88 desktop tests and 21 update checks passed locally. Verified [startup migrations](DEPLOY.md#database-changes-from-dev-to-production) and a second startup on Dev. Three empty wallets, no grants. Production migration pending the tested main deployment. |
-| 3B | Verified on Neon Dev | [Checkout and webhook results](#sprint-3b-verification). Three purchases, 540 minutes, one grant per order. Trials disabled. All 40 server tests passed. Repeat on deployed staging in 3I. |
-| 3C | Next | Session accounting |
+| 3B | Verified on Neon Dev | [Commit 2c216e4](https://github.com/siddhantraj756-ui/interview-helper/commit/2c216e4ef85cd2141863ff694728c36254c143d8) · [Checkout and webhook results](#sprint-3b-verification). Three purchases, 540 minutes, one grant per order. Trials disabled. All 40 server tests passed. Repeat on deployed staging in 3I. |
+| 3C | Prototype verified locally and on Neon Dev | [Verification results](#sprint-3c-verification) · 46 server tests, 91 desktop tests and 21 update checks passed. Both temporary schemas were removed. The original wallet retained 540 minutes with zero held. Physical sleep and two computers remain in [3I](#sprint-3i). |
 | 3D | Planned | Managed feature enforcement |
 | 3E | Planned | Desktop experience |
 | 3F | Planned | Customer records |

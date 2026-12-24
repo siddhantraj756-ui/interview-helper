@@ -92,6 +92,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Account / Clerk login (Phase 2)
   authGetStatus: () => ipcRenderer.invoke('auth-get-status'),
+  usageSession: (action) => ipcRenderer.invoke('usage-session', action),
   authGetManagedAccess: () => ipcRenderer.invoke('auth-get-managed-access'),
   authLogin: () => ipcRenderer.invoke('auth-login'),
   authLogout: () => ipcRenderer.invoke('auth-logout'),

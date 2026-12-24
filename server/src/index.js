@@ -3,6 +3,7 @@ require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') }
 const { createApp } = require('./app');
 const { ping, close, getPool } = require('./db');
 const { migrate } = require('../scripts/migrate');
+const { isRazorpayConfigured } = require('./billing/razorpay');
 const { attachSpeechWebSocket } = require('./speech/ws');
 const { isAzureSpeechConfigured } = require('./speech/azure-recognizer');
 
@@ -12,6 +13,21 @@ const HOST = process.env.HOST || '0.0.0.0';
 
 async function main() {
   await migrate(getPool());
+  const { usage } = require('./routes/usage');
+  let running = false;
+  async function sweep() {
+    if (running) return;
+    running = true;
+    try { await usage.cleanup(); }
+    catch (err) { console.warn('[sessions] Cleanup failed', err.code); }
+    finally { running = false; }
+  }
+  let cleanup;
+  if (isRazorpayConfigured()) {
+    await sweep();
+    cleanup = setInterval(sweep, 15000);
+    cleanup.unref();
+  }
   const dbInfo = await ping();
   console.log(`[db] connected to "${dbInfo.database}" at ${dbInfo.now.toISOString?.() || dbInfo.now}`);
 
@@ -24,6 +40,7 @@ async function main() {
   attachSpeechWebSocket(server);
 
   const shutdown = async (signal) => {
+    clearInterval(cleanup);
     console.log(`[api] ${signal} received, shutting down`);
     server.close();
     await close();

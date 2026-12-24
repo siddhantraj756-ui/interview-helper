@@ -219,7 +219,25 @@ class ApplicationController {
   }
 
   setupEventHandlers() {
-    app.whenReady().then(() => this.onAppReady());
+    app.whenReady().then(() => {
+      require("electron").powerMonitor?.on("suspend", () => {
+        const state = authService.usage.snapshot();
+        if (state.owned && state.status === "active") authService.usage.send("pause");
+      });
+      return this.onAppReady();
+    });
+    let stoppingSession = false;
+    app.on("before-quit", event => {
+      const state = authService.usage.snapshot();
+      if (!state.owned || !["active", "paused"].includes(state.status)) return;
+      event.preventDefault();
+      if (stoppingSession) return;
+      stoppingSession = true;
+      authService.usage.stop().finally(() => app.quit());
+    });
+    app.on("render-process-gone", (_event, contents) => {
+      if (contents === windowManager.getWindow("main")?.webContents) authService.usage.stop();
+    });
     if (process.platform === "darwin") {
       // The frameless hub disallows closing while in use. Electron also
       // respects that flag for Cmd+Q, before will-quit can run cleanup.
