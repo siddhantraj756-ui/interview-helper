@@ -15,17 +15,25 @@ const { createUsageService } = require('../src/usage/sessions');
 
 const refunds = new Map();
 gateway.getRazorpayClient = () => ({
+  orders: {
+    async fetch(id) {
+      const { rows:[p] } = await query('SELECT id,user_id FROM payments WHERE razorpay_order_id=$1',[id]);
+      return { id, receipt:p.id, amount:100000, currency:'INR', status:'paid', amount_paid:100000,
+        notes:{user_id:p.user_id,payment_id:p.id,mode:'razorpay_test'} };
+    },
+    fetchPayments: async id => ({items:[{id:'pay_previewd',order_id:id,amount:100000,currency:'INR',status:'captured',captured:true}]}),
+  },
   payments: {
     fetch: async id => ({ id, order_id: 'order_previewa', amount: 100000, amount_refunded: 0, status: 'captured' }),
     fetchMultipleRefund: async id => ({ items: [...refunds.values()].filter(r => r.payment_id === id) }),
     refund: async (id, body) => {
       const refund = { id: 'rfnd_preview' + (refunds.size + 1), payment_id: id, amount: body.amount,
-        receipt: body.receipt, notes: body.notes, status: 'processed' };
+        receipt: body.receipt, notes: body.notes, status: body.amount === 12500 ? 'pending' : 'processed' };
       refunds.set(refund.id, refund);
       return refund;
     },
   },
-  refunds: { fetch: async id => refunds.get(id) },
+  refunds: { fetch: async id => ({ ...refunds.get(id), status:'processed' }) },
 });
 
 async function seed() {
@@ -63,7 +71,8 @@ async function seed() {
   return people;
 }
 
-(async () => {
+module.exports = { seed };
+if (require.main === module) (async () => {
   const people = await seed();
   const port = Number(process.env.ADMIN_PREVIEW_PORT || 8799);
   const server = createApp().listen(port, '127.0.0.1');

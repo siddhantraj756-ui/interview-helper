@@ -21,11 +21,10 @@ function getPreferredPlatformProvider() {
   return null;
 }
 
-async function streamOpenAiText({ prompt, history = [], text, imageBase64 = null, mimeType = 'image/png', signal, onDelta }) {
+async function streamOpenAiText({ prompt, history = [], text, imageBase64 = null, mimeType = 'image/png', signal, onDelta, model, meter }) {
   const apiKey = getPlatformOpenAiKey();
   if (!apiKey) throw Object.assign(new Error('OPENAI_API_KEY is not configured on the server'), { status: 503, code: 'PROVIDER_UNAVAILABLE', expose: true });
 
-  const model = process.env.OPENAI_MODEL || 'gpt-4.1-mini';
   const input = (history || [])
     .filter((turn) => turn?.content)
     .map((turn) => ({
@@ -94,6 +93,8 @@ async function streamOpenAiText({ prompt, history = [], text, imageBase64 = null
     if (!data || data === '[DONE]') return;
     let event;
     try { event = JSON.parse(data); } catch (_) { return; }
+    meter.usage(event.response?.usage);
+    if (event.type === 'response.failed' || event.type === 'error') throw Error('OpenAI stream failed');
     if (event.type === 'response.output_text.delta' && event.delta) {
       answer += event.delta;
       onDelta?.(event.delta);
@@ -117,11 +118,10 @@ async function streamOpenAiText({ prompt, history = [], text, imageBase64 = null
   };
 }
 
-async function streamGeminiText({ prompt, history = [], text, imageBase64 = null, mimeType = 'image/png', signal, onDelta }) {
+async function streamGeminiText({ prompt, history = [], text, imageBase64 = null, mimeType = 'image/png', signal, onDelta, model, meter }) {
   const apiKey = getPlatformGeminiKey();
   if (!apiKey) throw Object.assign(new Error('GEMINI_API_KEY is not configured on the server'), { status: 503, code: 'PROVIDER_UNAVAILABLE', expose: true });
 
-  const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   const contents = [];
   for (const turn of history || []) {
     if (!turn?.content) continue;
@@ -180,6 +180,8 @@ async function streamGeminiText({ prompt, history = [], text, imageBase64 = null
     if (!data || data === '[DONE]') return;
     let event;
     try { event = JSON.parse(data); } catch (_) { return; }
+    meter.usage(event.usageMetadata);
+    if (event.error) throw Error('Gemini stream failed');
     const pieces = event?.candidates?.[0]?.content?.parts || [];
     for (const part of pieces) {
       if (part.text) {
@@ -216,17 +218,32 @@ async function generateManagedText(payload, onDelta) {
     });
   }
 
+  async function attempt(provider) {
+    const openai = provider === 'openai';
+    const model = openai ? process.env.OPENAI_MODEL || 'gpt-4.1-mini' : process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+    const meter = require('../usage/meter').meter(payload.account, provider, model, !!payload.imageBase64);
+    void meter.start();
+    try {
+      const stream = openai ? streamOpenAiText : streamGeminiText;
+      const result = await stream({ ...payload, model, meter, onDelta });
+      await meter.finish('completed');
+      return result;
+    } catch (error) {
+      await meter.finish(payload.signal?.aborted ? 'cancelled' : 'failed');
+      throw error;
+    }
+  }
   if (preferred === 'openai') {
     try {
-      return await streamOpenAiText({ ...payload, onDelta });
+      return await attempt('openai');
     } catch (err) {
-      console.error('[managed-ai] OpenAI failed, trying Gemini fallback:', err.message);
+      console.warn('[managed-ai] OpenAI attempt failed');
       if (payload.signal?.aborted) throw err;
-      if (getPlatformGeminiKey()) return streamGeminiText({ ...payload, onDelta });
+      if (getPlatformGeminiKey()) return attempt('gemini');
       throw err;
     }
   }
-  return streamGeminiText({ ...payload, onDelta });
+  return attempt('gemini');
 }
 
 module.exports = {

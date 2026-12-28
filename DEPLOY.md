@@ -150,6 +150,14 @@ Apply `008_session_pauses.sql` through the normal migration process before deplo
 
 Set `BILLING_SUPPORT_EMAIL` on the server to a public support inbox. Verify Settings → Account → Balance, payments & support with a test purchase, pause, resume and end. Compare the credit changes with available plus reserved seconds. Check that the exported text says TEST RECEIPT and that a second account sees its own history. These controls use the existing prepaid test gate. Live receipts, invoices and email delivery remain disabled.
 
+### Provider costs and finance reports
+
+Apply migration `011_provider_usage.sql` before deploying the updated API. Configure the server's `PROVIDER_RATES_INR` using the JSON structure in [server/.env.example](server/.env.example). Use numeric INR rates per million input and output tokens for each configured model and per audio hour for Azure. Confirm rates against your own provider agreements. Keep unconfirmed values null. Zero explicitly means free. Restart the API after changes. Completed attempts retain their original estimate.
+
+Open **/admin → Reports & audit** as a finance operator. The default period is 30 days. Use **Since tracking began** if this includes days before migration 011. Reports group attempts by start time and include managed usage without a paid session. Session details show the latest 50 sessions with calls. Azure duration comes from PCM bytes written to the recognizer, with 30-second checkpoints and a final update at close. Counts exclude personal keys. Model pricing uses blended rates including image tokens, without separate caching or volume discounts.
+
+Test and live sales are filtered by payment mode. Production uses the live report. Keep separate deployment databases for sessions and wallet balances. Compare net sales less measured provider costs with vendor invoices before deciding prices. This estimate excludes taxes, gateway fees, database and hosting costs. Missing token totals, missing prices and open attempts block a complete estimate. Check logs for `[meter]` after database outages. A lost write can leave incomplete usage, and estimates are not used to charge wallets.
+
 ### Operations and reconciliation
 
 Migrations `009_admin_refunds.sql` and `010_reconciliation.sql` add operator roles, the append-only audit log, refunds and reconciliation alerts. Nobody has a role after deployment. Grant each operator from a trusted shell with `node scripts/admin-role.js grant <email> <support|credits|finance|plans> "<reason>"`; the change is audited. Operators use `/admin` on the API host.

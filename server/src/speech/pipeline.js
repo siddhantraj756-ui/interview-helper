@@ -93,6 +93,7 @@ async function runManagedLlm(session, text) {
     const prompt = buildSpeechAwarePrompt(session.prompt);
     const result = await generateManagedText(
       {
+        account: { userId: session.userId, lease: session.lease },
         signal: session.controller?.signal, prompt,
         history: session.history,
         text: wrapSpeechTranscriptForLlm(raw),
@@ -168,12 +169,32 @@ async function attachRecognizer(session) {
   let azureReady = false;
 
   require('../usage/limits').counts.azure++;
-  const recognizer = createAzureRecognizer({
-    language: session.language,
-    onInterim: (text) => onSpeechInterim(session, text),
-    onFinal: (text) => onSpeechFinal(session, text),
-    onError: (message) => send(session, { type: 'error', message: String(message || 'Speech recognition error') }),
-  });
+  const usage = require('../usage/meter').meter(session, 'azure', 'speech');
+  void usage.start();
+  let recognizer, failed = false;
+  try {
+    recognizer = createAzureRecognizer({
+      language: session.language,
+      onInterim: (text) => onSpeechInterim(session, text),
+      onFinal: (text) => onSpeechFinal(session, text),
+      onError: (message) => {
+        failed = true;
+        send(session, { type: 'error', message: String(message || 'Speech recognition error') });
+      },
+    });
+  } catch (error) {
+    await usage.finish('failed');
+    throw error;
+  }
+  function writeAudio(chunk) {
+    try {
+      recognizer.write(chunk);
+      usage.audio(chunk.byteLength);
+    } catch (error) {
+      failed = true;
+      throw error;
+    }
+  }
 
   // Accept audio immediately while Azure continuous recognition connects.
   const wrapped = {
@@ -181,7 +202,7 @@ async function attachRecognizer(session) {
     write(pcmBuffer) {
       if (!pcmBuffer || !pcmBuffer.length) return;
       if (azureReady) {
-        recognizer.write(pcmBuffer);
+        writeAudio(pcmBuffer);
         return;
       }
       while (pendingAudio.length && pendingBytes + pcmBuffer.length > maxPendingBytes) {
@@ -196,7 +217,9 @@ async function attachRecognizer(session) {
       return recognizer.start();
     },
     async stop() {
-      return recognizer.stop();
+      try { await recognizer.stop(); }
+      catch (error) { failed = true; throw error; }
+      finally { await usage.finish(failed ? 'failed' : 'completed'); }
     },
   };
 
@@ -204,10 +227,15 @@ async function attachRecognizer(session) {
   // Tell the desktop to start capturing before Azure handshake finishes.
   send(session, { type: 'ready', sessionId: session.id, autoRespond: session.autoRespond });
 
-  await recognizer.start();
+  try { await recognizer.start(); }
+  catch (error) {
+    await usage.finish('failed');
+    throw error;
+  }
+  if (session.closed) return wrapped;
   azureReady = true;
   for (const chunk of pendingAudio) {
-    recognizer.write(chunk);
+    writeAudio(chunk);
   }
   pendingAudio.length = 0;
   pendingBytes = 0;

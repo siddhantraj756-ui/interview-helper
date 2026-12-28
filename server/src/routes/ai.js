@@ -94,6 +94,7 @@ router.post('/responses', requireAuth, async (req, res) => {
   try {
     const result = await generateManagedText(
       {
+        account: { userId: req.auth.user.id, lease: me.lease },
         signal: controller.signal, prompt,
         history,
         text: text || (imageBase64

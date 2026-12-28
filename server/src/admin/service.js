@@ -224,20 +224,23 @@ async function auditLog({ action, target, before } = {}) {
   return { entries: rows.slice(0, 50), next: rows.length > 50 ? rows[49].id : null };
 }
 
-// Revenue counts captured test payments only. Support, trial and promotion time
+// Revenue counts captured payments in the deployment mode. Support, trial and promotion time
 // is reported as complimentary seconds and never as paid revenue.
 async function report({ from, to } = {}) {
+  const environment = require('../usage/meter').environment();
+  const mode = 'razorpay_' + environment;
   const start = from ? new Date(from) : new Date(Date.now() - 30 * 86400000);
   const end = to ? new Date(to) : new Date();
   if (!Number.isFinite(+start) || !Number.isFinite(+end) || start >= end) fail('INVALID_RANGE');
   const range = [start, end];
   const [sales, refunds, grants, used] = await Promise.all([
-    query(`SELECT count(*)::int AS orders,COALESCE(SUM(amount_paise),0)::bigint AS paise,
+    query(`SELECT count(*)::int AS orders,count(DISTINCT user_id)::int AS buyers,COALESCE(SUM(amount_paise),0)::bigint AS paise,
       COALESCE(SUM(grant_seconds),0)::bigint AS seconds FROM payments
-      WHERE provider_mode IS NOT NULL AND paid_at>=$1 AND paid_at<$2`, range),
+      WHERE provider_mode=$3 AND paid_at>=$1 AND paid_at<$2`, [...range, mode]),
     query(`SELECT kind,count(*)::int AS count,COALESCE(SUM(amount_paise),0)::bigint AS paise,
       COALESCE(SUM(reversed_seconds),0)::bigint AS reversed,COALESCE(SUM(seconds-reversed_seconds),0)::bigint AS unrecovered
-      FROM refunds WHERE status='processed' AND settled_at>=$1 AND settled_at<$2 GROUP BY kind`, range),
+      FROM refunds WHERE status='processed' AND settled_at>=$1 AND settled_at<$2
+        AND payment_id IN (SELECT id FROM payments WHERE provider_mode=$3) GROUP BY kind`, [...range, mode]),
     query(`SELECT source_type,COALESCE(SUM(original_seconds),0)::bigint AS seconds FROM credit_grants
       WHERE granted_at>=$1 AND granted_at<$2 GROUP BY source_type`, range),
     query(`SELECT COALESCE(SUM(-reserved_delta),0)::bigint AS seconds FROM credit_ledger
@@ -245,10 +248,12 @@ async function report({ from, to } = {}) {
   ]);
   const refunded = refunds.rows.reduce((n, r) => n + Number(r.paise), 0);
   const grantSeconds = Object.fromEntries(grants.rows.map(r => [r.source_type, Number(r.seconds)]));
+  const netPaise = Number(sales.rows[0].paise) - refunded;
+  const analytics = await require('./analytics').analytics(start, end, environment, netPaise);
   return {
-    from: start, to: end, mode: 'razorpay_test',
+    from: start, to: end, mode, analytics, payingUsers: sales.rows[0].buyers,
     paidOrders: sales.rows[0].orders, grossPaise: Number(sales.rows[0].paise), refundedPaise: refunded,
-    netPaise: Number(sales.rows[0].paise) - refunded,
+    netPaise,
     refunds: refunds.rows.map(r => ({ kind: r.kind, count: r.count, paise: Number(r.paise),
       reversedSeconds: Number(r.reversed), unrecoveredSeconds: Number(r.unrecovered) })),
     purchasedSeconds: grantSeconds.purchase || 0,

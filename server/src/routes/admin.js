@@ -12,6 +12,7 @@ const router = express.Router();
 
 function endpoint(role, handler, { billing = false } = {}) {
   return [requireAuth, requireRole(role), async (req, res) => {
+    res.set('Cache-Control', 'no-store');
     if (billing && !isRazorpayConfigured()) return res.status(503).json({ error: 'BILLING_NOT_CONFIGURED' });
     try {
       res.json(await handler(req));

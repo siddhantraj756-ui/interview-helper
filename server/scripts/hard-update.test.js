@@ -30,6 +30,13 @@ test('cloud speech before and after the mandatory desktop upgrade', { timeout: 3
   t.mock.method(require('../src/speech/azure-recognizer'), 'createAzureRecognizer', () => ({
     start() {}, stop() {}, write() {},
   }));
+  // This compatibility test has synthetic users and no database.
+  const attempts = [];
+  t.mock.method(require('../src/usage/meter'), 'meter', ({ userId }, provider) => ({
+    start() { attempts.push([userId, provider]); },
+    audio() {},
+    finish() {},
+  }));
   const { createApp } = require('../src/app');
   const { attachSpeechWebSocket } = require('../src/speech/ws');
   const server = createApp().listen(0, '127.0.0.1');
@@ -131,4 +138,5 @@ test('cloud speech before and after the mandatory desktop upgrade', { timeout: 3
     assert.equal((await old.check()).updateRequired, 'soft');
     assert.equal(old.getHardBlockMessage(), null);
   });
+  assert.deepEqual(attempts, [['local-user', 'azure'], ['local-user', 'azure']]);
 });

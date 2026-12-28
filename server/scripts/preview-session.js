@@ -376,6 +376,36 @@ async function run() {
   assert.deepEqual(updates, ['check', 'releases', 'download', 'check', 'install']);
   console.log('Verified Account update buttons with simulated updater.');
   console.log('Verified zero balance, top-up, start, real heartbeat, pause, resume, end and sign-out settlement.');
+  // Test the finance page in a separate browser window without the desktop bridge.
+  process.env.CLERK_PUBLISHABLE_KEY = '';
+  process.env.PROVIDER_RATES_INR = JSON.stringify({'azure/speech': { hour: 36 }});
+  await require('./admin-role').changeRole('grant', email, 'finance', 'Disposable reports preview');
+  const audio = require('../src/usage/meter').meter({ userId:me.user.id, lease:activeId }, 'azure', 'speech');
+  await audio.start();
+  audio.audio(32000);
+  await audio.finish('completed');
+  const admin = new BrowserWindow({ width:1024, height:740, show:false, webPreferences:{sandbox:true} });
+  await admin.loadURL(ctx.baseUrl + '/admin');
+  const verify = await admin.webContents.executeJavaScript(`(async () => {
+    await window.startAdmin(async () => ${JSON.stringify(testToken(email))});
+    const clickAndWait = async button => {
+      const previous = document.querySelector('#tab-reports');
+      button.click();
+      for(let i=0;i<100 && previous.isConnected;i++) await new Promise(r=>setTimeout(r,50));
+      if (previous.isConnected || document.querySelector('#tab-reports').hidden) throw Error('Report did not open');
+    };
+    await clickAndWait(document.querySelector('[data-tab=reports]'));
+    const report = () => document.querySelector('#tab-reports').textContent;
+    const initial = report();
+    const button = label => [...document.querySelectorAll('#tab-reports button')].find(b => b.textContent===label);
+    await clickAndWait(button('Since tracking began'));
+    await clickAndWait(button('Refresh'));
+    return [initial.includes('Test activity'),initial.includes('Since tracking began'),report().includes('azure / speech'),
+      report().includes('0.01000'),report().includes('INR 999.99'),report().includes('Last 30 days')];
+  })()`);
+  assert.deepEqual(verify,[true,true,true,true,true,true]);
+  admin.destroy();
+  console.log('Verified finance analytics, test label, reporting periods, session cost and estimated margin.');
   await ctx.close();
   await closeDb();
   app.exit(0);
