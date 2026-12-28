@@ -51,16 +51,20 @@ async function replay(client, userId, op) {
 }
 
 async function entry(client, userId, now, op, grantId, available, reserved) {
-  await client.query(`UPDATE credit_grants SET available_seconds=available_seconds+$3,
-    reserved_seconds=reserved_seconds+$4 WHERE user_id=$1 AND id=$2`,
-  [userId, grantId, available, reserved]);
-  await client.query(`INSERT INTO credit_ledger
+  // One round trip per allocation. All three changes share the wallet transaction.
+  const result = await client.query(`WITH changed AS (
+    UPDATE credit_grants SET available_seconds=available_seconds+$6,
+      reserved_seconds=reserved_seconds+$7 WHERE user_id=$1 AND id=$2 RETURNING id
+  ), recorded AS (
+    INSERT INTO credit_ledger
     (user_id,grant_id,operation_id,kind,reservation_id,available_delta,reserved_delta,occurred_at)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    SELECT $1,id,$3,$4,$5,$6,$7,$8 FROM changed RETURNING user_id
+  )
+  UPDATE credit_wallets SET available_seconds=available_seconds+$6,
+    reserved_seconds=reserved_seconds+$7,revision=revision+1
+    WHERE user_id IN (SELECT user_id FROM recorded)`,
   [userId, grantId, op.operationId, op.kind, op.reservationId ?? null, available, reserved, now]);
-  await client.query(`UPDATE credit_wallets SET available_seconds=available_seconds+$2,
-    reserved_seconds=reserved_seconds+$3,revision=revision+1 WHERE user_id=$1`,
-  [userId, available, reserved]);
+  if (result.rowCount !== 1) fail('WALLET_NOT_FOUND');
 }
 
 async function expire(client, userId, now) {

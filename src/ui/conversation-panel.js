@@ -256,6 +256,11 @@
 
       function setConnectionModeBadge(mode, { speech = false } = {}) {
         if (!connectionModeBadge) return;
+        if (sessionMode === 'selected') {
+          connectionModeBadge.dataset.mode = 'selected';
+          connectionModeBadge.textContent = 'Managed · Start session';
+          return;
+        }
         if (sessionMode === 'blocked') {
           connectionModeBadge.dataset.mode = 'blocked';
           connectionModeBadge.textContent = 'Managed off';

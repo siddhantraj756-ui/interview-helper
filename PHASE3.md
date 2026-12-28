@@ -275,6 +275,10 @@ Use the same regular test account on Neon Dev. Check Razorpay Test Mode against 
 
 #### Sprint 3E verification
 
+- [x] [Desktop routing regression](server/test/desktop-routing.test.js) sends chat while Start is pending, loses one heartbeat response and replays the same revision. Both answers used Managed. Pause blocked the request and an explicit switch settled the wallet before BYOK.
+- [x] Isolated Neon Dev replay with simulated answers verified four managed chats, two automatic heartbeats, pause, resume and end. The 180-second fixture spent 43 seconds and retained 137 with zero held. A separate live managed-provider request registered once and left no hold. Both temporary schemas were removed.
+- [x] Separate expired login from offline Retry. Preserve authorization when an incidental balance refresh fails and retain the session controls during a temporary account outage. Check recovered Start before switching to personal keys.
+
 - [x] All 94 desktop tests passed. The Windows Electron preview verified two-pack selection, switching a complimentary account to personal keys, and a second account with zero time and no prior history. Browser authentication and payment capture were simulated.
 - [x] Windows Electron loaded onboarding signed out, selected personal mode and opened simulated browser login for Managed. A simulated expired account response displayed the login prompt and sign-in restored the account.
 - [x] The checkout page handled dismissal and enabled retry. An unsuccessful gateway attempt surfaced on Refresh with zero credit. A subsequent captured attempt on that order unlocked Start. The test used simulated Razorpay responses and disposable PostgreSQL.

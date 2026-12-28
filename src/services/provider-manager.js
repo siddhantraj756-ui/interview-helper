@@ -90,7 +90,8 @@ class ProviderManager {
     if (!this.managedAiClient || !this.getManagedAccess) return null;
 
     const access = await this.getManagedAccess();
-    if (access?.requiresConsent) throw Error('Resume managed access or choose Use personal keys in Account.');
+    if (access?.needsReauth) throw Error('Login expired. Log in again in Settings → Account.');
+    if (access?.requiresConsent) throw Error('Start or resume a session in Settings → Account, or choose Use my keys.');
     if (!access?.entitled) return null;
 
     options.onRequestStart?.('OpenCluely Managed');

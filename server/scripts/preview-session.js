@@ -121,6 +121,12 @@ async function run() {
   await until('document.querySelector(".usage-card:not([hidden])")?.offsetWidth > 0');
   await evaluate('window.primaryBtn=document.querySelector("[data-control=primary]");window.sessionEnd=document.querySelector("[data-control=end]");true');
   await until('primaryBtn.disabled && primaryBtn.textContent.includes("Start")');
+  await until('connectionModeBadge.textContent === "Managed · Start session"');
+  await evaluate('document.querySelector("[data-choice=personal]").click()');
+  await until('connectionModeBadge.textContent === "BYOK" && !authRefreshButton.disabled');
+  await evaluate('document.querySelector("[data-choice=managed]").click()');
+  await until('connectionModeBadge.textContent === "Managed · Start session" && !authRefreshButton.disabled');
+  assert.equal((await query('SELECT * FROM usage_sessions')).rowCount,0);
   await capture('empty');
   await until('document.querySelector(".usage-offer").textContent.includes("180 min")');
   assert.match(await evaluate('document.querySelector(".usage-offer").textContent'), /60 days/);
@@ -183,6 +189,14 @@ async function run() {
   assert.equal(await evaluate('sessionEnd.getBoundingClientRect().bottom < innerHeight'), true);
   assert.equal(await evaluate('hubSettingsButton.classList.contains("usage-live")'), true);
   await capture('running');
+  const normalPing = authService.pingApi.bind(authService);
+  authService.pingApi = async () => ({ok:false});
+  await evaluate('authRefreshButton.click()');
+  await until('authRefreshButton.textContent === "Retry" && !authRefreshButton.disabled');
+  assert.equal(await evaluate('connectionModeBadge.textContent === "Managed" && primaryBtn.textContent === "Pause" && sessionEnd.offsetWidth > 0'),true);
+  authService.pingApi = normalPing;
+  await evaluate('authRefreshButton.click()');
+  await until('authRefreshButton.textContent === "Refresh" && !authRefreshButton.disabled');
   const originalSnapshot = authService.usage.snapshot.bind(authService.usage);
   try {
     for (const minutes of [30,15,5,1]) {
@@ -281,9 +295,19 @@ async function run() {
   assert.equal(authService.usage.snapshot().remainingSeconds,0);
   console.log('Verified pack selection, complimentary mode switching and account isolation.');
   const fetchMe = authService.fetchMe.bind(authService);
+  const pingApi = authService.pingApi.bind(authService);
+  authService.pingApi = async () => ({ok:false});
+  await evaluate('authRefreshButton.click()');
+  await until('authRefreshButton.textContent === "Retry" && !authRefreshButton.disabled');
+  assert.equal(await evaluate('authLoginButton.offsetWidth === 0 && authLogoutButton.offsetWidth > 0'),true);
+  assert.equal(authService.isLoggedIn(),true);
+  authService.pingApi = pingApi;
+  await evaluate('authRefreshButton.click()');
+  await until('authRefreshButton.textContent === "Refresh" && !authRefreshButton.disabled');
   authService.fetchMe = async () => ({ok:false,status:401,needsReauth:true,message:'Session expired'});
   await evaluate('authRefreshButton.click()');
   await until('authLoginButton.offsetWidth > 0 && planStatus.textContent.includes("Session expired") && !authRefreshButton.disabled');
+  assert.equal(await evaluate('authLogoutButton.offsetWidth === 0 && authRefreshButton.offsetWidth === 0'),true);
   authService.fetchMe = fetchMe;
   await evaluate('authLoginButton.click()');
   await until('!authLoginButton.disabled && !document.querySelector(".usage-card").hidden && authStatus.textContent.includes("Signed in")');

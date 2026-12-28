@@ -470,7 +470,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 afterLogin = true;
                 authLoginButton.click();
             } else if (!result.ok) {
-                authStatusEl.textContent = 'Could not confirm the switch. Refresh and try again.';
+                authStatusEl.textContent = result.error === 'STOP_UNCONFIRMED'
+                    ? 'Could not confirm the session ended. Personal keys are blocked until the connection recovers.'
+                    : 'Account unavailable. Check your connection and retry.';
             } else {
                 showChoice(mode);
                 await refreshAuthStatus();
@@ -479,6 +481,8 @@ document.addEventListener('DOMContentLoaded', () => {
         finally { for (const b of picker.children) b.disabled = false; }
     });
     const renderAuthStatus = (status, reopened) => {
+        picker.hidden = !!status?.needsReauth;
+        picker.style.display = picker.hidden ? 'none' : '';
         showChoice(status?.preference || (status?.user?.entitlements?.managedAi ? 'managed' : 'personal'));
         showSession?.(status, reopened);
         if (!authStatusEl) return;
@@ -531,8 +535,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         ? 'Session expired — click Log in to refresh your managed access.'
                         : 'If managed AI stopped working, Sign out and Log in once to refresh your session.');
             }
-            if (authLoginButton) authLoginButton.style.display = 'inline-flex';
-            if (authLogoutButton) authLogoutButton.style.display = 'inline-flex';
+            if (authLoginButton) authLoginButton.style.display = status.needsReauth ? 'inline-flex' : 'none';
+            if (authLogoutButton) authLogoutButton.style.display = status.needsReauth ? 'none' : 'inline-flex';
             if (authSubscribeButton) authSubscribeButton.style.display = 'none';
         } else {
             const apiNote = status.apiReachable === false
@@ -563,9 +567,10 @@ document.addEventListener('DOMContentLoaded', () => {
         refreshNote.textContent = ok ? 'Last updated ' + new Date().toLocaleTimeString()
             : 'Could not refresh all account details. Check your connection and retry.';
     };
-    let refreshingAccount = false;
+    let refreshingAccount = false, refreshAgain = false;
     const refreshAuthStatus = async (reopened = false) => {
-        if (!window.electronAPI?.authGetStatus || refreshingAccount) return;
+        if (!window.electronAPI?.authGetStatus) return;
+        if (refreshingAccount) { refreshAgain = true; return; }
         refreshingAccount = true;
         if (authRefreshButton) {
             authRefreshButton.disabled = true;
@@ -581,11 +586,25 @@ document.addEventListener('DOMContentLoaded', () => {
             const status = await window.electronAPI.authGetStatus();
             renderAuthStatus(status, reopened);
             finishRefresh(status?.apiReachable && !status.error && !status.refreshFailed);
+            if (status?.needsReauth && authRefreshButton) {
+                authRefreshButton.hidden = true;
+                authRefreshButton.style.display = 'none';
+                refreshNote.textContent = 'Log in again to renew your session.';
+            } else if (authRefreshButton) {
+                authRefreshButton.hidden = false;
+                authRefreshButton.style.display = '';
+            }
         } catch (error) {
             finishRefresh(false);
             console.error('Failed to load auth status', error);
             if (authStatusEl) authStatusEl.textContent = error.message || 'Could not load account status.';
-        } finally { refreshingAccount = false; }
+        } finally {
+            refreshingAccount = false;
+            if (refreshAgain) {
+                refreshAgain = false;
+                await refreshAuthStatus();
+            }
+        }
     };
 
     if (authLoginButton) {

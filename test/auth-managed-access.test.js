@@ -106,3 +106,23 @@ test('offline account refresh retains credentials and returns promptly', {timeou
   assert.equal(status.needsReauth,false);
   assert.equal(auth.getAccessToken(),'fixture');
 });
+
+test('switching to personal after lost Start reconciles and ends the hold in one click', async () => {
+  const auth = new AuthService({ credentialStore:memoryCredentials({clerkAccessToken:'fixture'}) });
+  auth.loadMode('test');
+  const actions = [];
+  auth.usage.request = async (method,url) => {
+    const action = url.split('/').pop();
+    actions.push(action);
+    if (action === 'sessions') throw Error('start response lost');
+    return {ok:true,body:{serverTime:new Date(),availableSeconds:60,session:{
+      id:'session',revision:1,owned:true,status:action==='end'?'ended':'active',
+      confirmedAt:new Date(),authorizedUntil:new Date(Date.now()+30000),reservedSeconds:30
+    }}};
+  };
+  await auth.usage.send('start');
+  assert.equal((await auth.getManagedAccess()).requiresConsent,true);
+  assert.equal((await auth.changeMode('personal')).ok,true);
+  assert.deepEqual(actions,['sessions','current','end']);
+  assert.equal((await auth.getManagedAccess()).mode,'byok');
+});

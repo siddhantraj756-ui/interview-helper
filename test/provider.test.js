@@ -397,7 +397,7 @@ test('prepaid chat and images never fall through to a personal key without conse
   assert.equal((await manager._run({imageBase64:'AAAA'},{})).metadata.mode,'managed');
   await assert.rejects(manager._run({text:'chat'},{}),/denied/);
   access = {entitled:false,requiresConsent:true};
-  await assert.rejects(manager._run({text:'chat'},{}),/personal keys/);
+  await assert.rejects(manager._run({text:'chat'},{}),/Use my keys/);
   assert.equal(personal,0);
   access = {entitled:false};
   await manager._run({text:'chat'},{});

@@ -91,10 +91,11 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
     const remote = active && !state.owned;
     personal.hidden = !state.requireChoice || active || !!state.error;
     personal.disabled = busy;
-    const mode = state.managed ? 'managed' : state.requireChoice || state.preference === 'managed' ? 'blocked' : 'byok';
+    const mode = state.managed ? 'managed' : state.requireChoice ? 'blocked' :
+      state.preference === 'managed' ? 'selected' : 'byok';
     const plan = document.getElementById('planStatus');
     if (plan && !buy.disabled) plan.textContent = state.managed ? 'Managed AI and speech' :
-      mode === 'blocked' ? 'Managed selected. Start or resume a session to continue.' : 'Your keys (BYOK)';
+      mode !== 'byok' ? 'Managed selected. Start or resume a session to continue.' : 'Your keys (BYOK)';
     window.dispatchEvent(new CustomEvent('usage-mode', { detail: mode }));
     const empty = state.remainingSeconds === 0;
     const offline = state.error || state.expired;
@@ -180,6 +181,12 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
     if (!card.hidden && polling && refreshCount <= 12) refresh();
   });
   return function accountChanged(status, reopened = false) {
+    if (!card.hidden && status?.sessionPresent && !status.user && !status.needsReauth &&
+        status.usageState?.owned && ['active','paused'].includes(status.usageState.status)) {
+      // Do not hide Pause/End or relabel a running lease as BYOK when /me times out.
+      render(status.usageState);
+      return;
+    }
     if (accountId !== status?.user?.id) {
       selected = null;
       billing = null;

@@ -847,9 +847,7 @@ function registerIpcHandlers(ctrl, deps) {
 
     ipcMain.handle("auth-clear-entitlement-cache", async () => {
       authService.clearEntitlementCache();
-      try {
-        await cloudSpeechClient.fetchStatus({ force: true });
-      } catch (_) {}
+      cloudSpeechClient.clearStatusCache?.();
       return { ok: true };
     });
 

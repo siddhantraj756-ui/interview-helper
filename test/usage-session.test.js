@@ -66,3 +66,26 @@ test('switching accounts clears balances and invalidates queued actions', async 
   assert.equal(x.calls.length, 1);
   assert.equal(x.session.snapshot().status, undefined);
 });
+
+test('a failed balance read preserves the active lease and heartbeat timer', async t => {
+  const x = fixture(t);
+  await x.session.send('start');
+  const timer = x.session.timer;
+  x.offline(true);
+  assert.equal((await x.session.send('current')).error, 'REFRESH_FAILED');
+  assert.equal(x.session.snapshot().managed, true);
+  assert.equal(x.session.timer, timer);
+  x.offline(false);
+  assert.equal((await x.session.send('heartbeat')).managed,true);
+});
+
+test('lost heartbeat is retried once with the same revision and device', async t => {
+  const x = fixture(t);
+  await x.session.send('start');
+  x.offline(true);
+  assert.equal((await x.session.send('heartbeat')).error,'CONNECTION_LOST');
+  assert.equal(x.calls.length,3);
+  assert.deepEqual(x.calls[1],x.calls[2]);
+  assert.equal(x.session.snapshot().managed,false);
+  assert.equal(x.session.snapshot().requireChoice,true);
+});

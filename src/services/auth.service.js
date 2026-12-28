@@ -191,13 +191,20 @@ class AuthService {
     if (!token && mode === 'managed') return { error: 'AUTH_REQUIRED' };
     if (!token) this.loadMode(null);
     if (token && !this.modeKey && !(await this.fetchMe()).ok) return { error: 'ACCOUNT_UNAVAILABLE' };
-    const state = this.usage.snapshot();
+    if (this.usage.starting) await this.usage.queue;
+    let state = this.usage.snapshot();
+    // A lost Start response can leave a hold on the server. Reconcile and
+    // settle it in this same click before allowing personal billing.
+    if (mode === 'personal' && token && state.error && state.requireChoice && !state.owned) {
+      state = await this.usage.send('current');
+      if (state.error) return {error:'STOP_UNCONFIRMED'};
+    }
     if (mode === 'personal' && state.owned && ['active','paused'].includes(state.status)) {
       const ended = await this.usage.send('end');
       if (ended.error || !['ended','timed_out','exhausted'].includes(ended.status)) return { error:'STOP_UNCONFIRMED' };
     }
     if (generation !== this.generation) return {error:'ACCOUNT_CHANGED'};
-    if (token && mode === 'personal') {
+    if (token && mode === 'personal' && (state.requireChoice || state.owned)) {
       const result = await this.usage.send('personal');
       if (result.error || result.managed || result.requireChoice) return {error:'STOP_UNCONFIRMED'};
     }
@@ -446,7 +453,19 @@ class AuthService {
     return { ok: true, user: response.body };
   }
 
-  async getStatus() {
+  getStatus() {
+    const token = this.getAccessToken();
+    const base = this.getApiBaseUrlValue();
+    if (this.pendingStatus?.token === token && this.pendingStatus.base === base)
+      return this.pendingStatus.promise;
+    const promise = this.readStatus().finally(() => {
+      if (this.pendingStatus?.promise === promise) this.pendingStatus = null;
+    });
+    this.pendingStatus = {token,base,promise};
+    return promise;
+  }
+
+  async readStatus() {
     const ping = await this.pingApi({ retries: 1, timeoutMs: 3500 });
     const hasToken = this.isLoggedIn();
     if (!hasToken) {
@@ -506,10 +525,10 @@ class AuthService {
       testPlans = plans?.ok ? plans.body.plans : [];
       testPlan = testPlans.find(p => p.id === this._checkout?.planId) || testPlans[0];
     }
-    if (originalToken !== this.getAccessToken()) return this.getStatus();
+    if (originalToken !== this.getAccessToken()) return this.readStatus();
     const needsReauth = !!(me.needsReauth || me.status === 401);
     return {
-      availableSeconds, refreshFailed,
+      availableSeconds, refreshFailed, usageState: this.usage.snapshot(),
       testPlan, testPlans, overview, preference: this.preference,
       checkoutPending: !!this._checkout?.paymentId,
       monthlyLimit: ping.body?.monthlyLimit,
@@ -530,8 +549,16 @@ class AuthService {
   }
 
   async getManagedAccess(options = {}) {
+    if (this.usage.starting) await this.usage.queue;
+    const state = this.usage.snapshot();
+    // A paid session takes precedence over a stale saved BYOK preference.
+    if (state.managed || state.requireChoice || state.starting) {
+      if (state.managed && this.isLoggedIn()) return {entitled:true, mode:'managed', prepaid:true};
+      return {entitled:false, mode:'blocked', requiresConsent:true, needsReauth:state.error === 'AUTH_REQUIRED'};
+    }
     if (this.preference === 'personal') return {entitled:false,mode:'byok'};
     const access = await this.resolveAccess(options);
+    if (this.usage.snapshot().requireChoice) return this.getManagedAccess(options);
     if (this.preference === 'personal') return {entitled:false,mode:'byok'};
     if (this.preference === 'managed' && !access.entitled) {
       return {...access, mode:'blocked', requiresConsent:true};
