@@ -322,10 +322,26 @@ Use the same regular test account on Neon Dev. Check Razorpay Test Mode against 
 
 **Goal — let customers explain every charge and balance change.**
 
-- [ ] Add payment history with order reference, purchase date, plan, amount, status, refunds and downloadable receipt. Clearly label test receipts. Generate invoices under the approved billing policy.
-- [ ] Add usage history with session start, end, pauses and time charged. Provide a ledger view for trials, purchases, consumption, expiry, refunds and compensation.
-- [ ] Show support contacts and copyable references. Plan opt-in reminders for expiring credit and transactional email for receipts and refunds.
-- [ ] Restrict downloads to the owner or authorized staff. Exclude prompts, screenshots, transcripts, audio and credentials from billing records.
+- [x] Verify owner-only test payment history and receipt data including plan, order, purchase date, amount and paid/refunded status. Reject pending receipts, anonymous requests and another account's ID. Return only billing fields. Staff access waits for 3G roles.
+- [x] Record pauses from migration 008 onwards, including ending while paused. Mark older sessions as incomplete. Verify session duration, credit changes, expiry and reversal across ledger pages. Temporary holds and releases leave total seconds unchanged.
+- [x] Verify desktop payments, sessions and credit history, matching order and session references, receipt save and cancel, copy reference, support email and account switching.
+- [ ] Confirm the customer-facing support inbox and set `BILLING_SUPPORT_EMAIL`. Until configured, direct users to their account administrator.
+- [ ] Generate invoices once the seller details, numbering, tax treatment and invoice policy are approved. Test receipts are simulated. Partial refunds and provider-confirmed adjustments depend on 3G.
+  - [x] **Decision 28 Dec 2026.** Keep labelled test receipts for now. Invoices wait for the approved seller details and tax policy before 3J.
+- [x] Plan notifications. Default expiry reminders off. Obtain per-account consent, allow opt-out, check unspent seconds again before sending and deduplicate by grant and expiry. Send transactional receipt and refund notices only after confirmation to a verified address, once per payment or refund ID. Link to authenticated history. Retry transient delivery failures independently of credit changes. No mail sent in 3F.
+
+**Local verification.** Disposable PostgreSQL, fresh and upgrade migrations, 57 server tests passed. A simulated 10,800-second purchase minus 15 seconds used and 10,785 reversed, plus 50 trial seconds that expired and 16 support seconds, left 16 seconds. Pauses of 60 and 12 seconds were uncharged. Refund status was seeded for display testing. No provider refund was issued.
+
+**Desktop verification.** 100 desktop and 21 update tests passed. Windows Electron exercised the real API and a disposable database with simulated Razorpay capture, file picker and clipboard. Checked the saved receipt contents, rendered controls and account isolation. Screenshot capture was unavailable.
+
+**Neon Dev verification · 28 Dec 2026**
+
+- [x] Applied migration 008 on the verified Dev branch. All 11 existing sessions retained 728 charged seconds in total and were marked as missing historical pause data. Available credit stayed at 31,672 seconds with zero held. Production was untouched.
+- [x] Compared four existing test orders with Razorpay. Three ₹1,000 captures matched the stored payment IDs, amounts and currency, with five failed attempts across those orders and no refunds. The fourth order was unpaid with no attempts.
+- [x] Called the history and receipt handlers directly on Dev. Each paid order had one 10,800-second grant and a matching test receipt. The unpaid order had neither. An unrelated account ID returned no receipts or history via another owner's cursors.
+- [x] Reconciled all 52 unique entries across four pages. Three grants totaled 32,400 seconds. The 49 deductions matched all 11 session totals individually, including one timeout. Remaining balance was 8h 47m 52s.
+- [x] Simulated session transitions in a rolled-back transaction on Dev. Initial activation and heartbeat added no pauses. Resume closed a 60-second pause and ending while paused closed a 12-second pause. Verified no test rows remained.
+- [x] Rendered the Dev history responses in an isolated Windows Electron billing panel at 405 px width. Verified 8:47:52 remaining, four order references, three receipt actions, the support fallback, 11 historical sessions with incomplete pause notices, one timeout, all four ledger pages, no horizontal overflow and clearing on sign-out. This replay used simulated desktop callbacks for copy and save. It did not use the installed app login or write customer receipts to disk.
 
 **Done when** payment totals, session history and wallet balance reconcile after purchases, pauses, expirations and reversals. Another user cannot read a receipt or session by changing its ID.
 
@@ -405,7 +421,7 @@ Use the same regular test account on Neon Dev. Check Razorpay Test Mode against 
 | 3C | Prototype verified locally and on Neon Dev | [Verification results](#sprint-3c-verification) · 46 server tests, 91 desktop tests and 21 update checks passed. Both temporary schemas were removed. The original wallet retained 540 minutes with zero held. Physical sleep and two computers remain in [3I](#sprint-3i). |
 | 3D | Verified locally | [Managed routing and enforcement](#sprint-3d-verification) · provider responses simulated. Staging checks remain in 3I. |
 | 3E | In progress locally | Desktop experience |
-| 3F | Planned | Customer records |
+| 3F | Dev checks passed, configuration pending | Migration 008 and existing Razorpay test purchases verified. 100 desktop, 21 update and 57 server tests plus the Electron preview passed before commit. Test receipts retained by decision. Confirm the public support inbox and approve the invoice policy. Provider refunds remain in 3G. |
 | 3G | Planned | Admin and refunds |
 | 3H | Planned | Readiness and cost review |
 | 3I | Waiting for test credentials and 3H | Gateway validation |

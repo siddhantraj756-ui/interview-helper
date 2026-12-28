@@ -851,6 +851,33 @@ function registerIpcHandlers(ctrl, deps) {
       return { ok: true };
     });
 
+    ipcMain.handle("billing-history", async (event, view, before) => {
+      if (!ctrl.isTrustedAppContents(event.sender) || !["payments","sessions","ledger"].includes(view)) return null;
+      const params = new URLSearchParams({ view });
+      if (before) params.set("before", before);
+      return authService.billingRecord("history?" + params).catch(() => null);
+    });
+
+    ipcMain.handle("billing-receipt", async (event, id) => {
+      if (!ctrl.isTrustedAppContents(event.sender) || typeof id !== "string" || !/^[a-f0-9-]{36}$/i.test(id)) return "failed";
+      try {
+        const generation = authService.generation;
+        const base = authService.getApiBaseUrlValue();
+        const receipt = await authService.billingRecord("payments/" + id + "/receipt");
+        if (!receipt?.text) return "failed";
+        const result = await require("electron").dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+          defaultPath: "OpenCluely-test-" + id + ".txt", filters: [{ name: "Text receipt", extensions: ["txt"] }],
+        });
+        if (result.canceled) return "cancelled";
+        if (generation !== authService.generation || base !== authService.getApiBaseUrlValue() ||
+            !/\.txt$/i.test(result.filePath)) return "failed";
+        await require("node:fs/promises").writeFile(result.filePath, receipt.text, { mode: 0o600 });
+        return "saved";
+      } catch {
+        return "failed";
+      }
+    });
+
     ipcMain.handle("auth-start-checkout", async (_event, planId) => {
       try {
         authService.clearEntitlementCache();

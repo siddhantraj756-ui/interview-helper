@@ -631,6 +631,18 @@ class AuthService {
     this._entitlementCache = null;
   }
 
+  async billingRecord(path) {
+    const generation = this.generation;
+    const base = this.getApiBaseUrlValue();
+    const current = () => generation === this.generation && base === this.getApiBaseUrlValue();
+    const token = await this.validToken();
+    if (!token || !current()) return null;
+    const response = await requestJson('GET', base + '/v1/billing/' + path, {
+      headers: { Authorization: 'Bearer ' + token }, timeoutMs: 7000,
+    });
+    return current() && response.ok ? response.body : null;
+  }
+
   async startCheckout(selectedId) {
     const token = await this.validToken();
     if (!token) {

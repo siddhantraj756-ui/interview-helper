@@ -28,7 +28,18 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
     <details class="usage-details">
       <summary>Balance, payments &amp; support</summary>
       <div data-totals></div>
-      <div data-history></div>
+      <div data-history>
+        <div data-expiry></div>
+        <div class="record-tabs" role="group" aria-label="History">
+          <button data-view="payments" aria-pressed="true">Payments</button>
+          <button data-view="sessions" aria-pressed="false">Sessions</button>
+          <button data-view="ledger" aria-pressed="false">Credits</button>
+        </div>
+        <div data-entries></div>
+        <button data-more hidden>Show older entries</button>
+        <div data-feedback role="status"></div>
+        <strong data-contact></strong>
+      </div>
       <p>Missing credits? Refresh first. If the payment still shows as paid without credit, share the order reference with support. Never share keys or card details.</p>
     </details>`;
   account.prepend(card);
@@ -42,9 +53,6 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
   const badge = hub?.querySelector('span');
   find('footer').append(buy);
   const packs = find('.usage-packs');
-  find('.usage-details').addEventListener('toggle', event => {
-    if (event.target.open && !card.hidden) refresh();
-  });
   const terms = p => '₹' + (p.amountPaise / 100).toLocaleString('en-IN') + ' · ' + p.seconds/60 +
     ' min · ' + (p.validityDays ? p.validityDays + ' days' : 'No expiry');
   let billing, catalogue = [], cap, selected;
@@ -143,6 +151,7 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
       if (accountId === current && (control || !busy)) {
         if (control) busy = false;
         render(state);
+        if (control && find('.usage-details').open) records.load();
       }
     } catch {
       if (control) busy = false;
@@ -180,6 +189,10 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
   window.addEventListener('focus', () => {
     if (!card.hidden && polling && refreshCount <= 12) refresh();
   });
+  const records = createBillingHistory(card, api, clock);
+  find('.usage-details').addEventListener('toggle', event => {
+    if (event.target.open && !card.hidden) refresh();
+  });
   return function accountChanged(status, reopened = false) {
     if (!card.hidden && status?.sessionPresent && !status.user && !status.needsReauth &&
         status.usageState?.owned && ['active','paused'].includes(status.usageState.status)) {
@@ -190,7 +203,8 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
     if (accountId !== status?.user?.id) {
       selected = null;
       billing = null;
-      find('[data-history]').replaceChildren();
+      records.reset();
+      find('[data-expiry]').textContent = '';
       find('[data-totals]').textContent = '';
       find('.usage-details').open = false;
       hub?.classList.remove('usage-low');
@@ -223,28 +237,111 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
     buy.textContent = status.checkoutPending ? 'Reopen checkout' : 'Buy test credits';
     buy.disabled = !selected;
     billing = status.overview;
-    const history = find('[data-history]');
-    history.replaceChildren();
-    const line = value => {
-      const row = document.createElement('div');
-      row.textContent = value;
-      history.append(row);
-    };
-    if (!billing) {
-      find('[data-totals]').textContent = '';
-      line('History unavailable. Refresh to retry.');
-    } else {
-      for (const g of billing.expiring) line(clock(g.seconds) + ' expires ' + new Date(g.date).toLocaleString());
-      line(billing.payments.length ? 'Recent payments' : 'No payments yet');
-      for (const p of billing.payments) {
-        const result = p.status === 'pending' && p.attempt === 'failed' ? 'Attempt failed · retry checkout' : p.status;
-        line(new Date(p.created_at).toLocaleDateString() + ' · ' + p.plan_name + ' · ₹' + p.amount_paise/100 +
-          ' · ' + result + ' · ' + p.id);
-      }
-    }
+    if (!billing) find('[data-totals]').textContent = '';
+    find('[data-expiry]').textContent = billing ? billing.expiring.map(g =>
+      clock(g.seconds) + ' expires ' + new Date(g.date).toLocaleString()).join(' · ') :
+      'Balance details unavailable. Refresh to retry.';
+    if (find('.usage-details').open) records.load();
     if (status.checkoutPending && (!polling || reopened)) monitorCheckout();
     if (status.checkoutPending && billing?.payments[0]?.attempt === 'failed')
       notice.textContent = 'Payment failed. Reopen checkout to retry.';
     update('snapshot');
   };
 };
+
+function createBillingHistory(card, api, clock) {
+  const find = selector => card.querySelector(selector);
+  const list = find('[data-entries]');
+  const feedback = find('[data-feedback]');
+  const more = find('[data-more]');
+  const contact = find('[data-contact]');
+  const tabs = card.querySelectorAll('[data-view]');
+  let view = 'payments', next, version = 0;
+  const date = value => new Date(value).toLocaleString();
+  const sources = { purchase:'Purchase', trial:'Trial', promotion:'Promotion', support:'Support credit' };
+
+  function entry(row) {
+    const item = document.createElement('article');
+    function add(tag, value) {
+      const element = document.createElement(tag);
+      element.textContent = value;
+      item.append(element);
+      return element;
+    }
+    function action(label, handler) {
+      const button = add('button', label);
+      button.type = 'button';
+      button.onclick = async () => {
+        button.disabled = true;
+        try {
+          const message = await handler();
+          if (item.isConnected) feedback.textContent = message;
+        } catch {
+          if (item.isConnected) feedback.textContent = 'Please retry.';
+        } finally { button.disabled = false; }
+      };
+      return button;
+    }
+    let ref = row.id;
+    if (view === 'payments') {
+      const status = row.status === 'pending' && row.attempt === 'failed' ? 'Attempt failed · retry checkout' : row.status;
+      add('strong', row.plan_name + ' · ' + row.currency + ' ' + (row.amount_paise/100).toFixed(2) + ' · ' + status);
+      add('div', date(row.paid_at || row.created_at) + ' · ' + clock(row.grant_seconds));
+      ref = row.razorpay_order_id || row.id;
+      if (row.paid_at && ['paid','refunded'].includes(row.status)) {
+        action('Save test receipt', async () => {
+          const result = await api.billingReceipt(row.id);
+          return result === 'saved' ? 'Test receipt saved.' : result === 'cancelled' ? 'Save cancelled.' : 'Could not save receipt. Retry as a .txt file.';
+        }).dataset.receipt = row.id;
+      }
+    } else if (view === 'sessions') {
+      add('strong', clock(row.consumed_seconds) + ' charged · ' + row.status.replace('_',' '));
+      add('div', date(row.started_at) + ' – ' + (row.ended_at ? date(row.ended_at) : 'In progress'));
+      if (!row.pauses_tracked) add('div', 'Earlier pause details unavailable.');
+      for (const pause of row.pauses || []) add('div', 'Paused ' + date(pause.start) + ' – ' + (pause.end ? date(pause.end) : 'now'));
+    } else {
+      const labels = { grant:sources[row.source_type], consume:'Session usage', expire:'Expired',
+        reverse:row.payment_status === 'refunded' ? 'Refund' : 'Reversal' };
+      add('strong', labels[row.kind] + ' · ' + (row.seconds > 0 ? '+' : '−') + clock(Math.abs(row.seconds)));
+      add('div', date(row.occurred_at) + (row.kind === 'grant' ? '' : ' · ' + sources[row.source_type]));
+      ref = row.session_id || row.order_ref || 'ledger-' + row.id;
+    }
+    add('div', ref).className = 'record-ref';
+    action('Copy reference', async () => await api.copyToClipboard(ref) ? 'Reference copied.' : 'Select and copy the reference above.');
+    return item;
+  }
+
+  function reset(selected = 'payments') {
+    version++;
+    view = selected;
+    next = null;
+    for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.view === view));
+    list.replaceChildren();
+    contact.textContent = feedback.textContent = '';
+    more.hidden = true;
+  }
+
+  async function load(cursor = null) {
+    if (!cursor) reset(view);
+    const request = ++version;
+    more.disabled = true;
+    feedback.textContent = 'Loading…';
+    const result = await api.billingHistory(view, cursor).catch(() => null);
+    if (request !== version) return;
+    more.disabled = false;
+    if (!result) {
+      feedback.textContent = 'History unavailable. Refresh to retry.';
+      return;
+    }
+    contact.textContent = result.support ? 'Billing support · ' + result.support : 'Contact your account administrator for billing help.';
+    feedback.textContent = '';
+    if (!result.entries.length && !cursor) list.textContent = view === 'ledger' ? 'No credit changes yet' : 'No ' + view + ' yet';
+    if (!cursor && view === 'ledger' && result.entries.length) list.textContent = 'Total credit changes · includes held time. Temporary holds and releases have no net effect.';
+    list.append(...result.entries.map(entry));
+    next = result.next;
+    more.hidden = !next;
+  }
+  for (const tab of tabs) tab.onclick = () => { view = tab.dataset.view; load(); };
+  more.onclick = () => load(next);
+  return { reset, load };
+}

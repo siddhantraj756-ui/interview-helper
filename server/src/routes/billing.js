@@ -49,6 +49,9 @@ function summary(row) {
     amountPaise: Number(row.amount_paise), currency: row.currency, seconds: row.grant_seconds };
 }
 
+const records = require('../billing/history');
+router.get('/history', requireAuth, endpoint(records.history));
+router.get('/payments/:id/receipt', requireAuth, endpoint(records.receipt));
 router.get('/plans', endpoint(async (_req, res) => res.json({ plans: await billing.plans() })));
 
 router.get('/overview', requireAuth, endpoint(async (req, res) => {

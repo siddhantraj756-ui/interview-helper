@@ -142,7 +142,13 @@ node scripts/write-api-url.js http://127.0.0.1:8787
 
 Sprint 3B supports one-time prepaid purchases in Test Mode. Follow the [Dev setup](server/README.md#razorpay-billing) for test credentials and webhook delivery. Keep test keys and temporary tunnel URLs out of production. Live checkout remains disabled pending staging verification and launch approval.
 
-New wallets start at zero. Keep automatic trials disabled and preserve `FREE_ACCESS_EMAILS` across deployments. Complimentary access does not require a wallet grant. Session charging and managed access enforcement are scheduled for Sprints 3C and 3D.
+New wallets start at zero. Keep automatic trials disabled and preserve `FREE_ACCESS_EMAILS` across deployments. Complimentary access does not require a wallet grant.
+
+### Customer billing history
+
+Apply `008_session_pauses.sql` through the normal migration process before deploying the history API, then update the desktop app. The trigger records pauses on session transitions. Earlier sessions retain their charged totals and show incomplete pause details. Keep the migration during an application rollback.
+
+Set `BILLING_SUPPORT_EMAIL` on the server to a public support inbox. Verify Settings → Account → Balance, payments & support with a test purchase, pause, resume and end. Compare the credit changes with available plus reserved seconds. Check that the exported text says TEST RECEIPT and that a second account sees its own history. These controls use the existing prepaid test gate. Live receipts, invoices and email delivery remain disabled.
 
 ## Checklist before first prod release
 

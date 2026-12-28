@@ -10,7 +10,8 @@ const { assertTestDatabase } = require('../src/db');
 assert.equal(process.env.NODE_ENV, 'test');
 assertTestDatabase(process.env.TEST_DATABASE_URL);
 Object.assign(process.env, { PAYMENT_PROVIDER: 'razorpay_test', RAZORPAY_KEY_ID: 'rzp_test_fixture',
-  RAZORPAY_KEY_SECRET: 'fixture', RAZORPAY_WEBHOOK_SECRET: 'fixture', FREE_ACCESS_EMAILS: '', MIN_CLIENT_VERSION: '' });
+  RAZORPAY_KEY_SECRET: 'fixture', RAZORPAY_WEBHOOK_SECRET: 'fixture', FREE_ACCESS_EMAILS: '', MIN_CLIENT_VERSION: '',
+  BILLING_SUPPORT_EMAIL: 'help@example.test' });
 const { startTestServer, query, closeDb, testToken } = require('../test/helpers');
 const { registerIpcHandlers } = require('../../src/main/ipc-handlers');
 const AuthService = require('../../src/services/auth.service');
@@ -160,9 +161,34 @@ async function run() {
   await evaluate('window.dispatchEvent(new Event("focus"))');
   await until('!primaryBtn.disabled && authSubscribeButton.textContent === "Buy test credits" && !authRefreshButton.disabled');
   await evaluate('document.querySelector(".usage-details summary").click()');
-  await until('document.querySelector("[data-totals]").textContent.includes("3:00:00")');
-  assert.match(await evaluate('document.querySelector("[data-history]").textContent'), /expires.*paid/);
+  await until('document.querySelector("[data-totals]").textContent.includes("3:00:00") && !!document.querySelector("[data-receipt]") && !authRefreshButton.disabled');
+  assert.match(await evaluate('document.querySelector("[data-expiry]").textContent'), /3:00:00 expires/);
+  assert.match(await evaluate('document.querySelector("[data-entries]").textContent'), /INR 1000\.00 · paid.*order_preview/);
   await capture('billing');
+  assert.match(await evaluate('document.querySelector("[data-contact]").textContent'), /help@example.test/);
+  const { dialog, clipboard } = require('electron');
+  const filePath = path.join(output, 'test-receipt.txt');
+  const save = dialog.showSaveDialog, copy = clipboard.writeText;
+  let reference;
+  try {
+    clipboard.writeText = text => { reference = text; };
+    await evaluate('document.querySelector("[data-entries] article button:last-child").click()');
+    await until('document.querySelector("[data-feedback]").textContent.includes("copied")');
+    assert.equal(reference, 'order_preview');
+    dialog.showSaveDialog = async () => ({ canceled:true });
+    await evaluate('document.querySelector("[data-receipt]").click()');
+    await until('document.querySelector("[data-feedback]").textContent.includes("cancelled")');
+    dialog.showSaveDialog = async () => ({ canceled:false, filePath });
+    await evaluate('document.querySelector("[data-receipt]").click()');
+    await until('document.querySelector("[data-feedback]").textContent.includes("saved")');
+    assert.match(fs.readFileSync(filePath, 'utf8'), /TEST RECEIPT[\s\S]*order_preview[\s\S]*1000.00/);
+    await evaluate('document.querySelector("[data-view=ledger]").click()');
+    await until('document.querySelector("[data-entries]").textContent.includes("Purchase · +3:00:00")');
+    console.log('Verified copy, receipt cancellation and export, and purchase ledger.');
+  } finally {
+    dialog.showSaveDialog = save;
+    clipboard.writeText = copy;
+  }
   await evaluate('document.querySelector(".usage-details summary").click()');
   await wait(150);
   await until('!authRefreshButton.disabled');
@@ -245,6 +271,16 @@ async function run() {
   const { rows: [wallet] } = await query('SELECT * FROM credit_wallets WHERE user_id=$1', [me.user.id]);
   assert.equal(wallet.reserved_seconds, 0);
   assert.equal(wallet.available_seconds, 10800 - authService.usage.snapshot().elapsedSeconds);
+  await evaluate('document.querySelector(".usage-details summary").click()');
+  await until('!authRefreshButton.disabled && !!document.querySelector("[data-entries] article")');
+  await evaluate('document.querySelector("[data-view=sessions]").click()');
+  await until('document.querySelector("[data-entries]").textContent.includes("Paused ")');
+  assert.match(await evaluate('document.querySelector("[data-entries]").textContent'), /charged · ended/);
+  await evaluate('document.querySelector("[data-view=ledger]").click()');
+  await until('document.querySelector("[data-entries]").textContent.includes("Session usage")');
+  assert.ok((await evaluate('document.querySelector("[data-entries]").textContent')).includes(activeId));
+  await evaluate('document.querySelector(".usage-details summary").click()');
+  console.log('Verified session history and pause interval.');
   await evaluate('primaryBtn.click()');
   await until('primaryBtn.textContent === "Pause"');
   await evaluate('document.querySelector("[data-choice=personal]").focus()');
@@ -292,7 +328,11 @@ async function run() {
   process.env.FREE_ACCESS_EMAILS = '';
   authService.saveAccessToken(testToken('new-preview@opencluely.test'));
   await evaluate('authRefreshButton.click()');
-  await until('!document.querySelector(".usage-card").hidden && document.querySelector("[data-history]").textContent.includes("No payments yet")');
+  await until('!document.querySelector(".usage-card").hidden && !authRefreshButton.disabled');
+  assert.equal(await evaluate('document.querySelector("[data-entries]").textContent'), '');
+  await evaluate('document.querySelector(".usage-details summary").click()');
+  await until('document.querySelector("[data-history]").textContent.includes("No payments yet") && !authRefreshButton.disabled');
+  await evaluate('document.querySelector(".usage-details summary").click()');
   assert.equal(authService.usage.snapshot().remainingSeconds,0);
   console.log('Verified pack selection, complimentary mode switching and account isolation.');
   const fetchMe = authService.fetchMe.bind(authService);

@@ -72,7 +72,17 @@
 .account-refresh-note:not(:empty) { margin-top: 8px; }
 .usage-details { border-top:1px solid #ffffff20; margin-top:12px; padding-top:10px; font-size:.9em; line-height:1.6; overflow-wrap:anywhere; }
 .usage-details summary { cursor:pointer; color:var(--accent); font-weight:600; }
-.usage-details [data-history] div { padding:6px 0; border-bottom:1px solid #ffffff15; user-select:text; }
+.usage-details [data-history] { user-select:text; }
+.usage-details [data-entries] { max-height: min(42vh, 360px); overflow-y: auto; }
+.record-tabs { display:flex; gap:4px; margin:12px 0; flex-wrap:wrap; }
+.usage-details button { cursor:pointer; font:inherit; color:#bcdaff; padding:5px 9px; border-radius:7px; background:#89b1ff12; border:1px solid #a7caff44; }
+.usage-details button:hover { background:#89b1ff29; }
+.usage-details button[aria-pressed=true] { background:var(--accent); color:#101927; font-weight:600; }
+.usage-details button:disabled { cursor:wait; opacity:.6; }
+.usage-details article { padding:10px 0; border-bottom:1px solid #ffffff21; }
+.usage-details article button, .usage-details [data-more] { margin:6px 6px 0 0; }
+.usage-details .record-ref { font:12px/1.6 monospace; color:#bcdaff; margin-top:4px; }
+.usage-details [data-feedback] { margin:8px 0; color:var(--accent); }
 .usage-details [data-totals] { margin-top:8px; }
 .usage-packs { width:100%; background:#182437; color:inherit; padding:8px; margin-top:10px; border-radius:6px; }
 .usage-warning { color:#ffda91; margin-top:8px; }

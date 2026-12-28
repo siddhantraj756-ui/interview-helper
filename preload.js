@@ -99,6 +99,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   authLogout: () => ipcRenderer.invoke('auth-logout'),
   authGetMe: () => ipcRenderer.invoke('auth-get-me'),
   authClearEntitlementCache: () => ipcRenderer.invoke('auth-clear-entitlement-cache'),
+  billingHistory: (view, before) => ipcRenderer.invoke('billing-history', view, before),
+  billingReceipt: id => ipcRenderer.invoke('billing-receipt', id),
   authStartCheckout: planId => ipcRenderer.invoke('auth-start-checkout', planId),
   prefetchCloudSpeechStatus: () => ipcRenderer.invoke('prefetch-cloud-speech-status'),
   onAuthChanged: (callback) => {
