@@ -118,14 +118,16 @@ async function reconcile(orderId, paymentId) {
     if (locked.provider_mode !== mode || locked.subscription_id) fail('WRONG_PRODUCT');
     // Replays after a refund find the original fulfillment. Refunded money never grants time.
     if (locked.razorpay_payment_id === payment.id && ['paid','refunded'].includes(locked.status)) return locked;
-    if (payment.status === 'refunded' || payment.amount_refunded > 0) fail('PAYMENT_MISMATCH');
+    // A second capture on a fulfilled order is recorded for refund and never grants time.
+    const extra = ['paid','refunded'].includes(locked.status) && ['captured','refunded'].includes(payment.status);
+    if (!extra && (payment.status === 'refunded' || payment.amount_refunded > 0)) fail('PAYMENT_MISMATCH');
     const attempt = await db.query(`INSERT INTO payment_attempts(razorpay_payment_id,payment_id,status)
       VALUES ($1,$2,$3) ON CONFLICT (razorpay_payment_id) DO UPDATE
       SET status=CASE WHEN payment_attempts.status='captured' THEN 'captured' ELSE EXCLUDED.status END,
           updated_at=now() WHERE payment_attempts.payment_id=EXCLUDED.payment_id`,
-    [payment.id, locked.id, payment.status]);
+    [payment.id, locked.id, extra ? 'captured' : payment.status]);
     if (!attempt.rowCount) fail('ATTEMPT_CONFLICT');
-    if (payment.status !== 'captured') return locked;
+    if (extra || payment.status !== 'captured') return locked;
     if (locked.status === 'paid' && locked.razorpay_payment_id === payment.id) return locked;
     if (locked.status !== 'pending') fail('PAYMENT_CONFLICT');
     const paid = await db.query(`UPDATE payments SET status='paid',paid_at=now(),

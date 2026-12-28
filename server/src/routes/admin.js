@@ -5,6 +5,7 @@ const { requireAuth } = require('../middleware/requireAuth');
 const { requireRole } = require('../admin/roles');
 const admin = require('../admin/service');
 const refunds = require('../billing/refunds');
+const ops = require('../ops/reconcile');
 const { isRazorpayConfigured } = require('../billing/razorpay');
 
 const router = express.Router();
@@ -41,5 +42,10 @@ router.post('/payments/:id/refunds', endpoint('finance', req => refunds.request(
 router.post('/refunds/:id/approve', endpoint('finance', req => refunds.approve(req.admin, req.params.id, req.body), { billing: true }));
 router.post('/refunds/:id/reject', endpoint('finance', req => refunds.reject(req.admin, req.params.id, req.body), { billing: true }));
 router.post('/refunds/:id/sync', endpoint('finance', req => refunds.sync(req.params.id), { billing: true }));
+
+router.get('/ops', endpoint(null, () => ops.overview()));
+router.post('/ops/payments/:id/recover', endpoint('finance', req => ops.recoverPayment(req.admin, req.params.id, req.body), { billing: true }));
+router.post('/ops/captures/:id/refund', endpoint('finance', req => ops.refundDuplicate(req.admin, req.params.id, req.body), { billing: true }));
+router.post('/ops/accounts/:id/release', endpoint('credits', req => ops.releaseHolds(req.admin, req.params.id, req.body)));
 
 module.exports = router;

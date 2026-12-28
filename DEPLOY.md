@@ -150,6 +150,12 @@ Apply `008_session_pauses.sql` through the normal migration process before deplo
 
 Set `BILLING_SUPPORT_EMAIL` on the server to a public support inbox. Verify Settings → Account → Balance, payments & support with a test purchase, pause, resume and end. Compare the credit changes with available plus reserved seconds. Check that the exported text says TEST RECEIPT and that a second account sees its own history. These controls use the existing prepaid test gate. Live receipts, invoices and email delivery remain disabled.
 
+### Operations and reconciliation
+
+Migrations `009_admin_refunds.sql` and `010_reconciliation.sql` add operator roles, the append-only audit log, refunds and reconciliation alerts. Nobody has a role after deployment. Grant each operator from a trusted shell with `node scripts/admin-role.js grant <email> <support|credits|finance|plans> "<reason>"`; the change is audited. Operators use `/admin` on the API host.
+
+While billing is configured, the API re-checks pending orders and unsettled refunds with Razorpay every five minutes and records open issues. Each new issue is logged once as an `[alert]` line. Set `OPS_ALERT_WEBHOOK_URL` to an endpoint that accepts `{"text": ...}`, such as a Slack incoming webhook, to receive the same lines. Alerts carry IDs only, never emails or tokens.
+
 ## Checklist before first prod release
 
 - [ ] `dev` merged into `main`

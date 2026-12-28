@@ -31,10 +31,11 @@ input,select{font:inherit;padding:6px 8px;border:1px solid #c9d0de;border-radius
 <div id="signin"><section><h2>Sign in</h2><p class="muted" id="signinNote">Operators sign in with their OpenCluely account. Access depends on server roles.</p><div id="clerk"></div></section></div>
 <div id="app" hidden>
 <div id="status" hidden></div>
-<nav><button data-tab="accounts">Accounts</button><button data-tab="plans" class="ghost">Plans</button><button data-tab="reports" class="ghost">Reports & audit</button></nav>
+<nav><button data-tab="accounts">Accounts</button><button data-tab="ops" class="ghost">Operations</button><button data-tab="plans" class="ghost">Plans</button><button data-tab="reports" class="ghost">Reports & audit</button></nav>
 <div id="tab-accounts"><section><h2>Find an account</h2>
 <form id="searchForm"><input name="q" placeholder="Email, account ID, payment ID, order_… or pay_…" style="flex:1" required minlength="3"><button>Search</button></form>
 <table id="results"></table></section><div id="account"></div></div>
+<div id="tab-ops" hidden></div>
 <div id="tab-plans" hidden></div>
 <div id="tab-reports" hidden></div>
 </div></main>
@@ -140,6 +141,34 @@ async function openAccount(id) {
     a.audit.map(x => [when(x.occurred_at), x.actor_label, x.action, x.reason, x.reference || '—', x.outcome]))));
   $('#account').replaceWith(root);
 }
+const ISSUES = {
+  paid_without_grant: ['Paid order without time', 'finance', 'Grant purchased time', f => '/ops/payments/' + f.reference + '/recover'],
+  uncaptured_payment: ['Payment authorized but not captured', 'finance', 'Check with Razorpay', f => '/ops/payments/' + f.reference + '/recover'],
+  duplicate_capture: ['Customer charged twice', 'finance', 'Refund second charge', f => '/ops/captures/' + f.reference + '/refund'],
+  stuck_session: ['Session past its authorization', 'credits', 'End session and release holds', f => '/ops/accounts/' + f.userId + '/release'],
+  orphan_hold: ['Held time without an owner', 'credits', 'Release holds', f => '/ops/accounts/' + f.userId + '/release'],
+  refund_unsettled: ['Refund not settled', 'finance', null],
+  refund_awaiting_approval: ['Refund awaiting a second approver', 'finance', null],
+  grant_without_payment: ['Purchased time without a paid order', null, null],
+  ledger_mismatch: ['Wallet does not match ledger', null, null],
+  failed_webhook: ['Provider event failed', null, null],
+  abnormal_spend: ['Unusual usage', null, null],
+};
+async function loadOps() {
+  const o = await api('GET', '/ops');
+  const root = el('div', { id: 'tab-ops' });
+  root.append(el('section', {}, el('h2', {}, 'Open issues · ' + o.findings.length),
+    el('p', { class: 'muted' }, 'Checked ' + when(o.checkedAt) + '. Automatic reconciliation last ran ' + when(o.lastSweepAt) +
+      '. Pending orders and refunds are re-checked with Razorpay automatically; the issues below need an operator or an investigation.'),
+    table(['Severity', 'Issue', 'Reference', 'Since', 'Account', 'Action'], o.findings.map(f => {
+      const [label, role, action, path] = ISSUES[f.kind] || [f.kind, null, null];
+      const self = f.userId && f.userId === me.id;
+      return [el('span', { class: 'pill' }, f.severity), label, f.reference, when(f.openedAt),
+        f.userId ? el('button', { class: 'ghost', on: { click: () => { tab('accounts'); openAccount(f.userId).catch(e => show(e.message)); } } }, 'Open') : '—',
+        action && can(role) && !self ? actionForm(action, [], b => api('POST', path(f), b).then(loadOps)) : el('span', { class: 'muted' }, action ? 'Needs ' + role + ' role' : 'Investigate')];
+    }))));
+  $('#tab-ops').replaceWith(root);
+}
 async function loadPlans() {
   const { plans } = await api('GET', '/plans');
   const root = el('div', { id: 'tab-plans' });
@@ -170,8 +199,9 @@ async function loadReports() {
 }
 function tab(name) {
   for (const b of document.querySelectorAll('nav button')) b.className = b.dataset.tab === name ? '' : 'ghost';
-  for (const t of ['accounts', 'plans', 'reports']) $('#tab-' + t).hidden = t !== name;
-  (name === 'plans' ? loadPlans() : name === 'reports' ? loadReports() : Promise.resolve()).catch(e => show(e.message));
+  for (const t of ['accounts', 'ops', 'plans', 'reports']) $('#tab-' + t).hidden = t !== name;
+  const load = { ops: loadOps, plans: loadPlans, reports: loadReports }[name];
+  (load ? load() : Promise.resolve()).catch(e => show(e.message));
 }
 async function startAdmin(provider) {
   tokenProvider = provider;

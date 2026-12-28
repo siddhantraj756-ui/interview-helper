@@ -22,11 +22,25 @@ async function main() {
     catch (err) { console.warn('[sessions] Cleanup failed', err.code); }
     finally { running = false; }
   }
-  let cleanup;
+  let cleanup, reconciliation;
   if (isRazorpayConfigured()) {
     await sweep();
     cleanup = setInterval(sweep, 15000);
     cleanup.unref();
+    const ops = require('./ops/reconcile');
+    let checking = false;
+    const reconcile = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const result = await ops.sweep();
+        if (result.opened || result.resolved) console.log('[ops] Reconciliation', JSON.stringify(result));
+      } catch (err) { console.warn('[ops] Reconciliation failed', err.code || err.name); }
+      finally { checking = false; }
+    };
+    reconciliation = setInterval(reconcile, Number(process.env.OPS_SWEEP_MS) || 300000);
+    reconciliation.unref();
+    setTimeout(reconcile, 20000).unref();
   }
   const dbInfo = await ping();
   console.log(`[db] connected to "${dbInfo.database}" at ${dbInfo.now.toISOString?.() || dbInfo.now}`);
@@ -41,6 +55,7 @@ async function main() {
 
   const shutdown = async (signal) => {
     clearInterval(cleanup);
+    clearInterval(reconciliation);
     console.log(`[api] ${signal} received, shutting down`);
     server.close();
     await close();

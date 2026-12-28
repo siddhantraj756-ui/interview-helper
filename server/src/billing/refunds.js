@@ -217,6 +217,8 @@ async function onRefundEvent(entity) {
   const { rows: [known] } = await query(`SELECT id FROM refunds WHERE provider_ref=$1 OR id=$2::uuid`,
     [remote.id, local]);
   if (known) return apply(remote, known.id);
+  const duplicate = await duplicateRefund(remote);
+  if (duplicate) return duplicate;
   const created = await transaction(async db => {
     const { rows: [payment] } = await db.query(`SELECT * FROM payments WHERE razorpay_payment_id=$1
       AND provider_mode=$2 FOR UPDATE`, [remote.payment_id, mode]);
@@ -231,6 +233,29 @@ async function onRefundEvent(entity) {
     return refund;
   });
   return apply(remote, created.id);
+}
+
+// Refunding a second capture returns money that never granted time. Only the
+// attempt is marked; a failed refund reopens it for reconciliation.
+async function duplicateRefund(remote) {
+  return transaction(async db => {
+    const { rows: [attempt] } = await db.query(`SELECT a.razorpay_payment_id,a.refunded_at,p.id AS payment_id,p.user_id
+      FROM payment_attempts a JOIN payments p ON p.id=a.payment_id
+      WHERE a.razorpay_payment_id=$1 AND a.status='captured' AND p.provider_mode=$2
+        AND p.razorpay_payment_id IS DISTINCT FROM a.razorpay_payment_id FOR UPDATE OF a`, [remote.payment_id, mode]);
+    if (!attempt) return null;
+    const failed = remote.status === 'failed';
+    const { rowCount } = await db.query(`UPDATE payment_attempts SET refunded_at=$2,updated_at=now()
+      WHERE razorpay_payment_id=$1 AND (refunded_at IS NULL) = $3`,
+    [attempt.razorpay_payment_id, failed ? null : new Date(), !failed]);
+    if (rowCount) {
+      await record(db, system, { action: failed ? 'refund.duplicate_failed' : 'refund.duplicate_capture',
+        reason: 'Provider refund of a second capture', target: attempt.user_id, reference: remote.id,
+        outcome: failed ? 'failed' : 'accepted',
+        details: { paymentId: attempt.payment_id, capture: attempt.razorpay_payment_id, amountPaise: remote.amount } });
+    }
+    return { duplicateCapture: attempt.razorpay_payment_id, status: failed ? 'failed' : 'accepted' };
+  });
 }
 
 // Disputes hold unspent time while open, reverse it if lost and release it if won.

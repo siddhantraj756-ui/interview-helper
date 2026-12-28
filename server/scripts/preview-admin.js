@@ -16,6 +16,7 @@ const { createUsageService } = require('../src/usage/sessions');
 const refunds = new Map();
 gateway.getRazorpayClient = () => ({
   payments: {
+    fetch: async id => ({ id, order_id: 'order_previewa', amount: 100000, amount_refunded: 0, status: 'captured' }),
     fetchMultipleRefund: async id => ({ items: [...refunds.values()].filter(r => r.payment_id === id) }),
     refund: async (id, body) => {
       const refund = { id: 'rfnd_preview' + (refunds.size + 1), payment_id: id, amount: body.amount,
@@ -48,6 +49,17 @@ async function seed() {
       sourceId: payment.id, planId: plan.id, seconds: 10800 });
   }
   await createUsageService().run(people.customer.id, 'start', { id: randomUUID(), deviceId: randomUUID() });
+
+  // Reconciliation fixtures: a lost grant, a second capture and an unowned hold.
+  const stranded = await upsertUser({ loginSubject: 'test-subject:stranded@preview.opencluely.test',
+    email: 'stranded@preview.opencluely.test' });
+  await query(`INSERT INTO payments(user_id,amount_paise,status,provider_mode,plan_id,plan_code,plan_name,plan_revision,
+    grant_seconds,validity_days,idempotency_key,razorpay_order_id,razorpay_payment_id,paid_at)
+    VALUES ($1,100000,'paid','razorpay_test',$2,'professional','Professional',1,10800,60,$3,'order_previewc','pay_previewc',now())`,
+  [stranded.id, plan.id, randomUUID()]);
+  await query(`INSERT INTO payment_attempts(razorpay_payment_id,payment_id,status)
+    SELECT 'pay_previewdup',id,'captured' FROM payments WHERE razorpay_order_id='order_previewa'`);
+  await wallet.apply(people.customer.id, { kind: 'reserve', operationId: 'orphan:preview', seconds: 600 });
   return people;
 }
 
