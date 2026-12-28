@@ -124,6 +124,7 @@ async function run() {
   await until('connectionModeBadge.textContent === "Managed · Start session"');
   await evaluate('document.querySelector("[data-choice=personal]").click()');
   await until('connectionModeBadge.textContent === "BYOK" && !authRefreshButton.disabled');
+  assert.equal((await authService.getManagedAccess()).mode, 'byok');
   await evaluate('document.querySelector("[data-choice=managed]").click()');
   await until('connectionModeBadge.textContent === "Managed · Start session" && !authRefreshButton.disabled');
   assert.equal((await query('SELECT * FROM usage_sessions')).rowCount,0);
@@ -295,15 +296,17 @@ async function run() {
   assert.equal(authService.usage.snapshot().remainingSeconds,0);
   console.log('Verified pack selection, complimentary mode switching and account isolation.');
   const fetchMe = authService.fetchMe.bind(authService);
-  const pingApi = authService.pingApi.bind(authService);
-  authService.pingApi = async () => ({ok:false});
+  const accountBeforeOutage = (await authService.fetchMe()).user.id;
+  await new Promise(resolve => ctx.server.close(resolve));
   await evaluate('authRefreshButton.click()');
   await until('authRefreshButton.textContent === "Retry" && !authRefreshButton.disabled');
   assert.equal(await evaluate('authLoginButton.offsetWidth === 0 && authLogoutButton.offsetWidth > 0'),true);
   assert.equal(authService.isLoggedIn(),true);
-  authService.pingApi = pingApi;
+  await new Promise(resolve => ctx.server.listen(ctx.port, '127.0.0.1', resolve));
   await evaluate('authRefreshButton.click()');
   await until('authRefreshButton.textContent === "Refresh" && !authRefreshButton.disabled');
+  assert.equal((await authService.fetchMe()).user.id, accountBeforeOutage);
+  console.log('Verified bounded offline Retry and recovery of the same account after restarting the test API.');
   authService.fetchMe = async () => ({ok:false,status:401,needsReauth:true,message:'Session expired'});
   await evaluate('authRefreshButton.click()');
   await until('authLoginButton.offsetWidth > 0 && planStatus.textContent.includes("Session expired") && !authRefreshButton.disabled');
@@ -312,6 +315,16 @@ async function run() {
   await evaluate('authLoginButton.click()');
   await until('!authLoginButton.disabled && !document.querySelector(".usage-card").hidden && authStatus.textContent.includes("Signed in")');
   console.log('Confirmed expired account prompt and reauthentication.');
+  const legacy = await authService.fetchMe();
+  assert.ok(legacy.ok);
+  const endDate = new Date(Date.now() + 7 * 86400000);
+  await query(`INSERT INTO subscriptions(user_id,plan_code,status,period_start,period_end)
+    VALUES ($1,'legacy','active',NOW()-interval '1 day',$2)`, [legacy.user.id, endDate]);
+  await authService.changeMode('managed');
+  await evaluate('authRefreshButton.click()');
+  await until('planStatus.textContent.includes("legacy") && !authRefreshButton.disabled');
+  assert.ok(await evaluate(`planStatus.textContent.includes("valid until " + new Date(${endDate.getTime()}).toLocaleString())`));
+  console.log('Verified the active legacy plan and its exact validity date.');
   await evaluate('appUpdateCheckBtn.click()');
   await until('!appUpdateCheckBtn.disabled && appUpdateSettingsActionBtn.textContent === "Update now" && appUpdateSettingsActionBtn.offsetWidth > 0');
   await evaluate('appUpdateOpenReleaseBtn.click(); appUpdateSettingsActionBtn.click()');
