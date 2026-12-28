@@ -107,15 +107,18 @@ async function reconcile(orderId, paymentId) {
   if (!payment) return row;
   if (!/^pay_[a-z0-9]+$/i.test(payment.id) || (paymentId && paymentId !== payment.id) ||
       payment.order_id !== orderId || payment.amount !== order.amount ||
-      payment.currency !== order.currency || payment.amount_refunded > 0 ||
-      !['created','authorized','captured','failed'].includes(payment.status)) fail('PAYMENT_MISMATCH');
-  if (payment.status === 'captured' && (payment.captured !== true || order.status !== 'paid' ||
+      payment.currency !== order.currency ||
+      !['created','authorized','captured','failed','refunded'].includes(payment.status)) fail('PAYMENT_MISMATCH');
+  if (['captured','refunded'].includes(payment.status) && (payment.captured !== true || order.status !== 'paid' ||
       order.amount_paid !== order.amount)) fail('CAPTURE_UNCONFIRMED');
 
   return transaction(async db => {
     const { rows: [locked] } = await db.query('SELECT * FROM payments WHERE id=$1 FOR UPDATE', [row.id]);
     checkOrder(locked, order);
     if (locked.provider_mode !== mode || locked.subscription_id) fail('WRONG_PRODUCT');
+    // Replays after a refund find the original fulfillment. Refunded money never grants time.
+    if (locked.razorpay_payment_id === payment.id && ['paid','refunded'].includes(locked.status)) return locked;
+    if (payment.status === 'refunded' || payment.amount_refunded > 0) fail('PAYMENT_MISMATCH');
     const attempt = await db.query(`INSERT INTO payment_attempts(razorpay_payment_id,payment_id,status)
       VALUES ($1,$2,$3) ON CONFLICT (razorpay_payment_id) DO UPDATE
       SET status=CASE WHEN payment_attempts.status='captured' THEN 'captured' ELSE EXCLUDED.status END,

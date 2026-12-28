@@ -12,13 +12,14 @@ function reject(code, status = 409) {
 function createUsageService({ clock = serverClock } = {}) {
   const credits = createCreditService({ clock });
 
-  async function run(userId, action, { deviceId, id, revision } = {}) {
+  async function run(userId, action, { deviceId, id, revision, within } = {}) {
     const read = action === 'current' || action === 'cleanup';
-    if (!read && (typeof id !== 'string' || typeof deviceId !== 'string' || !uuid.test(id) || !uuid.test(deviceId) ||
+    const terminate = action === 'terminate';
+    if (!read && !terminate && (typeof id !== 'string' || typeof deviceId !== 'string' || !uuid.test(id) || !uuid.test(deviceId) ||
         (action !== 'start' && (!Number.isSafeInteger(revision) || revision < 0)))) {
       reject('INVALID_SESSION_REQUEST', 400);
     }
-    let revoked;
+    let revoked, timedOut = null;
     const result = await credits.withSessionWallet(userId, async (db, now, apply, expireDue) => {
       const one = async (sql, params) => (await db.query(sql, params)).rows[0];
       let s = await one('SELECT * FROM usage_sessions WHERE user_id=$1 AND ended_at IS NULL FOR UPDATE', [userId]);
@@ -91,11 +92,23 @@ function createUsageService({ clock = serverClock } = {}) {
         if (now < s.confirmed_at || (late >= 0 && !boundary)) {
           await settle(false);
           await save('timed_out');
-          if (action !== 'start') return result();
+          if (action !== 'start' && !terminate) return result();
+          timedOut = s.id;
           s = null;
         }
       }
       if (read) return result();
+      // Operator stop: charge only confirmed time inside the authorization.
+      if (terminate) {
+        const before = s ? { id: s.id, status: s.status } : timedOut && { id: timedOut, status: 'timed_out' };
+        if (s) {
+          if (s.status === 'active') await settle(true);
+          await save('ended');
+        }
+        const outcome = await result();
+        await within?.(db, before, outcome);
+        return outcome;
+      }
       if (action === 'start') {
         const old = await one('SELECT * FROM usage_sessions WHERE id=$1 AND user_id=$2', [id, userId]);
         if (old) return result(old);

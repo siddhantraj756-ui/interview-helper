@@ -349,11 +349,32 @@ Use the same regular test account on Neon Dev. Check Razorpay Test Mode against 
 
 **Goal — resolve support issues without manual database edits.**
 
-- [ ] Build a protected admin area with server-enforced roles for read-only support, credit adjustments, finance and plan management. Require a reason for every change.
-- [ ] Search by email, account ID or order ID. Show payments, grants, active sessions and account restrictions. Support session termination, suspension, correction and compensation.
-- [ ] Add plan revisions, enable or disable offers, and report changes without rewriting historical orders. Keep pricing changes separate from credit adjustments.
-- [ ] Implement Razorpay test refunds, partial refund review and disputes. Reserve affected unspent credits while pending, reverse the approved amount once on confirmation and release the hold if rejected. Escalate already-spent credits for review.
-- [ ] Record actor, time, reason, affected account, original reference and outcome. Never mark complimentary credits as paid revenue.
+**Provisional test policy · 28 Dec 2026.** Used until the refund decision above is approved.
+
+- Refund amounts map to time pro rata. Cumulative rounding returns exactly the purchased seconds on a full refund. Unspent time is held while the refund is pending.
+- Spent time is never clawed back. A refund larger than the unspent share goes to review, and a second finance operator must approve it. The unrecovered seconds are recorded.
+- Purchased time leaves a wallet only through a refund. Corrections apply to support, trial and promotion grants. One compensation can grant up to 12 hours.
+- Operators cannot act on their own account. Roles are `support` (read-only), `credits`, `finance` and `plans`. They are granted only through `server/scripts/admin-role.js`, which records each change in the audit log.
+- Disputes hold unspent time while open, reverse it when lost and release it when won or closed.
+
+- [x] Build a protected admin area with server-enforced roles for read-only support, credit adjustments, finance and plan management. Require a reason for every change.
+  - [x] [Operator API](server/src/routes/admin.js) and [page](server/src/routes/admin-page.js) at `/admin` with Clerk sign-in. Anonymous requests return 401. Accounts without a role, and roles without the needed permission, return 403 `ADMIN_FORBIDDEN`. Every change requires a 5–500 character reason and a request key. A repeated key returns the recorded outcome without acting again.
+  - [x] Browser preview on disposable PostgreSQL. A customer token saw "no operator role". A support-only viewer saw payments, refunds, grants, sessions and the audit trail with no action forms, and a direct compensation request returned 403. A customer email containing an HTML tag rendered as text.
+- [x] Search by email, account ID or order ID. Show payments, grants, active sessions and account restrictions. Support session termination, suspension, correction and compensation.
+  - [x] Search matches an email prefix, account ID, payment ID, `order_` and `pay_` references. LIKE wildcards are escaped.
+  - [x] Ending a session charges only confirmed time and releases the hold. An expired authorization charged nothing. Suspension ends the open session in the same transaction, and the customer gets 403 until restored. Corrections refuse purchase grants and cannot overdraw a grant.
+- [x] Add plan revisions, enable or disable offers, and report changes without rewriting historical orders. Keep pricing changes separate from credit adjustments.
+  - [x] A new revision is created disabled. Enabling it retires the other revisions of that code. Existing orders keep the revision, price, time and validity they were sold under. Plan changes need the `plans` role and are listed under `plan.` in the audit log.
+- [x] Implement Razorpay test refunds, partial refund review and disputes. Reserve affected unspent credits while pending, reverse the approved amount once on confirmation and release the hold if rejected. Escalate already-spent credits for review.
+  - [x] [Refund service](server/src/billing/refunds.js), simulated Razorpay. A ₹500 partial refund held 5,400 seconds. Its lost provider response was recovered by receipt with one provider call. Two webhooks and a status check reversed it once.
+  - [x] After 2,000 seconds of use, the remaining ₹500 went to review with 3,400 seconds held. The requester could not approve it. Rejection released the hold, and a provider failure released it again. A second operator's approval reversed 3,400 seconds and recorded 2,000 as unrecovered. A late capture event for the refunded order granted nothing.
+  - [x] A dashboard refund without a local request was recorded and reversed unspent time once. A won dispute released its hold. A lost dispute reversed once across replays.
+- [x] Record actor, time, reason, affected account, original reference and outcome. Never mark complimentary credits as paid revenue.
+  - [x] `admin_audit_logs` is append-only: updates and deletes raise errors. Provider outcomes are attributed to `razorpay`, and role changes to `cli:<user>`. The finance summary separates gross, refunds, lost disputes and net from complimentary seconds.
+
+**Local verification.** 59 server tests passed, including the [admin](server/test/admin.test.js) and [refund](server/test/refunds.test.js) suites. Fresh and upgrade migrations confirm that no plans or roles are seeded. Removing the refund reversal made the refund test fail, which confirms the test checks it.
+
+**Neon Dev verification · 28 Dec 2026.** Migration 009 applied. Fixture accounts only; no real customer account was touched. A Razorpay Test Mode checkout granted 10,800 seconds. An operator found the order by email, account ID, `order_` and `pay_` reference; the buyer got 403 on the admin API. A ₹500 refund held 5,400 seconds, and Razorpay processed `rfnd_UHPsuc29zlRAFh`, which reversed them. After 11 seconds of use, the remaining ₹500 went to review with 5,389 held. The requester's own approval returned `SECOND_APPROVER_REQUIRED`. A second finance operator approved it, and `rfnd_UHPtbkn9j4JEwv` reversed 5,389 seconds, recording 11 as unrecovered. Razorpay shows the payment fully refunded. Repeated status checks and a replayed capture changed nothing. A 900-second compensation, a 300-second correction, ending a live session and suspend/restore left wallet, grants and ledger at 590 seconds. Audit updates and deletes were rejected. Disputes and refund webhooks were not delivered to the local API, so they remain covered by the simulated tests.
 
 **Done when** an authorized operator can trace a purchase, compensate a user, resolve a stuck session and process a Razorpay test refund. Repeated refund events do not deduct twice. Ordinary users cannot access admin actions.
 
@@ -422,7 +443,7 @@ Use the same regular test account on Neon Dev. Check Razorpay Test Mode against 
 | 3D | Verified locally | [Managed routing and enforcement](#sprint-3d-verification) · provider responses simulated. Staging checks remain in 3I. |
 | 3E | In progress locally | Desktop experience |
 | 3F | Dev checks passed, configuration pending | Migration 008 and existing Razorpay test purchases verified. 100 desktop, 21 update and 57 server tests plus the Electron preview passed before commit. Test receipts retained by decision. Confirm the public support inbox and approve the invoice policy. Provider refunds remain in 3G. |
-| 3G | Planned | Admin and refunds |
+| 3G | Dev checks passed, policy pending | Migration 009 and real Razorpay test refunds verified on Neon Dev, including second-approver review. 100 desktop, 21 update and 59 server tests plus the Electron preview passed. Approve the refund and dispute policy, grant production roles with `admin-role.js`, and check webhook-delivered refunds and disputes once a public test URL exists. |
 | 3H | Planned | Readiness and cost review |
 | 3I | Waiting for test credentials and 3H | Gateway validation |
 | 3J | Waiting for launch approval and 3I | Live rollout |

@@ -4,6 +4,7 @@ const express = require('express');
 const { query } = require('../db');
 const { verifyWebhookSignature, isRazorpayConfigured } = require('../billing/razorpay');
 const { recordWebhookEvent, reconcile, mode } = require('../billing/service');
+const refunds = require('../billing/refunds');
 const router = express.Router();
 
 router.post('/razorpay', async (req, res) => {
@@ -36,14 +37,19 @@ router.post('/razorpay', async (req, res) => {
       if (['processed','ignored'].includes(prior.rows[0]?.status)) return res.json({ ok: true, duplicate: true });
       return res.status(503).json({ error: 'EVENT_BUSY' });
     }
-    const supported = ['order.paid','payment.captured','payment.failed','payment.authorized'].includes(eventType);
-    if (supported) {
+    const refundEvent = ['refund.created','refund.processed','refund.failed'].includes(eventType);
+    const disputeEvent = /^payment\.dispute\.(created|won|lost|closed|under_review|action_required)$/.test(eventType);
+    const supported = refundEvent || disputeEvent ||
+      ['order.paid','payment.captured','payment.failed','payment.authorized'].includes(eventType);
+    if (refundEvent) await refunds.onRefundEvent(payload.payload?.refund?.entity);
+    else if (disputeEvent) await refunds.onDisputeEvent(payload.payload?.dispute?.entity);
+    else if (supported) {
       const payment = payload.payload?.payment?.entity;
       const order = payload.payload?.order?.entity;
       if ((payment && order && payment.order_id !== order.id) ||
           (eventType.startsWith('payment.') && !payment?.id)) throw Error('Invalid references');
       const row = await reconcile(payment?.order_id || order?.id, payment?.id);
-      if (['order.paid','payment.captured'].includes(eventType) && row.status !== 'paid') {
+      if (['order.paid','payment.captured'].includes(eventType) && !['paid','refunded'].includes(row.status)) {
         throw Error('Capture not yet confirmed');
       }
     }

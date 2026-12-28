@@ -21,6 +21,10 @@ async function prepare(connectionString, upgrade) {
       await pool.query(`INSERT INTO users(login_subject) VALUES ('existing-account')`);
     }
     await Promise.all([migrate(pool), migrate(pool)]);
+    // Migrations never publish offers or roles.
+    const { rows: [seeded] } = await pool.query(`SELECT (SELECT count(*) FROM plans)::int AS plans,
+      (SELECT count(*) FROM admin_roles)::int AS roles`);
+    assert.deepEqual(seeded, { plans: 0, roles: 0 });
     if (upgrade) {
       await migrate(pool);
       const { rows } = await pool.query(`SELECT available_seconds FROM credit_wallets w
@@ -68,7 +72,13 @@ async function run() {
         { env: { ...process.env, ...env }, cwd: root, stdio: 'inherit', timeout: 120000 });
       return;
     }
-    execFileSync(process.execPath, ['--test', '--test-concurrency=1', 'test'],
+    if (process.argv.includes('--admin-preview')) {
+      execFileSync(process.execPath, [require('node:path').join(__dirname, 'preview-admin.js')],
+        { env: { ...env, ADMIN_PREVIEW_MINUTES: process.env.ADMIN_PREVIEW_MINUTES || '20' }, stdio: 'inherit' });
+      return;
+    }
+    const files = process.argv.slice(2).filter(arg => !arg.startsWith('--'));
+    execFileSync(process.execPath, ['--test', '--test-concurrency=1', ...(files.length ? files : ['test'])],
       { env, stdio: 'inherit', cwd: require('node:path').join(__dirname, '..') });
   } finally {
     docker('rm', '-f', container);

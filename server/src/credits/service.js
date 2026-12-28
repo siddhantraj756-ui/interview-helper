@@ -22,7 +22,7 @@ function validate(op) {
       if (!['trial', 'purchase', 'support', 'promotion'].includes(op.sourceType)) fail('INVALID_SOURCE');
       if (op.expiresAt != null && !Number.isFinite(Date.parse(op.expiresAt))) fail('INVALID_EXPIRY');
       break;
-    case 'reserve': break;
+    case 'reserve': if (op.grantId != null) identifier(op.grantId); break;
     case 'release':
     case 'consume': identifier(op.reservationId); break;
     case 'reverse': identifier(op.grantId); break;
@@ -45,7 +45,7 @@ async function replay(client, userId, op) {
   const seconds = rows.reduce((sum, r) => sum + Math.abs(r.available_delta || r.reserved_delta), 0);
   if (first.kind !== op.kind || seconds !== op.seconds ||
       (op.kind === 'grant' && !sameGrant(first, op)) ||
-      (op.kind === 'reverse' && first.id !== op.grantId) ||
+      ((op.kind === 'reverse' || (op.kind === 'reserve' && op.grantId)) && first.id !== op.grantId) ||
       (first.reservation_id && first.reservation_id !== op.reservationId)) fail('OPERATION_CONFLICT');
   return { duplicate: true, grantIds: rows.map(r => r.id) };
 }
@@ -106,7 +106,7 @@ async function allocate(client, userId, now, op) {
     : await client.query(`SELECT id,available_seconds AS remaining FROM credit_grants
         WHERE user_id=$1 AND available_seconds>0 AND ($2::uuid IS NULL OR id=$2)
         ORDER BY expires_at NULLS LAST,granted_at,issued_order FOR UPDATE`,
-      [userId, op.kind === 'reverse' ? op.grantId : null]);
+      [userId, op.kind === 'reverse' || op.kind === 'reserve' ? op.grantId ?? null : null]);
 
   if (rows.reduce((sum, row) => sum + row.remaining, 0) < op.seconds) {
     fail(settling ? 'RESERVATION_INSUFFICIENT' : 'CREDITS_INSUFFICIENT');
@@ -175,6 +175,24 @@ function createCreditService({ clock = () => new Date() } = {}) {
     return locked(userId, (client, now) => applyLocked(client, userId, now, op), transaction);
   }
 
+  // Expiry runs first, so an expired hold settles as zero. The release and
+  // optional reversal return the number of seconds that were still held.
+  function settleHold(userId, { reservationId, reverseGrantId }, transaction) {
+    return locked(userId, async (client, now) => {
+      const { rows: [hold] } = await client.query(`SELECT COALESCE(SUM(l.reserved_delta),0)::int AS left
+        FROM credit_ledger l JOIN credit_grants g ON g.id=l.grant_id
+        WHERE l.user_id=$1 AND g.reserved_seconds>0 AND
+          ((l.kind='reserve' AND l.operation_id=$2) OR l.reservation_id=$2)`, [userId, reservationId]);
+      if (hold.left > 0) {
+        await applyLocked(client, userId, now, { kind: 'release', seconds: hold.left, reservationId,
+          operationId: reservationId + ':release' });
+        if (reverseGrantId) await applyLocked(client, userId, now, { kind: 'reverse', seconds: hold.left,
+          grantId: reverseGrantId, operationId: reservationId + ':reverse' });
+      }
+      return hold.left;
+    }, transaction);
+  }
+
   function balance(userId) {
     return locked(userId, async client => {
       const { rows: [wallet] } = await client.query(`SELECT available_seconds AS "availableSeconds",
@@ -196,7 +214,7 @@ function createCreditService({ clock = () => new Date() } = {}) {
     });
   }
 
-  return { apply, balance, ledger, withSessionWallet };
+  return { apply, balance, ledger, settleHold, withSessionWallet };
 }
 
 module.exports = { createCreditService };

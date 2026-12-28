@@ -21,7 +21,7 @@ const reserve = (seconds, operationId = randomUUID()) => ({ kind: 'reserve', sec
 const settle = (kind, reservationId, seconds) => ({ kind, reservationId, seconds, operationId: randomUUID() });
 
 before(async () => {
-  assert.equal((await query('SELECT * FROM plans')).rowCount, 0);
+  assert.equal((await query(`SELECT * FROM plans WHERE code IN ('professional','trial')`)).rowCount, 0);
   const result = await query(`INSERT INTO plans(code,revision,name,price_paise,seconds,validity_days,enabled)
     VALUES ('professional',1,'Professional',100000,10800,60,true),('trial',1,'Trial',0,600,7,true)
     RETURNING id,code,seconds`);

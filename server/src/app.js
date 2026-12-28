@@ -51,6 +51,8 @@ function createApp() {
   app.use('/v1/billing', billingRouter);
   app.use('/v1/credits', creditsRouter);
   app.use('/v1/usage/sessions', require('./routes/usage').router);
+  app.use('/v1/admin', require('./routes/admin'));
+  app.use('/admin', require('./routes/admin-page'));
   app.use('/v1/ai', requireMinClient, aiRouter);
   app.use('/v1/speech', requireMinClient, speechRouter);
   // Hosted checkout page
