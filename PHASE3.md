@@ -491,6 +491,39 @@ Run `npm run test:admin-ui` with Docker. The Windows Electron test uses disposab
 - [x] Checked provider records. One Gemini response and one Azure transcription completed. The harness sent stop without flush:false and immediately closed its socket. The default flush of buffered text coincided with one cancelled Gemini attempt with no token totals. Session usage remained nine seconds. Provider-side billing for that attempt was not verified.
 - [x] Restored the previously inactive Razorpay Test webhook to disabled with a new random secret. Deleted all four temporary Clerk users and removed the temporary Railway environment and database. Railway listed only production and the staging health endpoint returned 404.
 
+**Windows x64 packaged checks from dev `3d24557`**
+
+- [x] Built a separate QA copy with its own product name, app ID, protocol registration and loopback API URL. Checked all 10,729 archive files with the release scanner, zero findings. Disposable PostgreSQL migrated through 012 with one ₹1,000 test pack. This run does not certify production signing or the public callback scheme.
+
+- [x] Installed the unsigned 1.0.33 x64 NSIS QA package per user on Windows 11 with silent setup. Installer exit 0, installed archive SHA-256 matched the scanned file. Desktop and Start menu shortcuts used the packaged owl icon. Start menu launch opened Welcome in a new profile and reached the local API.
+
+- [x] Both shortcuts resolved to the installed 1.0.33 executable. The QA callback scheme points to the same file. A second launch exited and left the original onboarding process and one visible window. The package requested /version and /healthz successfully.
+
+- [x] Installed archive in an Electron integration harness with isolated Windows encrypted storage. Verified signed-out personal-key selection, Managed selection, a fresh Clerk test session supplied via the handoff endpoint, actual desktop polling, zero-balance Start lock and reopening the same pending order. Completed one ₹1,000 Razorpay Test purchase after closing the harness. The restarted harness recovered the login and showed 3:00:00 with one paid order. Start switched to Managed. End settled two seconds and released the other 28 reserved seconds. The UI and database agreed on 10,798 available and zero held.
+
+- [x] Exported a paid receipt after another relaunch. Forced the test profile renewal timer due and verified two concurrent requests returned the same rotated access token. Stopped the API, observed Retry while signed in and restarted it. Retry restored 2:59:58. Logout cleared local renewal data, returned 204 and left zero desktop login rows.
+- [x] The separate Electron regression suite loaded installed app.asar renderer, IPC, preload and auth files. Covered simulated checkout and updater controls, expiry, reauthentication, legacy access, heartbeat, pause, resume, end, history and sign-out settlement. The live test checkout above used Razorpay Test.
+
+- [x] Silent uninstall returned 0. Verified removal of the QA installation, both shortcuts and its Windows profile. Deleted the Clerk test account, stopped the API and removed the disposable database.
+- [x] Resolved the stale QA callback after uninstall. See the installed checks below.
+- [ ] Manually verify browser credential entry and pointer interaction with the protected Welcome window. Installed tests below used automated controls and a Clerk test handoff.
+
+**Windows installed upgrade and callback cleanup**
+
+- [x] Compiled the revised uninstall hook with NSIS and exercised a temporary per-user registry fixture. A different install path survived, the matching command survived update mode and a final uninstall removed the matching command. The fixture key was empty and removed.
+
+- [x] 105 desktop tests passed, including the new Windows registry test. Installed 1.0.33 QA, confirmed the registered command belonged to the installed executable, then ran its silent uninstaller. Exit 0 and the callback key, installation directory and profile were gone. This also cleared the prior QA registration.
+
+- [x] Reinstalled the isolated Windows QA package. Automated Get Started, Managed, browser launch, Clerk test handoff, desktop polling, Skip speech and Finish inside the installed app. Start was disabled at zero. Refresh unlocked Start after a 180-second test grant. Relaunch retained the account and displayed 03:00.
+
+- [x] Reproduced an update check returning API version 0.1.0. Speech initialization replaced the native URL parser and discarded the feed path. Removed that override and verified the regression test plus the full desktop suite (106 passed).
+
+- [x] Installed upgrade on Windows x64. The corrected 1.0.33 QA app detected a soft update, fell back to the full download without a blockmap and launched the installer through the app controls. 1.0.34 restarted automatically with the same login and 03:00 balance. Verified executable version, installed archive hash, both shortcuts, onboarding marker and callback command. Used unsigned test builds, isolated app identity, local feed and silent install. Public GitHub delivery and signed installer prompts remain untested.
+
+- [x] In installed 1.0.34, the next check reported no update. Started Managed and played a synthetic phrase over Windows system audio. The desktop received a matching transcript and Azure usage recorded 237,568 bytes, completed. Ended after 9 seconds. The app showed 02:51 and isolated PostgreSQL confirmed 171 available, 0 reserved, 9 consumed and 0 held.
+
+- [x] Sign out hid billing and reduced desktop logins from one to zero. Uninstalled upgraded 1.0.34 with exit 0. Confirmed removal of both shortcuts, QA callback, profile and install directory. Deleted the Clerk test user, stopped the local API and removed the disposable database.
+
 - [ ] Repeat [3C recovery checks](#sprint-3c-verification) with physical sleep and wake, then two separate computers. Verify no charge during sleep, no overlapping active sessions and no outstanding holds after timeout. Confirm explicit resume transfers a paused session.
 
 - [ ] **Phase 2 staging dry-run.** Use a signed-in regular account without any complimentary access. Complete a test payment from desktop checkout, close the app before confirmation, reopen it and verify one grant, the correct receipt, a paid session, a streamed answer and managed speech. Repeat a failed payment with a fresh zero-balance account and confirm no access. If legacy orders remain supported, separately verify a signed event activates only the original term and expiry ends it.

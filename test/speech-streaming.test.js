@@ -3,6 +3,13 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const speechService = require('../src/services/speech.service');
 
+test('speech initialization preserves the native URL parser for update feeds', () => {
+  assert.equal(global.URL, require('node:url').URL);
+  const feed = new URL('latest.yml', 'http://127.0.0.1:18937/feed/');
+  assert.equal(feed.pathname, '/feed/latest.yml');
+  assert.equal(feed.host, '127.0.0.1:18937');
+});
+
 function createService() {
   const service = Object.create(Object.getPrototypeOf(speechService));
   EventEmitter.call(service);

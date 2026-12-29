@@ -48,4 +48,27 @@
 !macroend
 
 !macro customUnInstall
+  ; Electron registers the callback per user on launch. A newer installation
+  ; or a development build may have taken ownership since then.
+  ${IfNot} ${isUpdated}
+    Push $0
+    !define OC_PROTOCOL_KEY "Software\Classes\opencluely"
+    ReadRegStr $0 HKCU "${OC_PROTOCOL_KEY}\shell\open\command" ""
+    ${If} $0 == '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
+      DeleteRegValue HKCU "${OC_PROTOCOL_KEY}\shell\open\command" ""
+      DeleteRegKey /ifempty HKCU "${OC_PROTOCOL_KEY}\shell\open\command"
+      DeleteRegKey /ifempty HKCU "${OC_PROTOCOL_KEY}\shell\open"
+      DeleteRegKey /ifempty HKCU "${OC_PROTOCOL_KEY}\shell"
+      ReadRegStr $0 HKCU "${OC_PROTOCOL_KEY}" ""
+      ${If} $0 == "URL:opencluely"
+        DeleteRegValue HKCU "${OC_PROTOCOL_KEY}" ""
+        DeleteRegValue HKCU "${OC_PROTOCOL_KEY}" "URL Protocol"
+      ${EndIf}
+      DeleteRegKey /ifempty HKCU "${OC_PROTOCOL_KEY}"
+      System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+    ${EndIf}
+    !undef OC_PROTOCOL_KEY
+    Pop $0
+    ClearErrors
+  ${EndIf}
 !macroend

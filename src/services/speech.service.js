@@ -278,22 +278,7 @@ if (typeof window === 'undefined') {
         return Promise.resolve();
       }
     },
-    URL: class URL {
-      constructor(url) {
-        this.href = url;
-        this.protocol = 'https:';
-        this.host = 'localhost';
-        this.hostname = 'localhost';
-        this.port = '';
-        this.pathname = '/';
-        this.search = '';
-        this.hash = '';
-        this.origin = 'https://localhost';
-      }
-      toString() {
-        return this.href;
-      }
-    },
+    URL: global.URL,
     Blob: class Blob {
       constructor(parts = [], options = {}) {
         this.size = 0;
@@ -339,7 +324,6 @@ if (typeof window === 'undefined') {
   global.navigator = global.window.navigator;
   global.AudioContext = global.window.AudioContext;
   global.webkitAudioContext = global.window.webkitAudioContext;
-  global.URL = global.window.URL;
   global.Blob = global.window.Blob;
   global.File = global.window.File;
 
