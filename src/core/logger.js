@@ -12,12 +12,16 @@ class Logger {
   setupLogger() {
     const logFormat = winston.format.combine(
       winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss.SSS' }),
-      winston.format.errors({ stack: true }),
-      winston.format.printf(({ timestamp, level, message, stack, service, ...meta }) => {
-        const metaStr = Object.keys(meta).length ? JSON.stringify(meta, null, 2) : '';
-        const serviceStr = service ? `[${service}]` : '';
-        const stackStr = stack ? `\n${stack}` : '';
-        return `${timestamp} ${level.toUpperCase()} ${serviceStr} ${message}${stackStr}${metaStr ? `\n${metaStr}` : ''}`;
+      // Only structured diagnostic counters may accompany a service event.
+      winston.format.printf(info => {
+        const { timestamp, level, service } = info;
+        const event = info.exception ? 'Uncaught exception' : info.rejection ? 'Unhandled rejection'
+          : typeof info.message === 'string' ? info.message : 'Application error';
+        const fields = {};
+        for (const name of ['pid', 'duration', 'attempt', 'statusCode', 'textLength', 'responseLength', 'loggedIn']) {
+          if (Number.isFinite(info[name]) || typeof info[name] === 'boolean') fields[name] = info[name];
+        }
+        return `${timestamp} ${level.toUpperCase()} [${service || 'APP'}] ${event} ${JSON.stringify(fields)}`;
       })
     );
 
@@ -55,12 +59,12 @@ class Logger {
       ],
       exceptionHandlers: [
         new winston.transports.File({
-          filename: path.join(this.logDir, 'exceptions.log')
+          filename: path.join(this.logDir, 'exceptions.log'), maxsize: 5242880, maxFiles: 3
         })
       ],
       rejectionHandlers: [
         new winston.transports.File({
-          filename: path.join(this.logDir, 'rejections.log')
+          filename: path.join(this.logDir, 'rejections.log'), maxsize: 5242880, maxFiles: 3
         })
       ]
     });
@@ -89,7 +93,7 @@ class Logger {
     const duration = Date.now() - startTime;
     this.logger.info(`Performance: ${operation} completed`, {
       service: 'PERFORMANCE',
-      duration: `${duration}ms`,
+      duration,
       ...metadata
     });
     return duration;

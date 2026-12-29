@@ -761,7 +761,7 @@
           showInterimText('');
           addMessage(text.trim(), 'transcription');
         } else {
-          console.warn('Invalid or empty transcription text - ignoring:', text);
+          console.warn('Invalid or empty transcription text - ignoring');
         }
       }
 
@@ -914,7 +914,7 @@
           if (data && data.text) {
             handleTranscription(data.text);
           } else {
-            console.warn('Invalid transcription data received:', data);
+            console.warn('Invalid transcription data received');
           }
         });
 

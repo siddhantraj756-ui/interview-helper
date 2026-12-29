@@ -67,7 +67,7 @@ async function main() {
 }
 
 main().catch(async (err) => {
-  console.error('[api] failed to start', err.message);
+  console.error('[api] failed to start');
   await close().catch(() => {});
   process.exit(1);
 });

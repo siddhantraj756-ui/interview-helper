@@ -1150,9 +1150,8 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
     return new Promise((resolve, reject) => {
       const req = https.request(url, options, (res) => {
         if (res.statusCode !== 200) {
-          let errBody = '';
-          res.on('data', (c) => { errBody += c; });
-          res.on('end', () => reject(new Error(`HTTP ${res.statusCode}: ${errBody}`)));
+          res.resume();
+          reject(new Error(`HTTP ${res.statusCode}`));
           return;
         }
 
@@ -1378,7 +1377,7 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
     }
 
     const https = require('https');
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(key)}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`;
     const postData = JSON.stringify(geminiRequest);
     const agent = new https.Agent({ keepAlive: true, maxSockets: 1 });
 
@@ -1405,7 +1404,7 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
         res.on('end', () => {
           try {
             if (res.statusCode !== 200) {
-              reject(new Error(`HTTP ${res.statusCode}: ${data}`));
+              reject(new Error(`HTTP ${res.statusCode}`));
               return;
             }
             
@@ -1437,10 +1436,9 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
           } catch (parseError) {
             logger.error('Failed to parse alternative response', {
               error: parseError.message,
-              rawResponse: data.substring(0, 500),
               statusCode: res.statusCode
             });
-            reject(new Error(`Failed to parse response: ${parseError.message}`));
+            reject(new Error('Failed to parse response'));
           }
         });
       });

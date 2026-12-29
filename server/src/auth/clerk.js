@@ -42,8 +42,8 @@ async function verifyAccessToken(token) {
       expiresAt: payload.exp * 1000,
     };
   } catch (err) {
-    console.error('[auth] verifyToken failed:', err?.message || err);
-    throw Object.assign(new Error(`Invalid or expired access token (${err?.reason || err?.message || 'verify failed'})`), {
+    console.error('[auth] verifyToken failed');
+    throw Object.assign(new Error('Invalid or expired access token'), {
       status: 401,
       code: 'AUTH_REQUIRED',
       expose: true,

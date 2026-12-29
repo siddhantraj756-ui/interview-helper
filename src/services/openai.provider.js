@@ -3,7 +3,7 @@ const { mergeAbortSignals } = require('./request-lifecycle');
 const DEFAULT_MODEL = 'gpt-6.2-sol';
 
 function makeHttpError(status, body, headers) {
-  const error = new Error(body?.error?.message || `OpenAI request failed with HTTP ${status}`);
+  const error = new Error(`OpenAI request failed with HTTP ${status}`);
   error.status = status;
   error.code = body?.error?.code || body?.error?.type;
   error.retryAfter = headers?.get?.('retry-after');

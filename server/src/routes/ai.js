@@ -44,6 +44,7 @@ router.post('/responses', requireAuth, async (req, res) => {
   try {
     usage = await assertWithinLimit(req.auth.user.id);
   } catch (err) {
+    if (!err.expose) return res.status(500).json({ error: 'USAGE_UNAVAILABLE' });
     return res.status(err.status || 429).json({
       error: err.code || 'CREDITS_INSUFFICIENT',
       message: err.message,
@@ -70,16 +71,6 @@ router.post('/responses', requireAuth, async (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
-
-  const imageBytes = imageBase64
-    ? Buffer.byteLength(imageBase64.replace(/^data:[^;]+;base64,/, ''), 'utf8')
-    : 0;
-  console.log('[managed-ai] /v1/ai/responses', {
-    skill,
-    hasImage: !!imageBase64,
-    imageChars: imageBytes,
-    textChars: text.length,
-  });
 
   writeSse(res, {
     type: 'start',

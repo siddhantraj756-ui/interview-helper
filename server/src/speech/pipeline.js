@@ -39,7 +39,7 @@ function scheduleAutoAnswer(session) {
       send(session, {
         type: 'llm_error',
         error: err.code || 'PROVIDER_ERROR',
-        message: err.message || 'Managed AI request failed',
+        message: 'Managed AI request failed',
       });
     });
   }, gapMs);
@@ -177,9 +177,9 @@ async function attachRecognizer(session) {
       language: session.language,
       onInterim: (text) => onSpeechInterim(session, text),
       onFinal: (text) => onSpeechFinal(session, text),
-      onError: (message) => {
+      onError: () => {
         failed = true;
-        send(session, { type: 'error', message: String(message || 'Speech recognition error') });
+        send(session, { type: 'error', message: 'Speech recognition error' });
       },
     });
   } catch (error) {
@@ -291,7 +291,7 @@ async function handleControlMessage(session, msg) {
         send(session, {
           type: 'llm_error',
           error: err.code || 'PROVIDER_ERROR',
-          message: err.message || 'Managed AI request failed',
+          message: 'Managed AI request failed',
         });
       }
       send(session, { type: 'flush_done' });

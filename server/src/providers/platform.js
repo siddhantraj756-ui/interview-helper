@@ -73,9 +73,8 @@ async function streamOpenAiText({ prompt, history = [], text, imageBase64 = null
   });
 
   if (!response.ok) {
-    let body = {};
-    try { body = await response.json(); } catch (_) {}
-    throw Object.assign(new Error(body?.error?.message || `OpenAI HTTP ${response.status}`), {
+    try { await response.body?.cancel?.(); } catch {}
+    throw Object.assign(new Error(`OpenAI HTTP ${response.status}`), {
       status: response.status,
       code: 'PROVIDER_ERROR',
       expose: true,
@@ -146,11 +145,11 @@ async function streamGeminiText({ prompt, history = [], text, imageBase64 = null
   }
   contents.push({ role: 'user', parts: userParts });
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
   require('../usage/limits').counts.gemini++;
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify({
       systemInstruction: prompt ? { parts: [{ text: prompt }] } : undefined,
       contents,
@@ -160,9 +159,8 @@ async function streamGeminiText({ prompt, history = [], text, imageBase64 = null
   });
 
   if (!response.ok) {
-    let body = {};
-    try { body = await response.json(); } catch (_) {}
-    throw Object.assign(new Error(body?.error?.message || `Gemini HTTP ${response.status}`), {
+    try { await response.body?.cancel?.(); } catch {}
+    throw Object.assign(new Error(`Gemini HTTP ${response.status}`), {
       status: response.status,
       code: 'PROVIDER_ERROR',
       expose: true,

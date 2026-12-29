@@ -79,7 +79,7 @@ class ChatWindowUI {
                 if (data && data.text) {
                     this.handleTranscription(data.text);
                 } else {
-                    console.warn('Transcription event received but no text data:', data);
+                    console.warn('Transcription event received but no text data');
                 }
             });
             
@@ -289,7 +289,7 @@ class ChatWindowUI {
             
             logger.debug('Transcription received in chat', { textLength: text.length });
         } else {
-            console.warn('❌ Transcription text is empty or invalid:', text);
+            console.warn('❌ Transcription text is empty or invalid');
         }
     }
 

@@ -29,7 +29,7 @@ function getPool() {
   });
 
   pool.on('error', (err) => {
-    console.error('[db] unexpected pool error', err.message);
+    console.error('[db] unexpected pool error');
   });
 
   return pool;

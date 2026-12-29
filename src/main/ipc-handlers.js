@@ -759,7 +759,7 @@ function registerIpcHandlers(ctrl, deps) {
         const { shell } = require("electron");
         const state = authService.createLoginState();
         const loginUrl = authService.getLoginUrl(state);
-        logger.info("Starting desktop login poll", { loginUrl: loginUrl.split("?")[0], state });
+        logger.info("Starting desktop login poll");
         ctrl.broadcastAuthChanged({
           success: false,
           pending: true,
@@ -793,8 +793,6 @@ function registerIpcHandlers(ctrl, deps) {
         }
         logger.info("Desktop login poll finished", {
           loggedIn: !!me.ok,
-          email: me.user?.email || null,
-          error: me.ok ? null : me.message,
         });
         return payload;
       } catch (error) {

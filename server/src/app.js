@@ -59,9 +59,14 @@ function createApp() {
   app.use('/billing', billingRouter);
 
   app.use((err, _req, res, _next) => {
-    console.error('[api]', err);
+    // Body parser errors can contain the original request, including uploaded content.
+    if (err.type?.startsWith('entity.') || err.type === 'encoding.unsupported' ||
+        err.type === 'charset.unsupported' || err.type?.startsWith('request.')) {
+      return res.status(err.status || 400).json({ error: 'INVALID_REQUEST', message: 'Invalid request body' });
+    }
+    console.error('[api] request failed', err.status || 500);
     res.status(err.status || 500).json({
-      error: err.code || 'INTERNAL_ERROR',
+      error: (err.expose && err.code) || 'INTERNAL_ERROR',
       message: err.expose ? err.message : 'Something went wrong',
     });
   });

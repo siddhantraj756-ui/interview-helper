@@ -93,7 +93,7 @@ function attachSpeechWebSocket(server) {
         wss.emit('connection', ws, req, session);
       });
     } catch (err) {
-      console.error('[speech-ws] upgrade failed', err.message);
+      console.error('[speech-ws] upgrade failed');
       try {
         socket.write('HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\n\r\n');
       } catch (_) {}
@@ -154,7 +154,7 @@ function attachSpeechWebSocket(server) {
       } catch (err) {
         sendJson(ws, {
           type: 'error',
-          message: err.message || 'Speech session error',
+          message: 'Speech session error',
           code: err.code || 'SPEECH_ERROR',
         });
       }

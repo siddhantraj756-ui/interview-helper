@@ -18,7 +18,7 @@ function endpoint(role, handler, { billing = false } = {}) {
       res.json(await handler(req));
     } catch (err) {
       if (err.expose) return res.status(err.status || 400).json({ error: err.code });
-      console.error('[admin]', err);
+      console.error('[admin] request failed');
       res.status(500).json({ error: 'ADMIN_ACTION_FAILED' });
     }
   }];
