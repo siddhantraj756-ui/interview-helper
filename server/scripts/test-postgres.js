@@ -65,6 +65,13 @@ async function run() {
     for (const key of ['PATH', 'SystemRoot', 'HOME', 'TEMP', 'TMP', 'TMPDIR', 'USERPROFILE']) {
       if (process.env[key]) env[key] = process.env[key];
     }
+    const endurance = ['--accelerated','--realtime','--smoke'].find(flag => process.argv.includes(flag));
+    if (endurance) {
+      const path = require('node:path');
+      execFileSync(process.execPath, [path.join(__dirname, 'endurance.js'), endurance],
+        { env, stdio:'inherit', cwd:path.resolve(__dirname,'../..'), timeout: 11000 * 1000 });
+      return;
+    }
     if (process.argv.includes('--admin-ui') || process.argv.includes('--desktop-session')) {
       const path = require('node:path');
       const root = path.resolve(__dirname, '../..');
