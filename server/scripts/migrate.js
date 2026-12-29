@@ -44,7 +44,12 @@ async function migrate(pool, through) {
 }
 
 module.exports = { migrate, verifyTarget };
-if (require.main === module) migrate(getPool()).catch((err) => {
-  console.error('[migrate] failed', err.message);
+if (require.main === module) migrate(getPool()).then(async () => {
+  if (process.argv.includes('--grant-api')) {
+    await require('../src/runtime-role').provision(getPool());
+    console.log('[migrate] API grants applied');
+  }
+}).catch((err) => {
+  console.error('[migrate] failed', err.code || 'Check migration target, schema and role permissions');
   process.exitCode = 1;
 }).finally(close);

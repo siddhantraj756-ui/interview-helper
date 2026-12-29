@@ -5,7 +5,7 @@ const { verifyConnection } = require('./database-target');
 let pool;
 
 function assertTestDatabase(url) {
-  if (!/^postgresql:\/\/wallet_test:[a-f0-9]+@127\.0\.0\.1:\d+\/opencluely_test(?:_upgrade)?$/.test(url)) {
+  if (!/^postgresql:\/\/(?:wallet_test|opencluely_api):[a-f0-9]+@127\.0\.0\.1:\d+\/opencluely_test(?:_upgrade)?$/.test(url)) {
     throw Error('Tests need disposable local PostgreSQL. Run npm --prefix server test.');
   }
 }
@@ -26,7 +26,12 @@ function getPool() {
     ssl: connectionString.includes('sslmode=require') || connectionString.includes('neon.tech')
       ? { rejectUnauthorized: true }
       : undefined,
-    onConnect: client => verifyConnection(client, connectionString),
+    onConnect: async client => {
+      await verifyConnection(client, connectionString);
+      if (process.env.DATABASE_ACCESS_MODE === 'restricted') {
+        await require('./runtime-role').verifyLogin(client);
+      }
+    },
     max: 10,
     idleTimeoutMillis: 30_000,
   });

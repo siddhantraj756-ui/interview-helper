@@ -31,6 +31,11 @@ test('cloud speech before and after the mandatory desktop upgrade', { timeout: 3
     start() {}, stop() {}, write() {},
   }));
   // This compatibility test has synthetic users and no database.
+  t.mock.method(require('../src/db'), 'query', async (sql, args) => {
+    assert.match(sql, /public\.claim_request/);
+    assert.match(args[0], /^speech:/);
+    return { rows: [{ accepted: true }] };
+  });
   const attempts = [];
   t.mock.method(require('../src/usage/meter'), 'meter', ({ userId }, provider) => ({
     start() { attempts.push([userId, provider]); },
@@ -139,4 +144,11 @@ test('cloud speech before and after the mandatory desktop upgrade', { timeout: 3
     assert.equal(old.getHardBlockMessage(), null);
   });
   assert.deepEqual(attempts, [['local-user', 'azure'], ['local-user', 'azure']]);
+  await t.test('speech rejects a message over the one MiB limit', async () => {
+    const ws = new WebSocket(await legacyUrl());
+    await once(ws, 'open');
+    const closed = once(ws, 'close');
+    ws.send(Buffer.alloc(1024 * 1024 + 1));
+    assert.equal((await closed)[0], 1009);
+  });
 });

@@ -17,7 +17,7 @@ function sendJson(ws, payload) {
 }
 
 function attachSpeechWebSocket(server) {
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
 
   server.on('upgrade', async (req, socket, head) => {
     try {
@@ -165,6 +165,8 @@ function attachSpeechWebSocket(server) {
     });
 
     ws.on('error', () => {
+      // Let ws deliver its protocol close frame (including 1009 for oversized input).
+      if (ws.readyState === ws.CLOSING) session.disconnect = null;
       destroySpeechSession(session.id);
     });
 

@@ -4,8 +4,11 @@ const { createHandoff, consumeHandoff, pollHandoff } = require('../auth/handoff'
 
 const router = express.Router();
 const renewal = require('../auth/renewal');
+const { throttle } = require('../usage/shared-limits');
+// Never trust a client-supplied forwarding header. Isolate polling and renewal from login bursts.
+const peer = req => req.socket.remoteAddress || 'unknown';
 router.use('/desktop', (_req,res,next) => { res.set('Cache-Control','no-store'); next(); });
-router.post('/desktop/renew', async (req,res) => {
+router.post('/desktop/renew', throttle('renew', req => req.body?.refreshToken || peer(req)), async (req,res) => {
   try { res.json(await renewal.renew(req.body?.refreshToken,req.body?.nextToken)); }
   catch (err) {
     if (err.code === 'AUTH_REQUIRED') return res.status(401).json({error:'AUTH_REQUIRED'});
@@ -18,7 +21,7 @@ router.post('/desktop/logout', async (req,res) => {
 });
 
 // Browser posts Clerk JWT (+ optional desktop state) → handoff row.
-router.post('/desktop/handoff', async (req, res) => {
+router.post('/desktop/handoff', throttle('handoff', peer), async (req, res) => {
   try {
     const handoff = await createHandoff(req.body?.token, req.body?.state);
     res.json({
@@ -35,7 +38,7 @@ router.post('/desktop/handoff', async (req, res) => {
 });
 
 // Electron polls this after opening the browser (reliable on Windows).
-router.get('/desktop/poll/:state', async (req, res) => {
+router.get('/desktop/poll/:state', throttle('poll', req => req.params.state), async (req, res) => {
   try {
     const result = await pollHandoff(req.params.state);
     if (result.token && req.get('x-desktop-renewal') === '1') Object.assign(result, await renewal.enroll(result.token));
@@ -49,7 +52,7 @@ router.get('/desktop/poll/:state', async (req, res) => {
 });
 
 // Legacy deep-link exchange.
-router.post('/desktop/exchange', async (req, res) => {
+router.post('/desktop/exchange', throttle('exchange', peer), async (req, res) => {
   try {
     const accessToken = await consumeHandoff(req.body?.code);
     res.json(req.get('x-desktop-renewal') === '1' ? await renewal.enroll(accessToken) : { token: accessToken });

@@ -87,7 +87,7 @@ async function runManagedLlm(session, text) {
     if (session.checkAccess && !await session.checkAccess()) {
       throw Object.assign(Error('Managed access ended'), {code: 'ENTITLEMENT_REQUIRED', expose: true});
     }
-    release = require('../usage/limits').acquire(session.userId);
+    release = await require('../usage/shared-limits').reserveManaged(session.userId);
     await assertWithinLimit(session.userId);
     if (session.closed) return;
     const prompt = buildSpeechAwarePrompt(session.prompt);
@@ -130,7 +130,7 @@ async function runManagedLlm(session, text) {
       });
     }
   } finally {
-    release?.();
+    await release?.();
     session.llmBusy = false;
     // A follow-up fragment may have arrived while answering; flush after a gap.
     if (!session.closed && session.autoRespond && normalizeTranscript(session.pendingUtterance)) {

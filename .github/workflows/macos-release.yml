@@ -98,6 +98,11 @@ jobs:
           fi
           npx electron-builder --mac dmg zip --x64 --publish never "${config[@]}"
 
+      - name: Inspect both macOS application archives
+        # Older release tags predate the scanner.
+        if: ${{ hashFiles('scripts/check-public-artifacts.js') != '' }}
+        run: node scripts/check-public-artifacts.js dist/mac-arm64/*.app/Contents/Resources/app.asar dist/mac/*.app/Contents/Resources/app.asar
+
       - name: Collect installers and metadata for updater-enabled tags
         run: |
           mkdir macos-artifacts

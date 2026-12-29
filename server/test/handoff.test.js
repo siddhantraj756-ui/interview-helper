@@ -35,6 +35,8 @@ describe('auth handoff poll', () => {
     assert.equal(ready.json.status, 'ready');
     assert.match(String(ready.json.token || ''), /^ocd1\./);
 
+    const stored = await query('SELECT access_token FROM auth_handoffs WHERE code=$1', [state]);
+    assert.equal(stored.rows[0].access_token, '');
     const again = await request(ctx.port, 'GET', `/auth/desktop/poll/${state}`);
     assert.equal(again.status, 200);
     assert.equal(again.json.status, 'consumed');

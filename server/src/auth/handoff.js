@@ -120,12 +120,12 @@ async function consumeHandoff(code) {
   }
 
   const result = await query(
-    `UPDATE auth_handoffs
-     SET consumed_at = NOW()
-     WHERE code = $1::uuid
-       AND consumed_at IS NULL
-       AND expires_at > NOW()
-     RETURNING access_token`,
+    `WITH pending AS (
+       SELECT code, access_token FROM auth_handoffs
+       WHERE code=$1::uuid AND consumed_at IS NULL AND expires_at>NOW() FOR UPDATE
+     )
+     UPDATE auth_handoffs AS h SET consumed_at=NOW(), access_token=''
+     FROM pending WHERE h.code=pending.code RETURNING pending.access_token`,
     [code.trim()]
   );
 
@@ -147,7 +147,7 @@ async function pollHandoff(code) {
   }
 
   const existing = await query(
-    `SELECT access_token, consumed_at, expires_at
+    `SELECT consumed_at, expires_at
      FROM auth_handoffs
      WHERE code = $1::uuid
      LIMIT 1`,

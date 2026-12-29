@@ -116,6 +116,15 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run build:${{ matrix.script }} -- --publish never
 
+      - name: Inspect public application files
+        shell: bash
+        run: |
+          if [[ "${{ matrix.script }}" == win ]]; then
+            node scripts/check-public-artifacts.js webapp dist/win-unpacked/resources/app.asar dist/win-ia32-unpacked/resources/app.asar
+          else
+            node scripts/check-public-artifacts.js webapp dist/linux-unpacked/resources/app.asar
+          fi
+
       - name: Verify Windows updater metadata and installer checksum
         if: matrix.script == 'win'
         run: node scripts/release-metadata.js win
@@ -201,6 +210,9 @@ jobs:
           cp dist/latest-mac.yml dist/arm64-mac.yml
           npx electron-builder --mac dmg zip --x64 --publish never "${config[@]}"
           node scripts/release-metadata.js mac
+
+      - name: Inspect both macOS application archives
+        run: node scripts/check-public-artifacts.js dist/mac-arm64/*.app/Contents/Resources/app.asar dist/mac/*.app/Contents/Resources/app.asar
 
       - name: Upload artifacts
         if: success()

@@ -24,7 +24,7 @@ router.get('/health', async (_req, res) => {
     res.json({
       ok: true,
       service: 'opencluely-api',
-      database: db.database,
+      database: 'connected',
       time: db.now,
     });
   } catch (err) {
@@ -36,7 +36,7 @@ router.get('/health', async (_req, res) => {
       service: 'opencluely-api',
       database: null,
       error: 'DB_UNAVAILABLE',
-      message: err.message,
+      message: 'Database temporarily unavailable',
       time: new Date().toISOString(),
     });
   }

@@ -102,3 +102,21 @@ test('reports Railway rejection or unconfirmed rollout', async t => {
   state.stuck = true;
   await assert.rejects(promote(env, async () => {}), /may already be applied/);
 });
+
+test('desktop release jobs scan every expected architecture before uploading', () => {
+  for (const file of ['release.yml', 'macos-release.yml']) {
+    const { jobs } = yaml.load(fs.readFileSync(__dirname + '/../.github/workflows/' + file, 'utf8'));
+    const builds = file === 'release.yml' ? ['build','build-macos'] : ['build-and-attach'];
+    for (const job of builds) {
+      const steps = jobs[job].steps;
+      const scan = steps.findIndex(step => step.run?.includes('node scripts/check-public-artifacts.js'));
+      const publish = steps.findIndex(step => step.uses?.includes('upload-artifact') ||
+        step.uses?.includes('action-gh-release'));
+      assert.ok(scan > 0 && publish > scan, job);
+      const command = steps[scan].run;
+      const targets = job === 'build' ? ['win-unpacked','win-ia32-unpacked','linux-unpacked'] : ['mac','mac-arm64'];
+      for (const target of targets) assert.ok(command.includes('dist/' + target + '/'), target);
+      assert.equal(steps[scan]['continue-on-error'], undefined);
+    }
+  }
+});

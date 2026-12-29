@@ -2,7 +2,7 @@ require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') }
 
 const { createApp } = require('./app');
 const { ping, close, getPool } = require('./db');
-const { migrate } = require('../scripts/migrate');
+const { prepareDatabase } = require('./runtime-role');
 const { isRazorpayConfigured } = require('./billing/razorpay');
 const { attachSpeechWebSocket } = require('./speech/ws');
 const { isAzureSpeechConfigured } = require('./speech/azure-recognizer');
@@ -12,7 +12,12 @@ const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 
 async function main() {
-  await migrate(getPool());
+  await prepareDatabase(getPool(), process.env.DATABASE_ACCESS_MODE);
+  const prune = () => require('./usage/shared-limits').cleanup()
+    .catch(() => console.warn('[privacy] expired record cleanup failed'));
+  void prune();
+  const retention = setInterval(prune, 300000);
+  retention.unref();
   const { usage } = require('./routes/usage');
   let running = false;
   async function sweep() {
@@ -42,8 +47,8 @@ async function main() {
     reconciliation.unref();
     setTimeout(reconcile, 20000).unref();
   }
-  const dbInfo = await ping();
-  console.log(`[db] connected to "${dbInfo.database}" at ${dbInfo.now.toISOString?.() || dbInfo.now}`);
+  await ping();
+  console.log('[db] connected');
 
   const app = createApp();
   const server = app.listen(PORT, HOST, () => {
@@ -54,6 +59,7 @@ async function main() {
   attachSpeechWebSocket(server);
 
   const shutdown = async (signal) => {
+    clearInterval(retention);
     clearInterval(cleanup);
     clearInterval(reconciliation);
     console.log(`[api] ${signal} received, shutting down`);

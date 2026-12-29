@@ -125,8 +125,8 @@ Electron: logged-in entitled accounts use cloud speech automatically; otherwise 
 
 ## Phase 3A wallet
 
-API startup runs [pending migrations](../DEPLOY.md#database-changes-from-dev-to-production)
-before listening. [Migration 004](migrations/004_credit_wallets.sql) creates empty wallets for existing
+By default, API startup runs [pending migrations](../DEPLOY.md#database-changes-from-dev-to-production)
+before listening. In [restricted mode](../DEPLOY.md#restricted-api-rollout), the API verifies migrations and grants before listening. A separate migration job applies SQL. [Migration 004](migrations/004_credit_wallets.sql) creates empty wallets for existing
 and new users. There are no default plans, trials or automatic charges.
 
 Both routes require a bearer token and use the authenticated account only.
@@ -156,7 +156,7 @@ migration command uses the configured database and is separate from the tests.
 
 | Command | Purpose |
 |---------|---------|
-| `npm run migrate` | Apply SQL migrations |
+| `npm run migrate` | Apply migrations with a migration login. For restricted Dev see [the separate migration command](../DEPLOY.md#local-restricted-dev). |
 | `npm run db:ping` | Test database connection |
 | `npm run dev` | Start API with file watch |
 | `npm start` | Start API |

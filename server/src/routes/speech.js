@@ -24,7 +24,7 @@ router.get('/status', requireAuth, async (req, res, next) => {
   }
 });
 
-router.post('/sessions', requireAuth, async (req, res) => {
+router.post('/sessions', requireAuth, require('../usage/shared-limits').throttle('speech', req => req.auth.user.id), async (req, res) => {
   const me = await managedAccess(req.auth, req.headers);
 
   if (!me.entitlements.managedAi) {

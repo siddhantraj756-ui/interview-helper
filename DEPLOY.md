@@ -44,10 +44,38 @@ dev  --merge PR-->  main  --deploy-->  Hosted API
           sum(available_seconds) AS available_seconds FROM credit_wallets;
    ```
 
-5. After testing, review the migration and merge the code from `dev` to `main`. The Railway API startup runs the same files against production's own migration history. Check deployment logs for `[migrate] verified production`, successful completion and a healthy `/health`. No desktop tag is needed for a backend migration. Never replace production with a Dev snapshot.
+5. After testing, review the migration and merge the code from `dev` to `main`. In automatic mode the Railway API startup runs the same files against production's own migration history. Check deployment logs for `[migrate] verified production`, successful completion and a healthy `/health`. No desktop tag is needed for a backend migration. Never replace production with a Dev snapshot.
 6. A mismatched branch, missing Railway deployment metadata or SQL error stops startup. Check [target checks](server/scripts/migrate.js), connection and deployment source before retrying. A failed batch rolls back. Rolling back app code after a successful migration does not undo the schema. Use a reviewed corrective migration.
 
 The runner accepts a loopback PostgreSQL database for local testing. For Neon it recognizes only the verified branch IDs and production Railway environment. Review those IDs if a branch is recreated or a hosted development environment is added. Keep credentials out of Git.
+
+### Restricted API rollout
+
+The existing default is `DATABASE_ACCESS_MODE=automatic`. It applies pending migrations on startup. In `restricted` mode the API verifies its login, migration history and table privileges before listening. Migration 012 is required for login, speech and managed request limits. Keep the migration and API secrets in separate processes.
+
+1. Rehearse with `npm --prefix server test` on disposable PostgreSQL, then use Neon Dev on Git dev. Production needs a separate job in the existing Railway production environment on main. Check the actual branch before provisioning. The migration command rejects other Railway environments, including staging, until their identifiers are explicitly reviewed.
+2. In the target database, have the owner provision a dedicated SQL login named `opencluely_api` with no role memberships, object ownership, database creation, schema creation or elevated attributes. Set a unique generated password through secure credential management. Keep it out of shell history and source files. Review inherited PUBLIC grants before rollout.
+3. In the migration job only, supply the existing migration owner's `DATABASE_URL` and run `npm --prefix server run migrate -- --grant-api` from the repository root, or `npm run migrate -- --grant-api` from server. The grant step requires the dedicated login to exist. Schema and grant changes commit in separate transactions. If grants fail, correct the login or permissions and rerun the command before deploying the API.
+4. In the API service set `DATABASE_URL` to the restricted login for that same branch and `DATABASE_ACCESS_MODE=restricted`. Do not copy the owner URL into any API variable. Keep role administration in a separately authorized operator process. Run the migration and grant job before each rollout, updating the explicit table list in `server/src/runtime-role.js` for new schema objects.
+5. Confirm startup, an undegraded `/health`, login, wallet, test payments, session settlement and admin audit writes. If checks fail, stop rollout and keep the prior healthy revision serving traffic. Review the migration job, effective grants and target before retrying. Never reset the production branch to a Dev snapshot.
+
+### Shared request limits and cleanup
+
+Migration 012 stores short-lived hashed bucket identifiers, start times and expiring request slots. The rolling 60-second limits are 30 managed starts and three simultaneous managed requests per user, 12 speech session creations per user, 90 polls per state and 15 renewals per refresh token. Per socket peer the limits are 1,200 polls, 180 renewals and 20 each for handoff and exchange. Sign-out remains available. A reverse proxy can make unrelated clients share a peer budget. Verify ingress behavior in staging before cutover. Speech sockets still require routing to the instance that created the session.
+
+A consumed login handoff clears its token immediately. A cleanup task runs on startup and every five minutes for expired desktop logins, handoffs expired for five minutes and stale request buckets. Check service logs for cleanup failures. Failed budget checks return 503 and exhausted budgets return 429.
+
+### Local restricted Dev
+
+On the configured Windows development machine, the ignored server/.env contains the pooled Dev API login and DATABASE_ACCESS_MODE=restricted. The direct owner profile is outside the repository under the current Windows account. Keep this profile out of the API, desktop, CI artifacts and Git. Restricted startup checks the schema and never applies pending SQL.
+
+For ordinary use, start the API with `npm --prefix server run dev`. For new migrations, first run the disposable tests. Then, from the repository root on Git dev, in a fresh PowerShell session without inherited database or Railway variables, run the separate job. Review the explicit grant list for new tables first.
+
+```powershell
+node --env-file="$env:LOCALAPPDATA\OpenCluely-DevTools\neon-dev\migration.env" server/scripts/migrate.js --grant-api
+```
+
+Confirm the output says Neon Dev and restart the API. Omit --grant-api when only applying pending SQL without refreshing grants. The privileged profile is for authorized operations only. The normal API login cannot grant administrator roles.
 
 ### Local (dev)
 

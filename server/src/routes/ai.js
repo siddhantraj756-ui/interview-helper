@@ -60,8 +60,12 @@ router.post('/responses', requireAuth, async (req, res) => {
   }
 
   let release;
-  try { release = require('../usage/limits').acquire(req.auth.user.id); }
-  catch (err) { return res.status(429).json({ error: err.code, message: err.message }); }
+  try { release = await require('../usage/shared-limits').reserveManaged(req.auth.user.id); }
+  catch (err) {
+    if (err.code === 'RATE_LIMITED') return res.set('Retry-After', '60').status(429).json({error:'RATE_LIMITED'});
+    return res.status(503).json({error:'LIMIT_CHECK_UNAVAILABLE'});
+  }
+  if (res.destroyed) return release();
   res.once('close', release);
   const prompt = String(req.body?.prompt || '');
   const history = Array.isArray(req.body?.history) ? req.body.history : [];
