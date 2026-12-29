@@ -13,13 +13,13 @@ License: Apache-2.0
 - Optional local Whisper or Azure Speech with your own Azure key.
 - You pay only your AI/speech provider usage.
 
-### OpenCluely Pro (₹499 / 30 days)
-- Sign in with Clerk in the desktop app.
-- Subscribe via Razorpay checkout hosted by the OpenCluely API.
-- Unlocks Managed AI (platform keys via OpenCluely API) and managed cloud speech when configured.
-- Soft monthly managed request limit (default ~500).
-- BYOK remains available as fallback for everyone.
-- Complimentary access may exist for allowlisted emails.
+### Managed AI test preview
+- The Professional test pack is ₹1,000 for 180 minutes, valid for 60 days from payment.
+- In the app, sign in and open Settings → Account → Billing & Credits. Check the current catalogue and use Razorpay test details only.
+- No real charges, auto-renewal or automatic trial. Time runs during active sessions including silence. Pause or end to stop.
+- The test limit is 500 managed answers per account each month. Additional packs do not reset it.
+- OpenCluely routes managed requests to providers and records payments, session time and usage.
+- Refresh after checkout. Payments contains test receipts and order references for support. Live refund and invoice terms are pending.
 
 ## Stealth
 - Windows: WDA_EXCLUDEFROMCAPTURE / SetWindowDisplayAffinity
@@ -31,8 +31,8 @@ License: Apache-2.0
 - macOS: unsigned DMG from CI (Right-click → Open) or build with ./setup.sh
 
 ## FAQ
-- Is there a subscription? Yes — OpenCluely Pro ₹499 / 30 days for Managed AI/speech.
+- Is there a subscription? The preview uses one-time packs.
 - Do I need an API key? Only for BYOK. Managed users do not need their own LLM key.
 - Is BYOK the only mode? No.
-- Is it free? The app is free; AI is BYOK or Pro.
+- Is it free? The app is free; use personal keys or Managed time.
 - Invisible everywhere? Full invisibility is Windows and macOS only.

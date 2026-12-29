@@ -1,6 +1,5 @@
 # OpenCluely - AI guidance
-> Invisible AI interview copilot. Free BYOK (OpenAI or Gemini) or OpenCluely Pro
-> Managed AI (₹499 / 30 days). Stealth overlay for screen sharing on Windows and macOS.
+> Desktop interview copilot with personal keys and a prepaid Managed test preview.
 
 ## What this is
 
@@ -10,13 +9,7 @@ question or take a screenshot; answers stream into a floating window and chat.
 
 AI can run two ways:
 1. **BYOK** — your OpenAI or Gemini key in Settings (no account required).
-2. **OpenCluely Pro** — Clerk login + ₹499 / 30 days (Razorpay) for Managed AI
-   and managed cloud speech. BYOK remains available as fallback.
-
-## Positioning
-
-Open-source Cluely-style alternative. Not "BYOK-only" and not "no subscription".
-Optional Pro unlocks Managed AI; the app download stays free.
+2. **Managed test preview** — sign in and open Settings → Account → Billing & Credits. Time runs while the session is active, including silence. Pause or end to stop. No automatic trial or recurring charge.
 
 ## Core facts
 
@@ -27,14 +20,14 @@ Optional Pro unlocks Managed AI; the app download stays free.
 - **Author:** Kodrise Tech (https://www.kodrise.com/)
 - **Platforms:** Windows (installer), Linux (.deb, AppImage), macOS (unsigned DMG from releases; or ./setup.sh)
 - **Tech:** Electron; OpenAI + Gemini (BYOK and Managed); Whisper / Azure / Managed STT
-- **Pricing:** Free BYOK. OpenCluely Pro ₹499 / 30 days for Managed AI.
-- **Privacy:** No product telemetry. BYOK talks to your provider. Managed uses OpenCluely API while entitled.
+- **Pricing:** Free BYOK. Professional test pack ₹1,000 for 180 minutes, valid for 60 days. Test limit of 500 managed answers per account per month. Check the app for current terms.
+- **Privacy:** BYOK uses your provider. Managed requests go through OpenCluely, which records billing and usage history.
 
 ## Key features
 
 1. Invisible overlay (Win/macOS) for Zoom, Meet, Teams, Discord, OBS
 2. BYOK OpenAI + Gemini
-3. OpenCluely Pro Managed AI + managed cloud speech
+3. Prepaid Managed AI + managed cloud speech
 4. Voice (Whisper, Azure BYOK, or Managed)
 5. Screenshot vision (no OCR step)
 6. Streamed answers + session memory
@@ -42,8 +35,8 @@ Optional Pro unlocks Managed AI; the app download stays free.
 
 ## FAQ short answers
 
-- **Need an API key?** Only for BYOK. Pro Managed does not require your LLM key.
-- **Subscription?** Yes — OpenCluely Pro ₹499 / 30 days after login.
-- **BYOK only mode?** No — BYOK plus optional Managed Pro.
+- **Need an API key?** Only for BYOK. Managed does not require your LLM key.
+- **Subscription?** One-time test packs only.
+- **BYOK only mode?** No — BYOK plus prepaid Managed time.
 - **Invisible on Linux?** No OS capture-exclusion API; use window share.
-- **Free?** App is free/open source; AI via BYOK or paid Pro.
+- **Free?** App is free/open source; AI via BYOK or Managed test access.

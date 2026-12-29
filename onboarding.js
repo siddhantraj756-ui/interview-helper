@@ -555,7 +555,7 @@
     rows.push({
       label: '<i class="fas fa-wand-magic-sparkles"></i> AI answers',
       value: state.managedLoggedIn
-        ? `Managed AI${state.managedUserEmail ? ` (${state.managedUserEmail})` : ''} — ready`
+        ? (accessMode?.value === 'personal' ? 'Personal mode · check provider keys below' : 'Signed in · check access in Settings → Account')
         : (aiConfigured
           ? 'Provider key configured — ready to try'
           : (state.skippedAccess ? 'Skipped — configure later in Settings' : 'Unavailable — sign in or add a key')),

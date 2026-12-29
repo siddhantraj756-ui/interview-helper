@@ -425,9 +425,9 @@ jobs:
 
           ## First Run
 
-          1. Open **Settings → Account → Log in** (Google).
-          2. Allowlisted emails get OpenCluely-managed AI + speech (no subscription).
-          3. Others can still use their own API keys (BYOK).
+          1. Use your own OpenAI or Gemini keys in Settings. Provider charges may apply.
+          2. For Managed access, sign in and open **Settings → Account → Billing & Credits**. Where available, check the current pack price, validity and monthly limit in the app. Test checkout uses test details only.
+          3. Return to the app and refresh after payment. Start a session when ready. Time runs even on mute. Pause or end to stop the clock. Packs do not renew automatically.
 
           ## Optional: Local Whisper (offline speech)
 

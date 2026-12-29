@@ -135,10 +135,12 @@
     return null;
   }
 
-  /* ---------- Platforms (pre-built: Windows + Linux only) ---------- */
+  /* ---------- Released desktop packages ---------- */
   var PLATFORMS = [
     { id: 'windows', label: 'Windows', icon: 'i-windows', note: 'NSIS installer. Adds a Start Menu shortcut.',
       match: function (n) { return n.endsWith('.exe') && n.indexOf('blockmap') === -1; } },
+    { id: 'macos', label: 'macOS', icon: 'i-apple', note: 'Choose arm64 for Apple silicon or x64 for Intel.',
+      match: function (n) { return n.endsWith('.dmg'); } },
     { id: 'linux-deb', label: 'Linux, Debian or Ubuntu', icon: 'i-linux', note: 'Pulls system deps automatically.',
       match: function (n) { return n.endsWith('.deb'); } },
     { id: 'linux-appimage', label: 'Linux, universal', icon: 'i-linux', note: 'No install. Mark executable and run.',
@@ -167,13 +169,16 @@
 
   function renderRelease(rel) {
     var assets = (rel.assets || []).filter(function (a) {
+      if (typeof a.name !== 'string' || typeof a.browser_download_url !== 'string' ||
+          !a.browser_download_url.startsWith('https://github.com/' + REPO + '/releases/download/') ||
+          /["<>]/.test(a.browser_download_url + a.name)) return false;
       var n = a.name.toLowerCase();
       return !n.endsWith('.blockmap') && !n.endsWith('.yml') && n !== 'sha256sums.txt';
     });
 
     // Version banner
     el('dl-version').innerHTML =
-      '<span class="tag"><span class="dot"></span>' + rel.tag_name +
+      '<span class="tag"><span class="dot"></span>' + String(rel.tag_name).replace(/[^a-zA-Z0-9._-]/g, '') +
       '<span class="when">released ' + fmtDate(rel.published_at) + '</span></span>';
 
     // Per-platform matched assets
@@ -183,19 +188,6 @@
     });
 
     // Grid
-    var macCard =
-      '<div class="platform">' +
-        '<div class="platform-head">' + icon('i-apple') + '<h4>macOS</h4></div>' +
-        '<p class="pnote">No pre-built download &mdash; the unsigned app is blocked by Gatekeeper. Build from source instead.</p>' +
-        '<div class="dl-links">' +
-          '<a class="asset" href="https://github.com/' + REPO + '#quick-start" target="_blank" rel="noopener">' +
-            icon('i-download') +
-            '<span class="meta"><span class="fname">git clone &amp; ./setup.sh</span>' +
-            '<span class="fsize">Runs from source</span></span>' +
-            '<span class="go"><svg class="ic"><use href="#i-arrow"/></svg></span>' +
-          '</a>' +
-        '</div>' +
-      '</div>';
     el('dl-grid').innerHTML = byPlatform.map(function (g) {
       var links = g.assets.length
         ? g.assets.map(assetRow).join('')
@@ -205,25 +197,13 @@
         '<p class="pnote">' + g.p.note + '</p>' +
         '<div class="dl-links">' + links + '</div>' +
         '</div>';
-    }).join('') + macCard;
+    }).join('');
 
     // Recommended card for the visitor's OS
     var os = detectOS();
     if (os === 'macos') {
-      el('dl-recommend').innerHTML =
-        '<div class="rec-left">' +
-          '<span class="rec-ic">' + icon('i-apple') + '</span>' +
-          '<span class="rec-text">' +
-            '<span class="rec-label">You are on macOS</span>' +
-            '<span class="rec-title">Build from source</span>' +
-            '<span class="rec-file">No signed build yet &middot; one-line ./setup.sh</span>' +
-          '</span>' +
-        '</div>' +
-        '<a class="btn btn-solid" href="https://github.com/' + REPO + '#quick-start" target="_blank" rel="noopener">' +
-          icon('i-download') + 'How to run</a>';
-      el('dl-recommend').classList.remove('hidden');
-      var heroLblMac = el('hero-dl-label');
-      if (heroLblMac) { heroLblMac.textContent = 'Build from source for macOS'; }
+      // Browsers often report Intel on Apple silicon. Let users choose the DMG.
+      el('hero-dl-label').textContent = 'View macOS downloads';
     } else {
       var rec = null;
       for (var k = 0; k < byPlatform.length; k++) {

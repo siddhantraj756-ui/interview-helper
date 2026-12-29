@@ -22,19 +22,27 @@ const faqEntities = [
   },
   {
     q: 'Do I need an API key?',
-    a: 'Only if you use BYOK. Add your own OpenAI or Gemini key in Settings and the app talks to those providers directly. With OpenCluely Pro (Managed AI), you log in and use platform-hosted AI without your own LLM key.',
+    a: 'Only if you use BYOK. Add your own OpenAI or Gemini key in Settings and the app talks to those providers directly. With Managed AI, you log in and use platform-hosted AI without your own LLM key.',
   },
   {
-    q: 'Is there a subscription?',
-    a: 'Yes. OpenCluely Pro is ₹499 for 30 days via Razorpay after you sign in with Clerk. It unlocks Managed AI answers and managed cloud speech when configured. The desktop app itself stays free and open source; BYOK still works without paying.',
+    q: 'How does prepaid time work?',
+    a: 'The Professional test pack gives you 180 minutes for ₹1,000, valid for 60 days from payment. A running session uses time even in silence or with your mic muted. Pause or end it to stop the clock. Pausing does not extend the expiry date. There is no automatic renewal.',
   },
   {
-    q: 'What is Managed AI?',
-    a: 'Managed AI means OpenCluely hosts the model access on its API after you log in and hold an active Pro entitlement (or complimentary access). Requests go through the OpenCluely service. BYOK remains available as a fallback for everyone.',
+    q: 'Do I get a free trial? What are the limits?',
+    a: 'Signing in does not add free minutes. The test catalogue currently allows 500 managed answers per account each month across packs. Adding minutes does not reset that limit. Check Billing & Credits in the app for the current offer.',
   },
   {
-    q: 'Does OpenCluely support BYOK?',
-    a: 'Yes. Bring your own OpenAI or Gemini key anytime — no account required. Local Whisper and your own Azure Speech key are also supported for voice. BYOK is not the only mode: Pro adds Managed AI on top.',
+    q: 'What if checkout closes or my minutes are missing?',
+    a: 'You can close checkout before paying. Return to Settings → Account and select Refresh. If payment is pending, use Reopen checkout. If you already paid, check Payments and contact billing support with your order reference before trying again.',
+  },
+  {
+    q: 'How do I request a refund or get a receipt?',
+    a: 'Open Billing & Credits → Balance, payments & support → Payments. Save a test receipt or copy the order reference for a refund review. Test receipts are not tax invoices. Live refund terms and tax invoice availability are pending.',
+  },
+  {
+    q: 'Can I switch to personal keys?',
+    a: 'Yes. Personal keys (BYOK) work without signing in or using prepaid minutes. Your provider may charge for requests. End a running Managed session before switching. Local Whisper and your own Azure Speech key are also supported.',
   },
   {
     q: 'Is voice input required?',
@@ -46,11 +54,11 @@ const faqEntities = [
   },
   {
     q: 'Is my data collected?',
-    a: 'OpenCluely ships with no product telemetry. BYOK sends prompts only to the provider you configure. Managed AI and managed speech send requests to the OpenCluely API (and then to platform AI/speech providers) while you are entitled. Session UI stays on your device.',
+    a: 'Personal mode sends requests to your chosen provider. Managed mode routes submitted text, screenshots and audio through OpenCluely to configured providers. OpenCluely records payment history, session time and provider usage for billing and support.',
   },
   {
     q: 'Is OpenCluely free?',
-    a: 'The app is free and open source (Apache-2.0). AI can run free via BYOK (you pay your provider, Gemini has a free tier). Optional OpenCluely Pro is ₹499 / 30 days for Managed AI and managed speech.',
+    a: 'The desktop app is free. Use your own keys or try prepaid Managed time where test checkout is enabled.',
   },
   {
     q: 'Does it work with HackerRank, LeetCode, and CodeSignal?',
@@ -58,7 +66,7 @@ const faqEntities = [
   },
   {
     q: 'Is OpenCluely a Cluely alternative?',
-    a: 'Yes. It is an open-source stealth interview overlay with voice, screenshots, and streamed answers. Unlike closed paid clones, you can use BYOK for free or subscribe to OpenCluely Pro for Managed AI.',
+    a: 'Yes. OpenCluely offers voice input, screenshots and streamed answers with personal keys or Managed access.',
   },
   {
     q: 'Will it get me caught in an interview?',
@@ -111,9 +119,9 @@ const html = `<!DOCTYPE html>
   <meta http-equiv="X-UA-Compatible" content="IE=edge" />
   <meta name="format-detection" content="telephone=no" />
 
-  <title>OpenCluely — Invisible AI Interview Copilot (BYOK or Managed Pro)</title>
-  <meta name="description" content="OpenCluely is the invisible AI interview copilot for Zoom, Meet, Teams, Discord, and OBS. Use your own OpenAI or Gemini keys free (BYOK), or subscribe to OpenCluely Pro (₹499 / 30 days) for Managed AI and cloud speech. Open source. Windows, macOS, Linux." />
-  <meta name="keywords" content="OpenCluely, Cluely alternative, AI interview copilot, invisible overlay, BYOK, Managed AI, OpenCluely Pro, Gemini, OpenAI, Zoom invisible, Meet invisible, Teams invisible, coding interview AI, LeetCode AI, stealth overlay, Kodrise Tech" />
+  <title>OpenCluely — Invisible AI Interview Copilot (BYOK or prepaid Managed AI)</title>
+  <meta name="description" content="Download OpenCluely for free. Use personal OpenAI or Gemini keys, or preview prepaid Managed AI at ₹1,000 for 180 minutes, valid for 60 days in test mode." />
+  <meta name="keywords" content="OpenCluely, Cluely alternative, AI interview copilot, invisible overlay, BYOK, Managed AI, Managed access, Gemini, OpenAI, Zoom invisible, Meet invisible, Teams invisible, coding interview AI, LeetCode AI, stealth overlay, Kodrise Tech" />
   <meta name="author" content="Kodrise Tech" />
   <meta name="creator" content="Kodrise Tech" />
   <meta name="publisher" content="OpenCluely" />
@@ -144,7 +152,7 @@ const html = `<!DOCTYPE html>
   <meta property="og:site_name" content="OpenCluely" />
   <meta property="og:locale" content="en_US" />
   <meta property="og:title" content="OpenCluely — Invisible AI Interview Copilot" />
-  <meta property="og:description" content="Stealth overlay for interviews. Free BYOK with OpenAI or Gemini, or OpenCluely Pro (₹499 / 30 days) for Managed AI. Hidden from Zoom, Meet, Teams, Discord, and OBS." />
+  <meta property="og:description" content="Download OpenCluely for free. Use personal OpenAI or Gemini keys, or preview prepaid Managed AI at ₹1,000 for 180 minutes, valid for 60 days in test mode." />
   <meta property="og:url" content="${SITE}" />
   <meta property="og:image" content="${SITE}og-image.png" />
   <meta property="og:image:secure_url" content="${SITE}og-image.png" />
@@ -161,12 +169,12 @@ const html = `<!DOCTYPE html>
   <meta name="twitter:site" content="@KodriseTech" />
   <meta name="twitter:creator" content="@KodriseTech" />
   <meta name="twitter:title" content="OpenCluely — Invisible AI Interview Copilot" />
-  <meta name="twitter:description" content="BYOK free with OpenAI or Gemini, or Pro Managed AI for ₹499 / 30 days. Stealth overlay for Zoom, Meet, Teams, Discord, OBS." />
+  <meta name="twitter:description" content="Download OpenCluely for free. Use personal OpenAI or Gemini keys, or preview prepaid Managed AI at ₹1,000 for 180 minutes, valid for 60 days in test mode." />
   <meta name="twitter:image" content="${SITE}og-image.png" />
   <meta name="twitter:image:alt" content="OpenCluely overlay staying hidden from screen share" />
   <meta name="twitter:domain" content="interview-helper.siddhant-raj756.workers.dev" />
   <meta name="twitter:label1" content="Plans" />
-  <meta name="twitter:data1" content="Free BYOK · Pro ₹499/30d" />
+  <meta name="twitter:data1" content="Free BYOK · Managed test pack" />
   <meta name="twitter:label2" content="Platforms" />
   <meta name="twitter:data2" content="Windows, macOS, Linux" />
   <meta name="twitter:label3" content="License" />
@@ -174,7 +182,6 @@ const html = `<!DOCTYPE html>
 
   <meta property="article:author" content="Kodrise Tech" />
   <meta property="article:publisher" content="${KODRISE}" />
-  <meta name="application-version" content="1.0.26" />
 
   <link rel="preload" href="style.css" as="style" />
   <link rel="preload" href="og-image.png" as="image" type="image/png" />
@@ -191,11 +198,11 @@ ${ld({
   alternateName: 'OpenCluely AI Interview Copilot',
   url: SITE,
   description:
-    'Invisible AI interview copilot. Free BYOK with OpenAI or Gemini, or OpenCluely Pro for Managed AI.',
+    'Invisible AI interview copilot. Free BYOK with OpenAI or Gemini, or Managed access for Managed AI.',
   applicationCategory: 'DeveloperApplication',
   operatingSystem: 'Windows, macOS, Linux',
   inLanguage: 'en-US',
-  keywords: 'AI interview copilot, Cluely alternative, BYOK, Managed AI, OpenCluely Pro, invisible overlay',
+  keywords: 'AI interview copilot, Cluely alternative, BYOK, Managed AI, Managed access, invisible overlay',
   publisher: {
     '@type': 'Organization',
     name: 'Kodrise Tech',
@@ -212,14 +219,13 @@ ${ld({
   applicationCategory: 'DeveloperApplication',
   applicationSubCategory: 'AI Coding Assistant, Interview Preparation',
   operatingSystem: 'Windows 10+, macOS 12+, Ubuntu 20.04+, Debian 11+, Fedora 36+',
-  softwareRequirements: 'BYOK OpenAI or Gemini key, or OpenCluely Pro login for Managed AI',
+  softwareRequirements: 'BYOK OpenAI or Gemini key, or an account with Managed access',
   description:
-    'OpenCluely is an open-source invisible AI interview copilot. Use bring-your-own-key (OpenAI or Gemini) for free, or subscribe to OpenCluely Pro (₹499 / 30 days) for Managed AI and managed cloud speech. Stealth overlay for Zoom, Meet, Teams, Discord, and OBS on Windows and macOS.',
+    'OpenCluely offers free personal-key access and a prepaid Managed AI test preview for desktop users.',
   url: SITE,
   sameAs: [GH, KODRISE],
   downloadUrl: RELEASES,
   installUrl: RELEASES,
-  softwareVersion: '1.0.26',
   datePublished: '2025-01-01',
   dateModified: '2026-12-18',
   releaseNotes: `${GH}/releases`,
@@ -227,7 +233,7 @@ ${ld({
   featureList: [
     'Invisible overlay on Windows and macOS for Zoom, Meet, Teams, Discord, OBS',
     'BYOK with OpenAI and Gemini',
-    'OpenCluely Pro Managed AI and managed cloud speech',
+    'Prepaid Managed AI and managed cloud speech',
     'Voice via Whisper, Azure BYOK, or Managed STT',
     'Screenshot vision analysis without OCR',
     'Streaming answers with session memory',
@@ -243,23 +249,14 @@ ${ld({
       availability: 'https://schema.org/InStock',
       url: RELEASES,
     },
-    {
-      '@type': 'Offer',
-      name: 'OpenCluely Pro',
-      price: '499',
-      priceCurrency: 'INR',
-      priceValidUntil: '2030-12-31',
-      description: '₹499 for 30 days. Managed AI and managed cloud speech after Clerk login. BYOK remains available.',
-      availability: 'https://schema.org/InStock',
-      url: `${SITE}#pricing`,
-    },
+
   ],
   author: { '@type': 'Organization', name: 'Kodrise Tech', url: KODRISE },
   publisher: { '@type': 'Organization', name: 'Kodrise Tech', url: KODRISE },
   license: 'https://www.apache.org/licenses/LICENSE-2.0',
   isAccessibleForFree: true,
   keywords:
-    'Cluely alternative, BYOK, Managed AI, OpenCluely Pro, invisible overlay, coding interview AI, OpenAI, Gemini',
+    'Cluely alternative, BYOK, Managed AI, Managed access, invisible overlay, coding interview AI, OpenAI, Gemini',
 })}
 
 ${ld({
@@ -267,7 +264,7 @@ ${ld({
   '@type': 'Organization',
   name: 'Kodrise Tech',
   url: KODRISE,
-  description: 'Maker of OpenCluely, the invisible AI interview copilot with BYOK and Managed Pro.',
+  description: 'Maker of OpenCluely, the invisible AI interview copilot with BYOK and prepaid Managed AI.',
   sameAs: [GH, KODRISE, 'https://www.linkedin.com/company/kodrise-tech'],
   owns: { '@type': 'SoftwareApplication', name: 'OpenCluely', url: SITE },
 })}
@@ -338,7 +335,7 @@ ${ld({
   itemListElement: [
     { '@type': 'ListItem', position: 1, name: 'Invisible overlay', url: `${SITE}#features` },
     { '@type': 'ListItem', position: 2, name: 'BYOK OpenAI and Gemini', url: `${SITE}#pricing` },
-    { '@type': 'ListItem', position: 3, name: 'OpenCluely Pro Managed AI', url: `${SITE}#pricing` },
+    { '@type': 'ListItem', position: 3, name: 'Prepaid Managed AI', url: `${SITE}#pricing` },
     { '@type': 'ListItem', position: 4, name: 'Voice and screenshots', url: `${SITE}#features` },
     { '@type': 'ListItem', position: 5, name: 'Streamed answers', url: `${SITE}#features` },
     { '@type': 'ListItem', position: 6, name: 'Session memory', url: `${SITE}#features` },
@@ -377,7 +374,7 @@ ${ld({
           <svg class="ic dl-ic"><use href="#i-download"/></svg>
           <span id="dl-count-nav">Downloads</span>
         </a>
-        <button class="menu-btn" id="menu-btn" aria-label="Open menu" aria-expanded="false">
+        <button class="menu-btn" id="menu-btn" aria-label="Open menu" aria-expanded="false" aria-controls="mobile-menu">
           <svg class="ic icon-menu"><use href="#i-menu"/></svg>
           <svg class="ic icon-close"><use href="#i-close"/></svg>
         </button>
@@ -406,12 +403,11 @@ ${ld({
     <section class="hero">
       <div class="hero-inner">
         <div class="hero-text">
-          <span class="status-tag"><span class="pulse-dot"></span> Open source · BYOK or Managed Pro</span>
+          <span class="status-tag"><span class="pulse-dot"></span> Open source · BYOK or prepaid Managed AI</span>
           <h1>The invisible AI interview copilot</h1>
           <p class="hero-sub">
             Stealth overlay that Zoom, Meet, Teams, Discord, and OBS cannot see on Windows and macOS.
-            Ask by voice or screenshot. Run free on your own OpenAI or Gemini keys — or subscribe to
-            OpenCluely Pro for Managed AI.
+            Ask by voice or screenshot. Bring your own OpenAI or Gemini key, or use prepaid Managed time in the desktop app.
           </p>
           <div class="hero-actions">
             <a href="#download" class="btn btn-solid">
@@ -426,8 +422,8 @@ ${ld({
           <ul class="trust-row">
             <li><svg class="ic"><use href="#i-eye-off"/></svg> Invisible on Win &amp; macOS</li>
             <li><svg class="ic"><use href="#i-bolt"/></svg> BYOK · OpenAI &amp; Gemini</li>
-            <li><svg class="ic"><use href="#i-star"/></svg> Pro Managed AI · ₹499 / 30d</li>
-            <li><svg class="ic"><use href="#i-shield"/></svg> No telemetry · Apache-2.0</li>
+            <li><svg class="ic"><use href="#i-star"/></svg> Prepaid Managed preview</li>
+            <li><svg class="ic"><use href="#i-shield"/></svg> Open source · Apache-2.0</li>
           </ul>
         </div>
 
@@ -504,7 +500,7 @@ ${ld({
           <article class="card">
             <span class="card-ic"><svg class="ic"><use href="#i-bolt"/></svg></span>
             <h3>BYOK or Managed</h3>
-            <p>Paste your OpenAI or Gemini key and go. Or log in for OpenCluely Pro Managed AI — BYOK stays as fallback.</p>
+            <p>Use personal keys or sign in to check your Managed balance and available packs.</p>
           </article>
           <article class="card">
             <span class="card-ic"><svg class="ic"><use href="#i-mic"/></svg></span>
@@ -532,12 +528,12 @@ ${ld({
 
     <section id="pricing" class="section bordered">
       <div class="container">
-        <h2 class="section-title">Free BYOK. Optional Pro.</h2>
-        <p class="section-sub">Same stealth app either way. Pay only if you want Managed AI hosted for you.</p>
+        <h2 class="section-title">Choose how you use AI</h2>
+        <p class="section-sub">Download the app for free. Use your own keys or start a timed Managed session.</p>
         <div class="plans">
           <article class="plan">
             <p class="plan-eyebrow">Always available</p>
-            <h3>Free · BYOK</h3>
+            <h3>Personal keys · BYOK</h3>
             <p class="plan-price">₹0 <span>for the app</span></p>
             <p class="plan-lead">Download OpenCluely and bring your own keys. No account required.</p>
             <ul class="plan-list">
@@ -549,27 +545,35 @@ ${ld({
             <a class="btn btn-line plan-cta" href="#download">Download free</a>
           </article>
           <article class="plan plan-featured">
-            <p class="plan-eyebrow">Subscription</p>
-            <h3>OpenCluely Pro</h3>
-            <p class="plan-price">₹499 <span>/ 30 days</span></p>
-            <p class="plan-lead">Sign in, subscribe in the app, and use Managed AI without your own LLM key.</p>
+            <p class="plan-eyebrow">Prepaid <span class="preview-label">Test mode</span></p>
+            <h3>Professional · Managed AI</h3>
+            <p class="plan-price">₹1,000 <span>for 180 minutes</span></p>
+            <p class="plan-lead">Three hours of Managed AI and cloud speech. No personal API key needed.</p>
             <ul class="plan-list">
-              <li>Managed AI answers via OpenCluely API</li>
-              <li>Managed cloud speech when configured</li>
-              <li>Soft monthly managed request allowance</li>
-              <li>BYOK still works as fallback</li>
+              <li>Valid for 60 days from payment</li>
+              <li>Pause and resume across sessions</li>
+              <li>500 answers per account per month</li>
+              <li>One-time pack with no auto-renewal</li>
             </ul>
-            <a class="btn btn-solid plan-cta" href="#download">Get the app · subscribe inside</a>
+            <a class="btn btn-solid plan-cta" href="#download">Download to view packs</a>
           </article>
         </div>
-        <p class="plans-note">Checkout runs in the desktop app after Clerk login (Razorpay). Complimentary access may be granted for allowlisted emails.</p>
+        <div class="purchase-guide">
+          <h3>How to add minutes</h3>
+          <ol>
+            <li><strong>Sign in</strong>Open Settings → Account → Billing &amp; Credits in the desktop app.</li>
+            <li><strong>Choose a pack</strong>Check the price and expiry, then complete Razorpay test checkout in your browser.</li>
+            <li><strong>Start when ready</strong>Return to the app and refresh. Time runs while active, even on mute. Pause or end to stop.</li>
+          </ol>
+          <p>Preview for test accounts only. No real charge or automatic trial. Check the app for current terms. <a href="#faq">Billing questions</a></p>
+        </div>
       </div>
     </section>
 
     <section id="how" class="section bordered">
       <div class="container">
         <h2 class="section-title">Three steps, then you forget it is there</h2>
-        <p class="section-sub">Set it up once — BYOK keys or Pro login — and keep the overlay in the corner.</p>
+        <p class="section-sub">Set up your keys or sign in for Managed access, then open the overlay.</p>
         <div class="steps">
           <div class="step">
             <span class="step-n">01</span>
@@ -629,7 +633,7 @@ ${ld({
     <section id="faq" class="section bordered">
       <div class="container narrow">
         <h2 class="section-title">Questions, answered</h2>
-        <p class="section-sub">Subscription, BYOK, platforms, and how invisibility really works.</p>
+        <p class="section-sub">Prepaid minutes, personal keys, privacy and support.</p>
         <div class="faq">
 ${faqHtml()}
         </div>
@@ -660,8 +664,8 @@ cd interview-helper</code></pre>
           <li>
             <span class="num">3</span>
             <div>
-              <h3>Choose BYOK or Pro</h3>
-              <p class="hint">Add OpenAI or Gemini keys in Settings for BYOK, or sign in and subscribe for Managed AI. Voice is optional.</p>
+              <h3>Choose personal keys or Managed</h3>
+              <p class="hint">Add OpenAI or Gemini keys in Settings for BYOK, or sign in and open Account → Billing &amp; Credits to check packs. Voice is optional.</p>
             </div>
           </li>
         </ol>
@@ -688,8 +692,7 @@ cd interview-helper</code></pre>
         </nav>
       </div>
       <p class="footer-note">
-        Built for practice and authorized use. No product telemetry. BYOK keeps keys on your machine;
-        Managed AI uses the OpenCluely API while you are entitled. Follow the rules of any interview you take.
+        Built for practice and authorized use. Managed requests use the OpenCluely API. Follow the rules of any interview you take.
       </p>
       <div class="footer-bottom">
         <span>Apache-2.0. Copyright 2026 OpenCluely.</span>

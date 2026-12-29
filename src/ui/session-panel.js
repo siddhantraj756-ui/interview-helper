@@ -23,7 +23,12 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
     </div>
     <div class="usage-warning" role="status" hidden></div>
     <select class="usage-packs" aria-label="Compare test packs" hidden></select>
-    <footer><div><strong>Test mode</strong><div class="usage-offer"></div></div></footer>
+    <footer>
+      <div class="usage-pack"><strong>Test mode</strong><b data-pack-name></b>
+        <div class="usage-offer" aria-live="polite"></div>
+      </div>
+    </footer>
+    <p class="usage-terms">One-time pack · No real charge or auto-renewal. Time runs while active, even on mute. Pause or end to stop. Buying more time does not reset your monthly answer limit.</p>
     <div class="usage-notice" role="status"></div>
     <details class="usage-details">
       <summary>Balance, payments &amp; support</summary>
@@ -40,6 +45,7 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
         <div data-feedback role="status"></div>
         <strong data-contact></strong>
       </div>
+      <p>Test receipts are not tax invoices. For refund questions, copy the order reference from Payments and contact support.</p>
       <p>Missing credits? Refresh first. If the payment still shows as paid without credit, share the order reference with support. Never share keys or card details.</p>
     </details>`;
   account.prepend(card);
@@ -58,6 +64,7 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
   let billing, catalogue = [], cap, selected;
   function choosePack() {
     selected = catalogue.find(p => p.id === packs.value);
+    find('[data-pack-name]').textContent = selected?.name || '';
     buy.dataset.planId = selected?.id || '';
     find('.usage-offer').textContent = selected ? terms(selected) + (cap ? ' · ' + cap + ' answers/month' : '')
       : 'Pack unavailable. Refresh to try again.';
@@ -176,11 +183,11 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
   function monitorCheckout() {
     clearInterval(polling);
     refreshCount = 0;
-    notice.textContent = 'Awaiting test payment. Your balance will refresh automatically.';
+    notice.textContent = 'Finish test checkout in your browser. Return here to check your balance automatically, or select Refresh.';
     polling = setInterval(async () => {
       if (card.hidden || ++refreshCount > 12) {
         clearInterval(polling);
-        notice.textContent = 'Payment not confirmed. Refresh or reopen checkout to retry.';
+        notice.textContent = 'Still waiting for confirmation. Refresh before retrying. If you paid, check Payments for the order reference.';
         return;
       }
       await refresh();
@@ -226,7 +233,7 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
       }
       return;
     }
-    catalogue = status.testPlans || [];
+    catalogue = status.checkoutPending && status.testPlan ? [status.testPlan] : status.testPlans || [];
     cap = status.monthlyLimit;
     packs.replaceChildren(...catalogue.map(p => new Option(p.name + ' · ' + terms(p), p.id)));
     packs.hidden = catalogue.length < 2;
@@ -243,7 +250,14 @@ window.createSessionPanel = function createSessionPanel(buy, refresh) {
       'Balance details unavailable. Refresh to retry.';
     if (find('.usage-details').open) records.load();
     if (status.checkoutPending && (!polling || reopened)) monitorCheckout();
-    if (status.checkoutPending && billing?.payments[0]?.attempt === 'failed')
+    const pending = billing?.payments?.find(p => p.id === status.pendingPaymentId);
+    if (status.confirmedPayment?.status === 'paid') {
+      notice.dataset.kind = 'paid';
+      notice.textContent = 'Payment confirmed · ' + status.confirmedPayment.seconds / 60 + ' minutes credited. View your receipt in Payments.';
+    } else {
+      delete notice.dataset.kind;
+    }
+    if (status.checkoutPending && pending?.attempt === 'failed')
       notice.textContent = 'Payment failed. Reopen checkout to retry.';
     update('snapshot');
   };

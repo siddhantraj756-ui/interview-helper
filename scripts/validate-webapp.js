@@ -41,6 +41,19 @@ for (const file of required) {
   }
 }
 
+const publicCopy = ['index.html','llms.txt','llms-full.txt','manifest.webmanifest','humans.txt','sitemap.xml'];
+for (const file of publicCopy) {
+  const content = fs.readFileSync(path.join(root, file), 'utf8');
+  if (/₹499|OpenCluely Pro\b|subscribe to OpenCluely/i.test(content)) {
+    console.error('Retired subscription copy in', file);
+    bad++;
+  }
+  if (['index.html','llms.txt','llms-full.txt'].includes(file) &&
+      !['₹1,000', '180 minutes', '60 days', '500', 'test'].every(term => content.toLowerCase().includes(term))) {
+    console.error('Review prepaid preview terms in', file);
+    bad++;
+  }
+}
 if (bad) {
   console.error('webapp validation failed:', bad, 'issue(s)');
   process.exit(1);

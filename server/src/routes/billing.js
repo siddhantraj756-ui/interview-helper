@@ -125,14 +125,25 @@ router.get('/pay/:id', endpoint(async (req, res) => {
   res.set('Referrer-Policy', 'no-referrer').set('X-Frame-Options', 'DENY').type('html').send(`<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>OpenCluely · Test checkout</title>
-<style>body{background:#edf3fa;color:#14243b;font:17px system-ui;margin:12vh auto;max-width:440px;padding:24px}
-main{background:white;border-radius:18px;padding:32px}small{color:#755111}
-button{border:none;border-radius:10px;background:#254bbb;color:white;font:inherit;cursor:pointer;padding:14px 24px}</style>
-<main><small>OPENCLUELY · RAZORPAY TEST MODE</small>
-<h1>${row.grant_seconds / 60} minutes</h1>
-<p>${row.validity_days ? 'Valid for ' + row.validity_days + ' days' : 'No expiry'}</p>
-<button id="pay">Test payment · ₹${(row.amount_paise / 100).toFixed(2)}</button>
-<p role="status" id="result">Use test payment details only.</p></main>
+<style>
+*{box-sizing:border-box}body{background:#0b101a;color:#edf3ff;font:16px/1.5 system-ui;margin:0;padding:clamp(12px,5vw,54px) 14px}
+main{margin:auto;max-width:470px;background:#151f30;border:1px solid #30405b;border-radius:22px;padding:clamp(18px,5vw,32px)}
+header,section{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{font-weight:700}small{font-size:12px;border-radius:14px;background:#3a3022;color:#ffda97;padding:4px 10px}
+h1{font-size:30px;line-height:1.2;margin:26px 0 6px;letter-spacing:-.7px}
+p{color:#c0cee2;font-size:14px;margin:8px 0 18px}
+section{border-block:1px solid #344155;margin:22px 0;padding:16px 0}b{font-size:24px}
+button{width:100%;border:0;border-radius:12px;background:#aecfff;color:#12223c;font:inherit;font-weight:700;cursor:pointer;padding:14px}
+button:hover{background:#cee2ff}button:disabled{opacity:.65;cursor:progress}button:focus-visible{outline:3px solid white;outline-offset:4px}
+#result{margin:14px 0 0}#result[data-paid]{color:#9de7cb}
+</style>
+<main><header>OpenCluely <small>Razorpay · Test mode</small></header>
+<h1>${row.grant_seconds / 60} Managed minutes</h1>
+<p>${row.validity_days ? 'Valid for ' + row.validity_days + ' days from payment' : 'No expiry'} · No auto-renewal</p>
+<section><span>One-time test total</span><b>₹${(row.amount_paise / 100).toLocaleString('en-IN',{minimumFractionDigits:2})}</b></section>
+<p>Use test details only. No real money will be charged. Your time starts when you start a session in the app.</p>
+<button id="pay" type="button">Continue to test payment</button>
+<p role="status" id="result">After checkout, return to Settings → Account → Billing &amp; Credits and select Refresh.</p></main>
 <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <script>
 const button = document.querySelector('#pay');
@@ -140,7 +151,7 @@ const result = document.querySelector('#result');
 button.onclick = () => {
   if (!window.Razorpay) { result.textContent = 'Reload to try again.'; return; }
   button.disabled = true;
-  new Razorpay({ ...${options}, modal: { ondismiss() { button.disabled = false; result.textContent = 'Checkout cancelled. No payment confirmed. Choose Pay to retry.'; } },
+  try { new Razorpay({ ...${options}, modal: { ondismiss() { button.disabled = false; result.textContent = 'Checkout cancelled. No payment confirmed. Choose Continue to retry or return to the app.'; } },
     async handler(data) {
       button.hidden = true;
       result.textContent = 'Waiting for confirmation. You can return to the app and refresh your balance.';
@@ -149,11 +160,17 @@ button.onclick = () => {
           method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
         });
         if (response.ok && (await response.json()).status === 'paid') {
-          result.textContent = 'Test payment confirmed. Your minutes have been added.';
+          result.textContent = 'Test payment confirmed. ${row.grant_seconds / 60} minutes added. Return to the app and select Refresh to view your balance and receipt.';
+          result.setAttribute('data-paid','');
+          return;
         }
       } catch {}
+      result.textContent = 'Payment confirmation is pending. Return to the app and select Refresh. Check Payments before trying again.';
     }
-  }).open();
+  }).open(); } catch {
+    button.disabled = false;
+    result.textContent = 'Checkout could not open. Check your connection and try again.';
+  }
 };
 </script>`);
 }));

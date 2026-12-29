@@ -137,16 +137,34 @@ async function run() {
   assert.equal(opened[0].pathname, '/billing/pay/' + authService._checkout.paymentId);
   const checkout = await (await fetch(opened[0])).text();
   // Execute only our inline checkout code with a simulated gateway dismissal.
-  const button = {}, message = {};
+  assert.match(checkout, /180 Managed minutes/);
+  assert.match(checkout, /₹1,000.00/);
+  assert.match(checkout, /60 days from payment/);
+  const button = {}, message = {setAttribute() {}};
+  let options;
   const browser = {
     document: { querySelector: id => id === '#pay' ? button : message },
-    Razorpay: class { constructor(options) { this.open = () => options.modal.ondismiss(); } }
+    Razorpay: class { constructor(config) { options = config; this.open = () => options.modal.ondismiss(); } }
   };
   browser.window = browser;
   require('node:vm').runInNewContext(checkout.split('<script>')[1].split('</script>')[0], browser);
   button.onclick();
   assert.match(message.textContent,/cancelled/);
   assert.equal(button.disabled,false);
+  browser.fetch = async () => { throw Error('offline'); };
+  await options.handler({});
+  assert.match(message.textContent, /confirmation is pending/);
+  browser.fetch = async () => ({ok:true,json:async()=>({status:'paid'})});
+  await options.handler({});
+  assert.match(message.textContent, /180 minutes added/);
+  browser.Razorpay = class { constructor(){throw Error('load failed')} };
+  button.onclick();
+  assert.match(message.textContent, /could not open/);
+  assert.equal(button.disabled,false);
+  browser.Razorpay = undefined;
+  button.onclick();
+  assert.match(message.textContent, /Reload/);
+  await query("UPDATE plans SET enabled=false WHERE code='preview'");
   payment.status='failed';
   await evaluate('authRefreshButton.click()');
   await until('document.querySelector(".usage-notice").textContent.includes("Payment failed") && !authRefreshButton.disabled');
@@ -155,11 +173,14 @@ async function run() {
   await until('!authSubscribeButton.disabled');
   assert.equal(opened[1].pathname, opened[0].pathname);
   assert.equal(orders, 1);
+  assert.match(await evaluate('document.querySelector(".usage-offer").textContent'), /180 min/);
+  await query("UPDATE plans SET enabled=true WHERE code='preview'");
   assert.equal(authService.usage.snapshot().remainingSeconds, 0);
   Object.assign(payment, { id:'pay_retry', status: 'captured', captured: true });
   Object.assign(order, { status: 'paid', amount_paid: order.amount });
   await evaluate('window.dispatchEvent(new Event("focus"))');
   await until('!primaryBtn.disabled && authSubscribeButton.textContent === "Buy test credits" && !authRefreshButton.disabled');
+  assert.match(await evaluate('document.querySelector(".usage-notice").textContent'), /180 minutes credited/);
   await evaluate('document.querySelector(".usage-details summary").click()');
   await until('document.querySelector("[data-totals]").textContent.includes("3:00:00") && !!document.querySelector("[data-receipt]") && !authRefreshButton.disabled');
   assert.match(await evaluate('document.querySelector("[data-expiry]").textContent'), /3:00:00 expires/);

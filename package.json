@@ -8,6 +8,7 @@
     "dev": "electron . --no-sandbox --disable-gpu",
     "test-speech": "node scripts/test-speech.js",
     "test": "node --test test/*.test.js",
+    "test:pricing": "electron scripts/test-pricing.js",
     "test:markdown": "electron scripts/test-markdown.js",
     "test:session-ui": "node server/scripts/test-postgres.js --desktop-session",
     "test:admin-ui": "node server/scripts/test-postgres.js --admin-ui",

@@ -134,13 +134,39 @@ img, video, svg { display: block; max-width: 100%; }
   background: #fff;
 }
 .plan-cta { width: 100%; justify-content: center; margin-top: 8px; }
-.plans-note {
-  text-align: center;
-  color: var(--muted-2);
-  font-size: 0.85rem;
-  max-width: 52ch;
-  margin: 22px auto 0;
+.preview-label {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 9px;
+  border-radius: 20px;
+  color: #a8ecd3;
+  background: #17312b;
+  letter-spacing: .08em;
 }
+#pricing .plan-list li, #pricing .plan-lead { color: #b6b6b6; }
+.purchase-guide {
+  max-width: 920px;
+  margin: 18px auto 0;
+  padding: 24px 26px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.purchase-guide h3 { font-size: 1.15rem; }
+.purchase-guide ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr));
+  gap: 18px;
+  list-style: none;
+  margin: 16px 0;
+  color: #bbb;
+  counter-reset: guide;
+}
+.purchase-guide li { counter-increment: guide; }
+.purchase-guide strong { display: block; color: #fff; margin-bottom: 4px; }
+.purchase-guide strong::before { content: "0" counter(guide); font: 12px var(--mono); color: #a8ecd3; margin-right: 8px; }
+.purchase-guide p { border-top: 1px solid var(--border-2); padding-top: 14px; color: #aaa; }
+.purchase-guide a { text-decoration: underline; color: white; }
 @media (max-width: 760px) {
   .plans { grid-template-columns: 1fr; }
 }

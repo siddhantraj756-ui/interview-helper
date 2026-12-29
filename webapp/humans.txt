@@ -15,7 +15,7 @@
   Standards: HTML5, CSS, vanilla JavaScript
   Components: Electron, Tailwind CSS
   Components: PrismJS for syntax highlighting
-  AI: OpenAI + Google Gemini (BYOK) and OpenCluely Pro Managed AI
+  AI: OpenAI + Google Gemini (BYOK) and prepaid Managed AI in test mode
   Speech-to-text: OpenAI Whisper, Azure Speech, Managed cloud STT
 
 # THANKS

@@ -645,6 +645,12 @@ document.addEventListener('DOMContentLoaded', () => {
         authSubscribeButton.addEventListener('click', async () => {
             try {
                 authSubscribeButton.disabled = true;
+                authSubscribeButton.setAttribute('aria-busy','true');
+                const checkoutNote = document.querySelector('.usage-notice');
+                if (checkoutNote) {
+                    delete checkoutNote.dataset.kind;
+                    checkoutNote.textContent = 'Opening Razorpay test checkout…';
+                }
                 if (planStatusEl) {
                     planStatusEl.style.display = 'block';
                     planStatusEl.textContent = 'Opening checkout…';
@@ -668,9 +674,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (planStatusEl) {
                     planStatusEl.style.display = 'block';
                     planStatusEl.textContent = error.message || 'Checkout failed.';
+                    const note = document.querySelector('.usage-notice');
+                    if (note) note.textContent = planStatusEl.textContent;
                 }
             } finally {
-                authSubscribeButton.disabled = false;
+                authSubscribeButton.removeAttribute('aria-busy');
+                authSubscribeButton.disabled = !!showSession && !authSubscribeButton.dataset.planId;
             }
         });
     }

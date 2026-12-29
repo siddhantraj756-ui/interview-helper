@@ -90,3 +90,25 @@
 .account-modes { display:flex; gap:6px; flex-wrap:wrap; margin:10px 0; }
 .account-modes [aria-pressed=true] { background:#b1d2ff; color:#102039; }
 .account-modes button:focus-visible, .usage-card :focus-visible { outline:2px solid #ffd185; outline-offset:2px; }
+
+/* The same purchase summary appears in the hub and standalone settings. */
+.usage-pack { flex: 1 1 195px; min-width: 0; overflow-wrap: anywhere; }
+.usage-pack strong {
+  display: inline-block;
+  background: #ffcf7214;
+  border: 1px solid #ffcf7233;
+  padding: 2px 7px;
+  border-radius: 10px;
+  margin: 0 6px 4px 0;
+}
+.usage-offer { font-variant-numeric: tabular-nums; }
+.usage-terms { margin: 8px 0 0; color: #bac7d8; font-size: .92em; line-height: 1.5; }
+.usage-card #authSubscribeButton { color: #11233f; background: #adceff; font-weight: 650; }
+.usage-card #authSubscribeButton:hover:not(:disabled) { background: #c6dfff; }
+.usage-card #authSubscribeButton:disabled { opacity: .65; }
+.usage-card #authSubscribeButton[aria-busy="true"] { cursor: progress; }
+.usage-notice:not(:empty) { border-left: 2px solid #ffd185; padding: 6px 10px; background: #ffffff08; }
+.usage-notice[data-kind="paid"] { color: #a3efd6; border-color: #6fe4c0; }
+@container (max-width: 370px) {
+  .usage-card #authSubscribeButton { width: 100%; }
+}

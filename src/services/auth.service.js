@@ -501,7 +501,7 @@ class AuthService {
         },
       };
     }
-    let availableSeconds, testPlan, testPlans, overview, refreshFailed = false;
+    let confirmedPayment, availableSeconds, testPlan, testPlans, overview, refreshFailed = false;
     const testCheckout = ping.body?.testCheckout === true;
     if (me.ok && testCheckout && !me.user?.entitlements?.managedAi) {
       const headers = { Authorization: 'Bearer ' + this.getAccessToken() };
@@ -510,7 +510,10 @@ class AuthService {
       if (pending?.paymentId && pending.base === base && pending.generation === this.generation) {
         const result = await requestJson('POST', base + '/v1/billing/payments/' + pending.paymentId + '/refresh',
           { headers, timeoutMs: 5000 }).catch(() => null);
-        if (result?.body?.status === 'paid' && this._checkout === pending) this._checkout = null;
+        if (result?.ok && result.body?.status === 'paid' && this._checkout === pending) {
+          confirmedPayment = result.body;
+          this._checkout = null;
+        }
         if (!result?.ok) refreshFailed = true;
       }
       const [usage, history, plans] = await Promise.all([
@@ -523,13 +526,14 @@ class AuthService {
       if (history?.ok) overview = history.body;
       else refreshFailed = true;
       testPlans = plans?.ok ? plans.body.plans : [];
-      testPlan = testPlans.find(p => p.id === this._checkout?.planId) || testPlans[0];
+      testPlan = this._checkout?.paymentId ? this._checkout.plan : testPlans[0];
     }
     if (originalToken !== this.getAccessToken()) return this.readStatus();
     const needsReauth = !!(me.needsReauth || me.status === 401);
     return {
       availableSeconds, refreshFailed, usageState: this.usage.snapshot(),
       testPlan, testPlans, overview, preference: this.preference,
+      confirmedPayment, pendingPaymentId: this._checkout?.paymentId,
       checkoutPending: !!this._checkout?.paymentId,
       monthlyLimit: ping.body?.monthlyLimit,
       testCheckout,
@@ -653,20 +657,27 @@ class AuthService {
     let response;
     try {
       const base = this.getApiBaseUrlValue();
-      const catalogue = await requestJson('GET', base + '/v1/billing/plans');
-      if (!catalogue.ok || !catalogue.body?.plans?.length) {
-        return { ok: false, message: 'No test packs available. Refresh and try again.' };
-      }
-      const planId = selectedId || catalogue.body.plans[0].id;
-      if (!catalogue.body.plans.some(p => p.id === planId)) return {ok:false,message:'Pack changed. Refresh and try again.'};
-      if (this._checkout?.generation !== this.generation || this._checkout.base !== base || this._checkout.planId !== planId) {
-        this._checkout = { generation:this.generation, base, planId, key: crypto.randomUUID() };
+      const existing = this._checkout;
+      const retry = existing?.paymentId && existing.generation === this.generation && existing.base === base;
+      if (retry && selectedId && existing.planId !== selectedId) return { ok:false, message:'Refresh to check your pending order first.' };
+      if (!retry) {
+        const catalogue = await requestJson('GET', base + '/v1/billing/plans');
+        const plans = catalogue.body?.plans;
+        if (!catalogue.ok || !plans?.length) return { ok:false, message:'No test packs available. Refresh and try again.' };
+        const plan = selectedId ? plans.find(p => p.id === selectedId) : plans[0];
+        if (!plan) return { ok:false, message:'Pack changed. Refresh and try again.' };
+        if (token !== this.getAccessToken()) return { ok:false, message:'Account changed. Refresh before checkout.' };
+        if (existing?.generation !== this.generation || existing.base !== base || existing.planId !== plan.id) {
+          this._checkout = { generation:this.generation, base, planId:plan.id, plan, key:crypto.randomUUID() };
+        }
       }
       const pending = this._checkout;
+      const planId = pending.planId;
       response = await requestJson('POST', url, {
         headers: { Authorization: `Bearer ${token}` },
         bodyObj: { planId, idempotencyKey: pending.key },
       });
+      if (this._checkout !== pending) return { ok:false, message:'Account changed. Refresh before checkout.' };
       if (response.ok) pending.paymentId = response.body.paymentId;
       if (response.body?.status === 'paid' && this._checkout === pending) this._checkout = null;
     } catch (err) {
