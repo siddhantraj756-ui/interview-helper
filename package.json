@@ -8,6 +8,7 @@
     "dev": "electron . --no-sandbox --disable-gpu",
     "test-speech": "node scripts/test-speech.js",
     "test": "node --test test/*.test.js",
+    "test:markdown": "electron scripts/test-markdown.js",
     "test:session-ui": "node server/scripts/test-postgres.js --desktop-session",
     "test:admin-ui": "node server/scripts/test-postgres.js --admin-ui",
     "test:endurance:fast": "node server/scripts/test-postgres.js --accelerated",
@@ -46,19 +47,20 @@
     "@google/genai": "^2.9.0",
     "dotenv": "^16.3.1",
     "electron-updater": "^6.8.11",
-    "markdown": "^0.5.0",
     "marked": "^15.0.12",
     "microsoft-cognitiveservices-speech-sdk": "^1.40.0",
     "pdf-parse": "^1.1.1",
     "prismjs": "^1.30.0",
     "winston": "^3.17.0",
     "winston-daily-rotate-file": "^4.7.1",
-    "ws": "^7.5.14"
+    "ws": "^7.5.14",
+    "dompurify": "^3.5.2"
   },
   "devDependencies": {
-    "electron": "^29.4.6",
-    "electron-builder": "^24.13.3",
-    "js-yaml": "^4.3.2"
+    "electron": "^43.10.1",
+    "electron-builder": "^26.18.0",
+    "js-yaml": "^4.3.2",
+    "@electron/asar": "^4.3.4"
   },
   "build": {
     "appId": "com.opencluely.app",
@@ -154,7 +156,6 @@
           ]
         }
       ],
-      "sign": null,
       "signAndEditExecutable": true
     },
     "linux": {
@@ -214,7 +215,12 @@
     }
   },
   "allowScripts": {
-    "electron@29.4.6": true,
     "protobufjs@7.6.6": true
+  },
+  "overrides": {
+    "semver@7": "^7.8.6",
+    "tar@7": "^8.2.3",
+    "minimatch@9": "^11.0.30",
+    "minimatch@10": "^11.0.30"
   }
 }

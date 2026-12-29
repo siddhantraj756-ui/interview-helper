@@ -391,21 +391,10 @@
       // Markdown formatter using markdown.js library
       function formatMarkdown(text) {
         if (!text) return '';
-        
         try {
-          if (typeof markdown !== 'undefined' && markdown.toHTML) {
-            return markdown.toHTML(text);
-          } else {
-            console.warn('Markdown library not loaded, falling back to basic formatting');
-            return text
-              .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-              .replace(/\*(.+?)\*/g, '<em>$1</em>')
-              .replace(/`(.+?)`/g, '<code>$1</code>')
-              .replace(/\n/g, '<br>');
-          }
-        } catch (error) {
-          console.error('Markdown parsing failed:', error);
-          return text.replace(/\n/g, '<br>');
+          return window.markdown.toHTML(text);
+        } catch {
+          return escapeHtml(text).replace(/\n/g, '<br>');
         }
       }
 

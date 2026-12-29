@@ -29,7 +29,8 @@ function check(target) {
   }
   if (target.endsWith('.asar')) {
     const files = asar.listPackage(target).map(f => f.slice(1));
-    for (const required of ['main.js', 'preload.js', 'index.html', 'scripts/whisper_worker.py', 'src/core/logger.js']) {
+    for (const required of ['main.js', 'preload.js', 'index.html', 'scripts/whisper_worker.py', 'src/core/logger.js',
+      'lib/markdown.js', 'node_modules/marked/lib/marked.umd.js', 'node_modules/dompurify/dist/purify.min.js']) {
       if (!files.includes(required.replaceAll('/', path.sep))) throw Error('Missing runtime file ' + required);
     }
     for (const file of files) {

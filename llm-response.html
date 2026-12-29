@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>OpenCluely</title>
     <link rel="icon" type="image/svg+xml" href="./assests/branding/listening-owl-small.svg" />
+    <script src="node_modules/marked/lib/marked.umd.js"></script>
+    <script src="node_modules/dompurify/dist/purify.min.js"></script>
     <script src="lib/markdown.js"></script>
     <script src="lib/mathrender.js"></script>
     <style>
@@ -507,25 +509,6 @@
             
             console.log('[LLM-RESPONSE] Initializing window...');
 
-            // Prefer marked when available, but fall back to the bundled markdown.js parser.
-            if (typeof marked !== 'undefined') {
-                marked.setOptions({
-                    highlight: function(code, lang) {
-                        if (typeof Prism !== 'undefined' && Prism.languages[lang]) {
-                            return Prism.highlight(code, Prism.languages[lang], lang);
-                        }
-                        return code;
-                    },
-                    breaks: true,
-                    gfm: true
-                });
-                console.log('[LLM-RESPONSE] marked configured');
-            } else if (typeof markdown !== 'undefined' && typeof markdown.toHTML === 'function') {
-                console.log('[LLM-RESPONSE] using bundled markdown.js renderer');
-            } else {
-                console.error('[LLM-RESPONSE] no markdown renderer available, falling back to plain text');
-            }
-
             console.log('[LLM-RESPONSE] electronAPI exists:', !!window.electronAPI);
             console.log('[LLM-RESPONSE] onDisplayLlmResponse method:', typeof window.electronAPI?.onDisplayLlmResponse);
             
@@ -609,10 +592,6 @@
         }
 
         function renderMarkdown(text) {
-            if (typeof marked !== 'undefined') {
-                return marked.parse ? marked.parse(text) : marked(text);
-            }
-
             if (typeof markdown !== 'undefined' && typeof markdown.toHTML === 'function') {
                 return markdown.toHTML(text);
             }

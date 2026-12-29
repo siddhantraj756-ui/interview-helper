@@ -44,17 +44,15 @@ test('desktop windows and native packages use the same owl artwork', () => {
   assert.equal(read(build.mac.icon).toString('ascii', 0, 4), 'icns');
 });
 
-test('Linux packaging extracts properly sized launcher icons from the owl', t => {
-  const { execFileSync } = require('node:child_process');
-  const { appBuilderPath } = require('app-builder-bin');
+test('Linux packaging extracts properly sized launcher icons from the owl', async t => {
+  const { convertIcon } = require('app-builder-lib/out/util/iconConverter');
   const output = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'owl-icons-'));
   t.after(() => fs.rmSync(output, { recursive: true, force: true }));
 
-  // A single PNG without a size in its name becomes hicolor/0x0 in this builder.
-  const { icons, isFallback } = JSON.parse(execFileSync(appBuilderPath, [
-    'icon', '--root', path.resolve(__dirname, '..'), '--format', 'set',
-    '--input', build.linux.icon, '--input', build.mac.icon, '--out', output,
-  ], { encoding: 'utf8' }));
+  const { icons, isFallback } = await convertIcon({
+    sources: [build.linux.icon, build.mac.icon], fallbackSources: [],
+    roots: [path.resolve(__dirname, '..')], format: 'set', outDir: output,
+  });
   assert.equal(isFallback, false);
   assert.ok(icons.some(icon => icon.size === 48));
   assert.ok(icons.some(icon => icon.size >= 256));

@@ -1,5 +1,7 @@
 const { Pool } = require('pg');
 
+const { verifyConnection } = require('./database-target');
+
 let pool;
 
 function assertTestDatabase(url) {
@@ -24,6 +26,7 @@ function getPool() {
     ssl: connectionString.includes('sslmode=require') || connectionString.includes('neon.tech')
       ? { rejectUnauthorized: true }
       : undefined,
+    onConnect: client => verifyConnection(client, connectionString),
     max: 10,
     idleTimeoutMillis: 30_000,
   });
